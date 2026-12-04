@@ -69,6 +69,17 @@ bashj() {
     '{agent_type:$r,tool_name:"Bash",cwd:$d,tool_input:{command:$c}}'
 }
 
+# agentj ROLE TOOL SUBAGENT_TYPE: an Agent/Task tool call. Empty ROLE = main session (no agent_type).
+agentj() {
+  if [ -n "$1" ]; then
+    jq -nc --arg r "$1" --arg t "$2" --arg s "$3" --arg d "$repo" \
+      '{agent_type:$r,tool_name:$t,cwd:$d,tool_input:{subagent_type:$s,prompt:"x",description:"x"}}'
+  else
+    jq -nc --arg t "$2" --arg s "$3" --arg d "$repo" \
+      '{tool_name:$t,cwd:$d,tool_input:{subagent_type:$s,prompt:"x",description:"x"}}'
+  fi
+}
+
 # --- No role / unknown role: allow
 check "main session writes anywhere" 0 "$(edit "" Write "$repo/lib/a.ex")"
 check "main session writes specs" 0 "$(edit "" Edit "specs/a.md")"
@@ -220,6 +231,45 @@ check "tamper: dot segment path" 2 "$(edit implementer Edit test/./foo_test.exs)
 check "tamper: other test file allowed" 0 "$(edit implementer Write test/other_test.exs)"
 check "tamper: impl file added without trailer allowed" 0 "$(edit implementer Edit lib/impl.ex)"
 check "tamper: test-author may edit its own test" 0 "$(edit test-author Edit test/foo_test.exs)"
+
+# --- Only the main session starts emergency (ml-1a7.11.1)
+check "main session starts emergency" 0 "$(agentj "" Agent emergency)"
+check "main session starts emergency (Task)" 0 "$(agentj "" Task emergency)"
+check "main session starts implementer" 0 "$(agentj "" Agent implementer)"
+for r in orchestrator implementer test-author reviewer general-purpose emergency; do
+  check "$r cannot start emergency" 2 "$(agentj "$r" Agent emergency)"
+  check "$r cannot start emergency (Task)" 2 "$(agentj "$r" Task emergency)"
+done
+check "orchestrator cannot start Emergency (case)" 2 "$(agentj orchestrator Agent Emergency)"
+check "orchestrator cannot start emergency with spaces" 2 "$(agentj orchestrator Agent " emergency ")"
+check "orchestrator starts implementer" 0 "$(agentj orchestrator Agent implementer)"
+check "orchestrator starts verifier" 0 "$(agentj orchestrator Agent verifier)"
+check "agent call: subagent_type not a string, from a role" 2 "$(jq -nc --arg d "$repo" '{agent_type:"orchestrator",tool_name:"Agent",cwd:$d,tool_input:{subagent_type:["emergency"]}}')"
+check "agent call: no subagent_type, from a role" 0 "$(jq -nc --arg d "$repo" '{agent_type:"orchestrator",tool_name:"Agent",cwd:$d,tool_input:{prompt:"x"}}')"
+
+# --- Nested .claude, .claude-plugin, .mcp.json, .gitattributes (ml-1a7.10.6, ml-1a7.10.7)
+for r in implementer emergency; do
+  for p in lib/.claude/settings.json test/.claude/agents/x.md lib/.claude/skills/x/SKILL.md \
+    .claude-plugin/plugin.json lib/.claude-plugin/x lib/.mcp.json .gitattributes lib/.gitattributes \
+    .GITATTRIBUTES lib/.Claude/x; do
+    check "$r blocked from $p" 2 "$(edit "$r" Write "$p")"
+  done
+  check "$r: .claudex/a still allowed" 0 "$(edit "$r" Write .claudex/a)"
+  check "$r: lib/claude_helper.ex allowed" 0 "$(edit "$r" Write lib/claude_helper.ex)"
+done
+
+# --- Locale (ml-1a7.10.9): guard.sh fixes its own locale, so a caller's locale cannot change the case compare.
+if grep -q '^export LC_ALL=C$' "$guard"; then pass=$((pass + 1)); else
+  fail=$((fail + 1))
+  echo "FAIL: guard.sh does not set LC_ALL=C"
+fi
+if locale -a 2>/dev/null | grep -qi '^tr_TR'; then
+  printf '%s' "$(edit implementer Write .GITATTRIBUTES)" | LC_ALL=tr_TR.UTF-8 bash "$guard" >/dev/null 2>&1
+  if [ $? -eq 2 ]; then pass=$((pass + 1)); else
+    fail=$((fail + 1))
+    echo "FAIL: tr_TR locale: .GITATTRIBUTES not blocked"
+  fi
+fi
 
 echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ] && [ "$pass" -ge 20 ]
