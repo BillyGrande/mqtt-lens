@@ -23,7 +23,7 @@ tool="$(printf '%s' "$input" | jq -r '.tool_name // ""')"
 
 # Main session (no agent_type) and unknown roles are allowed.
 case "$role" in
-  architect | spec-keeper | test-author | implementer | verifier | reviewer | security-reviewer | scout | orchestrator) ;;
+  architect | spec-keeper | test-author | implementer | emergency | verifier | reviewer | security-reviewer | scout | orchestrator) ;;
   *) exit 0 ;;
 esac
 
@@ -43,6 +43,12 @@ case "$role" in
   implementer)
     allow_all=1
     denied_dirs=".claude .git .githooks .beads specs"
+    ;;
+  # The emergency role starts only on the owner's word for one task. It also writes
+  # .githooks, .beads and specs, but never .claude or .git (owner decision 2026-12-04, ml-1a7.11).
+  emergency)
+    allow_all=1
+    denied_dirs=".claude .git"
     ;;
 esac
 
@@ -148,8 +154,8 @@ if [ "$allow_all" -eq 1 ]; then
 fi
 [ "$ok" -eq 1 ] || block "role $role may not write $rel"
 
-# --- Test-tamper (implementer only)
-if [ "$role" = "implementer" ]; then
+# --- Test-tamper (implementer and emergency)
+if [ "$role" = "implementer" ] || [ "$role" = "emergency" ]; then
   base=""
   for ref in main origin/main; do
     if git -C "$root" rev-parse --verify -q "$ref" >/dev/null 2>&1; then
