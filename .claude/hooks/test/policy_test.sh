@@ -128,6 +128,25 @@ check "bp block merge without --rebase" 2 "" $B "$(bj 'gh pr merge 5')"
 check "bp block orchestrator merge without --rebase" 2 "" $B "$(bja 'gh pr merge 5' orchestrator)"
 check "bp block merge --rebase --admin" 2 "" $B "$(bj 'gh pr merge 5 --rebase --admin')"
 check "bp block merge --rebase --auto" 2 "" $B "$(bj 'gh pr merge 5 --rebase --auto')"
+
+# Nested Claude CLI (ml-1a7.12.1): a role agent cannot start a new Claude session.
+# The main session (no agent_type) may.
+for r in implementer emergency test-author verifier reviewer security-reviewer architect spec-keeper scout orchestrator general-purpose; do
+  for c in 'claude -p hi' 'claude -p --agent emergency hi' 'claude --agent emergency' 'claude' \
+    'env -u CLAUDECODE claude -p hi' 'CLAUDECODE= claude -p hi' '/usr/local/bin/claude -p hi' '~/.local/bin/claude -p x' \
+    'exec claude -p hi' 'nohup claude -p hi' 'timeout 60 claude -p hi' 'echo x | claude -p' 'ls && claude -p hi' \
+    "bash -c 'claude -p hi'" "sh -c \"env -u CLAUDECODE claude -p --agent emergency x\"" 'eval claude -p hi' \
+    'claude-code -p hi' 'npx @anthropic-ai/claude-code -p hi' 'npx -y @anthropic-ai/claude-code@latest -p hi' \
+    'bunx @anthropic-ai/claude-code -p hi' 'pnpx claude -p hi' 'npx claude -p hi'; do
+    check "bp block $r: $c" 2 "" $B "$(bja "$c" "$r")"
+  done
+done
+check "bp allow main session claude -p" 0 "" $B "$(bj 'claude -p hi')"
+check "bp allow main session npx claude-code" 0 "" $B "$(bj 'npx @anthropic-ai/claude-code --version')"
+check "bp allow role: grep claude" 0 "" $B "$(bja 'grep -rn claude lib' implementer)"
+check "bp allow role: cat CLAUDE.md" 0 "" $B "$(bja 'cat CLAUDE.md' implementer)"
+check "bp allow role: npx prettier" 0 "" $B "$(bja 'npx prettier --check .' implementer)"
+check "bp allow role: ls .claude" 0 "" $B "$(bja 'ls .claude/agents' reviewer)"
 check "bp block merge --rebase --squash" 2 "" $B "$(bj 'gh pr merge 5 --rebase --squash')"
 check "bp block merge --rebase --merge" 2 "" $B "$(bj 'gh pr merge 5 --rebase --merge')"
 check "bp block merge --squash" 2 "" $B "$(bj 'gh pr merge 5 --squash')"

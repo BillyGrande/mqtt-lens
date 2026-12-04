@@ -9,6 +9,7 @@
 #   git push to main/master, force pushes, mass pushes (--all, --mirror, --tags)
 #   git reset --hard while on main (or when the branch cannot be read)
 #   git tag (create); docker/podman/buildah/nerdctl push
+#   the Claude CLI (claude, claude-code, npx/bunx/pnpx claude) for role agents (ml-1a7.12.1)
 # Before any gh call or git push, the active gh account must be BillyGrande.
 # Set MQTTLENS_GH_LOGIN to skip the lookup (tests only).
 #
@@ -283,6 +284,24 @@ check_segment() {
   case "$name" in
     git) handle_git "${args[@]}" ;;
     gh) handle_gh "${args[@]}" ;;
+    # A role agent must not start a new Claude session: it would have no agent_type,
+    # so no role limits, or it could start the emergency role (ml-1a7.12.1).
+    claude | claude-code)
+      [ -z "$agent" ] || block "a role agent may not start the Claude CLI"
+      ;;
+    npx | bunx | pnpx)
+      if [ -n "$agent" ]; then
+        for t in "${args[@]}"; do
+          case "$t" in
+            -*) ;;
+            claude | claude@* | claude-code | claude-code@* | @anthropic-ai/claude-code | @anthropic-ai/claude-code@*)
+              block "a role agent may not start the Claude CLI"
+              ;;
+            *) break ;;
+          esac
+        done
+      fi
+      ;;
     docker | podman | buildah | nerdctl)
       for t in "${args[@]}"; do
         case "$t" in
