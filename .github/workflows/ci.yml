@@ -32,6 +32,10 @@ jobs:
         # Run the BASE copy of the gate: a PR cannot change the script that checks it.
         # The values come through env, not through an expression inside run.
         run: |
+          if [ -z "${PR_BASE:-}" ] || [ -z "${PR_HEAD:-}" ]; then
+            echo "::error::PR base or head SHA is empty"
+            exit 1
+          fi
           if ! git show "$PR_BASE:scripts/ci/test-tamper.sh" > "$RUNNER_TEMP/test-tamper.sh"; then
             echo "::error::BASE has no test-tamper script"
             exit 1
