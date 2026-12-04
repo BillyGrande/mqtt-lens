@@ -4,9 +4,11 @@ defmodule MqttLens.Authz.TopicPropertyTest do
 
   Specs: features/authorization.md#model, architecture/testing.md (Property).
 
-  `matches?/2` is compared with the simple reference matcher in
-  `MqttLens.Authz.TopicReference` (level lists, recursive). The generators are
-  in `MqttLens.Authz.TopicGenerators`. Each property has at least 1000 runs.
+  `matches?/2` is compared with two reference matchers on the same inputs:
+  `MqttLens.Authz.TopicReference` (level lists, recursive) and
+  `MqttLens.Authz.TopicReferenceRegex` (the filter compiled to an anchored
+  regex, ml-1qx.1.2). The generators are in `MqttLens.Authz.TopicGenerators`.
+  Each property has at least 1000 runs.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -15,6 +17,7 @@ defmodule MqttLens.Authz.TopicPropertyTest do
   alias MqttLens.Authz.TopicExamples
   alias MqttLens.Authz.TopicGenerators, as: Gen
   alias MqttLens.Authz.TopicReference, as: Reference
+  alias MqttLens.Authz.TopicReferenceRegex, as: RegexReference
 
   @runs 1_000
 
@@ -38,6 +41,19 @@ defmodule MqttLens.Authz.TopicPropertyTest do
         assert Reference.matches?(filter, topic) == expected,
                "#{inspect(filter)} vs #{inspect(topic)} (#{source})"
       end
+    end
+
+    test "the regex reference matcher agrees with every fixed example" do
+      for {filter, topic, expected, source} <- TopicExamples.all() do
+        assert RegexReference.matches?(filter, topic) == expected,
+               "#{inspect(filter)} vs #{inspect(topic)} (#{source})"
+      end
+    end
+
+    test "the regex reference uses an anchored regex and not a level list" do
+      assert Regex.source(RegexReference.compile("a/+/#")) == "\\Aa/[^/]*(?:/.*)?\\z"
+      assert Regex.source(RegexReference.compile("#")) == "\\A.*\\z"
+      assert Regex.source(RegexReference.compile("a.b/+")) == "\\Aa\\.b/[^/]*\\z"
     end
 
     test "the pair generator gives matches, non-matches and $-topics with a wildcard first level" do
@@ -65,11 +81,17 @@ defmodule MqttLens.Authz.TopicPropertyTest do
   end
 
   describe "matches?/2" do
-    property "agrees with the reference matcher on valid filters and topics" do
+    property "agrees with both reference matchers on valid filters and topics" do
       check all({filter, topic} <- Gen.filter_and_topic(), max_runs: @runs) do
         assert Topic.validate_filter(filter) == :ok
         assert Topic.validate_topic(topic) == :ok
-        assert Topic.matches?(filter, topic) == Reference.matches?(filter, topic)
+        result = Topic.matches?(filter, topic)
+
+        assert result == Reference.matches?(filter, topic),
+               "Topic vs TopicReference: #{inspect(filter)} vs #{inspect(topic)}"
+
+        assert result == RegexReference.matches?(filter, topic),
+               "Topic vs TopicReferenceRegex: #{inspect(filter)} vs #{inspect(topic)}"
       end
     end
 
