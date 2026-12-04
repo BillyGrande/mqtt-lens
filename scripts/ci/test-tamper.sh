@@ -57,42 +57,68 @@ is_test_path() {
   return 1
 }
 
+# Print a path for a message: control characters become "?".
+show() {
+  printf '%s' "${1//[[:cntrl:]]/?}"
+}
+
+# Read the NUL-separated paths of a commit into the array "paths". Extra diff-tree
+# options come after the SHA. Git does not quote a path with -z.
+paths=()
+read_paths() {
+  local tmp
+  tmp="$(mktemp)" || return 1
+  if ! git diff-tree -z --root --no-commit-id --no-renames -r --name-only "${@:2}" "$1" > "$tmp" 2> /dev/null; then
+    rm -f "$tmp"
+    return 1
+  fi
+  paths=()
+  mapfile -d '' -t paths < "$tmp" || {
+    rm -f "$tmp"
+    return 1
+  }
+  rm -f "$tmp"
+}
+
 while read -r sha; do
   [ -n "$sha" ] || continue
   short="${sha:0:7}"
-  values="$(git log -1 --format='%(trailers:key=Tests-Committed,valueonly)' "$sha" 2> /dev/null)" \
+  # Raw trailer lines "key: value". Only the exact key "Tests-Committed: " counts.
+  # Git normalizes the key case and the spaces, so the raw message is checked too.
+  keys="$(git log -1 --format='%(trailers:only,key=Tests-Committed,keyonly)' "$sha" 2> /dev/null)" \
     || fail "cannot read commit $short"
+  lines="$(git log -1 --format=%B "$sha" 2> /dev/null)" || fail "cannot read commit $short"
   # No rename detection: a rename shows as a delete of the old path and an add of the new.
-  changed="$(git diff-tree --root --no-commit-id --no-renames -r --name-only "$sha" 2> /dev/null)" \
-    || fail "cannot read the files of commit $short"
+  read_paths "$sha" || fail "cannot read the files of commit $short"
+  changed=("${paths[@]}")
 
-  if printf '%s\n' "$values" | grep -Eq '^[^[:space:]]+[[:space:]]*$'; then
-    added="$(git diff-tree --root --no-commit-id --no-renames -r --name-only --diff-filter=A "$sha" 2> /dev/null)" \
-      || fail "cannot read the files of commit $short"
-    while IFS= read -r path; do
+  if printf '%s\n' "$keys" | grep -Fxq 'Tests-Committed' \
+    && printf '%s\n' "$lines" | grep -Eq '^Tests-Committed: [^[:space:]]+[[:space:]]*$'; then
+    read_paths "$sha" --diff-filter=A || fail "cannot read the files of commit $short"
+    for path in "${paths[@]}"; do
       [ -n "$path" ] || continue
       [ -n "${frozen[$path]+x}" ] || frozen["$path"]="$short"
-    done <<< "$added"
+    done
     have_trailer=1
   else
-    while IFS= read -r path; do
+    for path in "${changed[@]}"; do
       [ -n "$path" ] || continue
       if [ -n "${frozen[$path]+x}" ]; then
-        echo "test-tamper: $path (frozen by ${frozen[$path]}) changed by commit $short" >&2
+        echo "test-tamper: $(show "$path") (frozen by ${frozen[$path]}) changed by commit $short" >&2
         bad=1
       elif is_test_path "$path"; then
-        echo "test-tamper: $path changed by commit $short without a Tests-Committed trailer" >&2
+        echo "test-tamper: $(show "$path") changed by commit $short without a Tests-Committed trailer" >&2
         bad=1
       fi
-    done <<< "$changed"
+    done
   fi
   # Paths under lib/ in a range that has no tests commit (so far).
   if [ "$have_trailer" -eq 0 ]; then
-    while IFS= read -r path; do
+    for path in "${changed[@]}"; do
       case "$path" in
         lib/*) lib_changed=1 ;;
       esac
-    done <<< "$changed"
+    done
   fi
 done <<< "$commits"
 
