@@ -142,18 +142,11 @@ defmodule MqttLens.Authz.TopicPropertyTest do
       end
     end
 
-    property "on any term, validation gives :ok or {:error, :not_a_binary} for non-binaries" do
+    property "on any non-binary term, validation gives {:error, :not_a_binary}" do
       check all(value <- Gen.non_binary_term(), max_runs: @runs) do
-        topic_result = Topic.validate_topic(value)
-        filter_result = Topic.validate_filter(value)
-
-        assert valid_result?(topic_result)
-        assert valid_result?(filter_result)
-
-        unless is_binary(value) do
-          assert topic_result == {:error, :not_a_binary}
-          assert filter_result == {:error, :not_a_binary}
-        end
+        refute is_binary(value)
+        assert Topic.validate_topic(value) == {:error, :not_a_binary}
+        assert Topic.validate_filter(value) == {:error, :not_a_binary}
       end
     end
   end
