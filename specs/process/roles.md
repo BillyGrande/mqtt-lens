@@ -6,7 +6,7 @@ status: draft
 tags: [process, roles]
 generated:
   by: claude-sonnet-5-5
-  at: 2026-11-24T10:19:47Z
+  at: 2026-12-04T14:10:00Z
 x-mqttlens-source: docs/DEVELOPMENT.md §2
 ---
 
@@ -32,7 +32,7 @@ The agent definitions go in `.claude/agents/<role>.md`. S0 confirmed how to enfo
 | Control | Mechanism (Claude Code docs, S0) |
 |---|---|
 | Tools per role | Frontmatter `tools:` / `disallowedTools:`. The verifier, reviewers and scout get no `Edit` and no `Write`. |
-| Paths per role | One script `.claude/hooks/guard.sh` on PreToolUse. The hook input has **`agent_type`** (the role name) and `agent_id`. The script has one table: role → allowed write paths. Only `architect` and `spec-keeper` write in `specs/`; only `test-author` and `implementer` write in `lib/`, `test/`, `assets/`, `config/`. |
+| Paths per role | One script `.claude/hooks/guard.sh` on PreToolUse. The hook input has **`agent_type`** (the role name) and `agent_id`. The script has one table: role → allowed write paths. Only `architect` and `spec-keeper` write in `specs/`; only `test-author` and `implementer` write in `lib/`, `test/`, `assets/`, `config/`, `priv/`. The `test-author` also writes in `.claude/hooks/test/` (owner decision 2026-11-28, ml-1a7.7). The match needs a file name under that path, so `.claude/hooks/testx/` and the bare directory stay blocked. The `implementer` and all other roles stay blocked from all of `.claude/`. The `test-author` stays blocked from `.claude/hooks/guard.sh`, `.claude/hooks/bash-policy.sh`, `.claude/settings.json` and `.claude/agents/`. |
 | Read-only check | `.claude/hooks/readonly-check.sh` on `SubagentStart` and `SubagentStop`. The roles `verifier`, `reviewer`, `security-reviewer` and `scout` have `Bash`, and `guard.sh` checks only the Edit and Write tools. At start, the hook saves the HEAD and `git status` of the `cwd`. At stop, it compares them. If a file changed or a commit was made, it blocks the stop (exit 2) and names the changed paths. A missing snapshot or bad input also blocks. On a second stop with changes (`stop_hook_active=true`), the hook allows the stop (no loop), keeps the snapshot, prints a warning and writes `<git-common-dir>/mqtt-lens-ro/<agent_id>.violation` (role, time, problems). The orchestrator looks for these files ([session start](/process/orchestrator.md)). Other roles are not blocked. This control detects the change after the fact. It does not prevent it. |
 | Merge | `bash-policy.sh` and `guard.sh` on PreToolUse. Every role agent (any `agent_type` other than `orchestrator`) is blocked from `gh pr merge`. The main session (no `agent_type`) and the orchestrator can run only `gh pr merge <n> --rebase`. The owner's word is a written rule, not a hook ([0012](/decisions/0012-merge-on-owner-word.md)). |
 | Role-only hooks | Frontmatter `hooks:` (they run only while that agent runs). Used for the test-tamper check of the implementer. |

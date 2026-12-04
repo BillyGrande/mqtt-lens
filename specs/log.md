@@ -1,5 +1,9 @@
 # Log
 
+## 2026-12-04
+
+- Test-author may write `.claude/hooks/test/` (ml-1a7.7, PR #26). Owner decision 2026-11-28. Updated the paths-per-role row in `process/roles.md`. This row also did not list `priv/`; fixed it (ml-1a7.7.1). Open follow-ups: ml-1a7.7.2 (hook tests not in CI), ml-1a7.7.3 (test-author could weaken hook tests), ml-1a7.7.4 (hook tests run with bash by other roles). `roles.md` `generated.at` changed; `status` stays `draft` (no owner approval yet).
+
 ## 2026-11-27
 
 - Documented the controls from the dry run (ml-2p3.15). Orchestrator file and spec: the `<git-common-dir>/mqtt-lens-ro/*.violation` check at session start and before each merge decision, the stage hand-off (`bd unclaim <id> --force`, then remove the stage worktree), the replacement branch and PR after a rebase conflict (force push is blocked), and the PR head check before a merge. `roles.md`: `isolation: worktree` and the detached checkout for verifier, reviewer and security-reviewer, and the `.violation` file on a second stop. `beads.md`: every task has a `Verify` line, criteria must be checkable on the PR, loop outcomes go to the epic. `.gitignore`: `.claude/worktrees/`. No `status` or `generated` field changed.
