@@ -27,14 +27,23 @@ case "$role" in
   *) exit 0 ;;
 esac
 
-# Role allowed-path table. No entry means no writes.
+# Role path table. No entry means no writes.
+# allowed_dirs: the role may write only under these directories.
+# allow_all=1: the role may write any repo path except under denied_dirs.
 allowed_dirs=""
+allow_all=0
+denied_dirs=""
 case "$role" in
   architect | spec-keeper) allowed_dirs="specs" ;;
   # The test-author also writes hook tests (owner decision 2026-11-28, ml-1a7.7).
   # The hook code and the rest of .claude/ stay blocked for every role.
   test-author) allowed_dirs="lib test assets config priv .claude/hooks/test" ;;
-  implementer) allowed_dirs="lib test assets config priv" ;;
+  # The implementer writes anywhere except the guards, git, beads and specs
+  # (owner decision 2026-12-04, ml-1a7.10). The test-tamper check below still applies.
+  implementer)
+    allow_all=1
+    denied_dirs=".claude .git .githooks .beads specs"
+    ;;
 esac
 
 # --- Orchestrator Bash allow-list
@@ -81,7 +90,7 @@ case "$tool" in
   *) exit 0 ;;
 esac
 
-[ -n "$allowed_dirs" ] || block "role $role may not write files"
+[ -n "$allowed_dirs" ] || [ "$allow_all" -eq 1 ] || block "role $role may not write files"
 
 path="$(printf '%s' "$input" | jq -r '.tool_input.file_path // .tool_input.notebook_path // ""')"
 [ -n "$path" ] || block "write tool without a path"
@@ -111,10 +120,15 @@ case "$abs" in
   *) block "path $path is outside the repo root" ;;
 esac
 
-ok=0
+ok="$allow_all"
 for d in $allowed_dirs; do
   case "$rel" in
     "$d"/?*) ok=1 ;;
+  esac
+done
+for d in $denied_dirs; do
+  case "$rel" in
+    "$d" | "$d"/*) ok=0 ;;
   esac
 done
 [ "$ok" -eq 1 ] || block "role $role may not write $rel"
