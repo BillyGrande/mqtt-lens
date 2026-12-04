@@ -6,7 +6,7 @@ status: draft
 tags: [testing]
 generated:
   by: claude-sonnet-5-5
-  at: 2026-11-24T10:19:47Z
+  at: 2026-12-04T16:00:00Z
 x-mqttlens-source: docs/DESIGN.md §11
 ---
 
@@ -22,3 +22,10 @@ x-mqttlens-source: docs/DESIGN.md §11
 | XSS corpus | Topic names and payloads with `<script>`, `<img onerror>`, `javascript:`, `"><svg onload>`, bidi overrides. Check that the rendered HTML contains only escaped text. Browser test (Playwright) that no script runs and the console has no CSP violation (stage 1b). |
 | Resource | Flood the store with unique topics and big payloads; check the limits and the memory. Slow client → resync, not memory growth. Atom count is constant after a flood. |
 | Integration | EMQX + Keycloak in Docker Compose (realm import). Full login, tree, live updates. |
+
+## Coverage gate (as built, ml-1qx.2)
+
+- `scripts/ci/coverage.sh` is part of `make check`. It runs `mix test --cover` and reads the summary. It can also read a saved report: `coverage.sh REPORT`.
+- It passes only when `MqttLens.Authz`, `MqttLens.Authz.Scope`, `MqttLens.Authz.Role` and `MqttLens.Authz.Topic` each show exactly `100.00%`. It fails closed: a module that is missing from the report fails. It also fails when `mix test --cover` fails.
+- `mix.exs` sets `test_coverage: [summary: [threshold: 0]]`. `mix test --cover` has no global threshold, so `coverage.sh` is the only coverage gate.
+- `test/scripts/coverage_test.exs` proves both fail cases (module below 100% and module missing).
