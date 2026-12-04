@@ -115,6 +115,17 @@ check "implementer blocked from repo root itself" 2 "$(edit implementer Write "$
 check "implementer blocked: symlink into .claude" 2 "$(edit implementer Write lnk_claude/settings.json)"
 check "implementer MultiEdit .claude" 2 "$(edit implementer MultiEdit .claude/settings.json)"
 check "implementer NotebookEdit .beads" 2 "$(edit implementer NotebookEdit .beads/n.ipynb)"
+# Agent instruction and tool files (ml-1a7.10.1), case (ml-1a7.10.2), nested .git (ml-1a7.10.3).
+for p in CLAUDE.md CLAUDE.local.md AGENTS.md REVIEW.md .mcp.json lib/CLAUDE.md test/sub/CLAUDE.local.md \
+  docs/AGENTS.md claude.md Claude.Local.md review.md .MCP.json \
+  .Claude/settings.json .CLAUDE/hooks/guard.sh .GITHOOKS/pre-commit .Beads/x Specs/a.md SPECS/x.md .GIT/config \
+  lib/.git/config deps/x/.git .Git; do
+  check "implementer blocked from $p" 2 "$(edit implementer Write "$p")"
+done
+check "implementer Edit blocked from CLAUDE.md" 2 "$(edit implementer Edit CLAUDE.md)"
+check "implementer: lib/REVIEW.md is not the root REVIEW.md" 0 "$(edit implementer Write lib/REVIEW.md)"
+check "implementer: CLAUDE.md.bak is allowed" 0 "$(edit implementer Write docs/CLAUDE.md.bak)"
+check "implementer: .gitignore is not .git" 0 "$(edit implementer Write lib/.gitignore)"
 check "implementer: .claudex is not .claude" 0 "$(edit implementer Write .claudex/a)"
 check "implementer: specsx is not specs" 0 "$(edit implementer Write specsx/a.md)"
 check "implementer MultiEdit lib" 0 "$(edit implementer MultiEdit lib/a.ex)"
