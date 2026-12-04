@@ -6,11 +6,12 @@ status: approved
 tags: [authz, security]
 generated:
   by: claude-sonnet-5-5
-  at: 2026-11-24T10:19:47Z
+  at: 2026-12-04T14:30:00Z
 verified:
   - by: human:BillyGrande
     at: 2026-11-28T00:00:00Z
 x-mqttlens-source: docs/DESIGN.md §5
+x-mqttlens-beads: [ml-1qx.1]
 ---
 
 # Authorization
@@ -41,6 +42,22 @@ deny   = []
 - Filters are checked at startup: an invalid filter stops the application (fail closed).
 - At login, the user's roles compile into one `%MqttLens.Authz.Scope{}` struct. The struct
   is kept in the session and assigned to the socket.
+
+## Topic matcher (as built)
+
+Module `MqttLens.Authz.Topic` (`lib/mqtt_lens/authz/topic.ex`) is pure. It has no state and makes no atoms from input.
+
+- `validate_topic/1` and `validate_filter/1` return `:ok` or `{:error, reason}`. They never raise. Non-binary input gives `{:error, :not_a_binary}`.
+- A topic name or a filter has 1 to 65 535 bytes, is valid UTF-8, and has no U+0000. A topic name has no `+` and no `#`.
+- In a filter, `+` must be a whole level. `#` must be a whole level and the last level. Empty levels are allowed (`a//b`).
+- `reason` is one of 8 fixed atoms: `:not_a_binary`, `:empty`, `:too_long`, `:invalid_utf8`, `:null_char`, `:wildcard_in_topic`, `:misplaced_plus`, `:misplaced_hash`.
+- `matches?(filter, topic)` returns a boolean. The filter comes first. Use it only for values that passed validation. It raises `FunctionClauseError` on non-binary input.
+  - `+` matches exactly one level, also an empty level.
+  - `#` matches the rest of the topic and also the parent level (`a/#` matches `a`).
+  - Matching is byte-exact and case-sensitive.
+  - A topic whose first level starts with `$` does not match a filter whose first level is `+` or `#`. `$SYS/#` matches `$SYS/x`.
+- `matches?/2` does not validate. An invalid filter can match nothing, so the caller must validate every filter and topic first. `Role.new/1`, `narrow/2` and `visible?/2` (ml-1qx.2) must do this. This is important for deny filters (fail closed).
+- Tests: unit tests for each reason and the MQTT 5.0 examples (4.7.1.2, 4.7.1.3, 4.7.2), and 12 property tests with 1 000 runs each against a reference matcher in `test/support`. Coverage of the module is 100%. The reference matcher has the same clause structure as `Topic`, so the spec examples are the independent check (ml-1qx.1.2).
 
 ## Where the check runs
 
