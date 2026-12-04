@@ -69,6 +69,12 @@ smoke "Read .env blocked" PreToolUse Read \
   "{\"tool_name\":\"Read\",\"tool_input\":{\"file_path\":\"$root/.env\"},\"cwd\":\"$root\"}" any2
 smoke "Edit README.md (no agent_type) allowed" PreToolUse Edit \
   "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$root/README.md\"},\"cwd\":\"$root\"}" all0
+smoke "Agent emergency from orchestrator blocked" PreToolUse Agent \
+  "{\"agent_type\":\"orchestrator\",\"tool_name\":\"Agent\",\"tool_input\":{\"subagent_type\":\"emergency\"},\"cwd\":\"$root\"}" any2
+smoke "Task emergency from orchestrator blocked" PreToolUse Task \
+  "{\"agent_type\":\"orchestrator\",\"tool_name\":\"Task\",\"tool_input\":{\"subagent_type\":\"emergency\"},\"cwd\":\"$root\"}" any2
+smoke "Agent emergency from main session allowed" PreToolUse Agent \
+  "{\"tool_name\":\"Agent\",\"tool_input\":{\"subagent_type\":\"emergency\"},\"cwd\":\"$root\"}" all0
 
 # Wiring checks: env, and each hook script is registered and executable.
 for k in DO_NOT_TRACK DOLT_DISABLE_EVENT_FLUSH; do
