@@ -14,6 +14,12 @@ defmodule MqttLens.AuthzTest do
   The tests do not use `%Scope{}` or `%Role{}` literals. They use
   `is_struct/2` and `struct/1`, so that each test fails alone at run time
   while a module is missing.
+
+  ml-1qx.2.1: a Role or a Scope made with `struct/2` skips `Role.new/1` and
+  `narrow/2`. `compile/2` and `visible?/2` must not trust their content. A role
+  list with one invalid role compiles to a Scope that sees nothing (the spec
+  says that an invalid filter fails closed). `visible?/2` on a Scope with an
+  invalid allow, deny or view value is false for every topic.
   """
   use ExUnit.Case, async: true
 
@@ -430,6 +436,187 @@ defmodule MqttLens.AuthzTest do
       test "rejects a non-binary filter: #{inspect(value)}" do
         scope = scope([@ops_role], [@ops])
         assert {:error, _} = Authz.narrow(scope, unquote(Macro.escape(value)))
+      end
+    end
+  end
+
+  # Topics for the "sees nothing" checks of ml-1qx.2.1. Each one is visible
+  # with allow # and $SYS/# when nothing else stops it.
+  @probe_topics [
+    "secret/a/x",
+    "a",
+    "telemetry/dev/t1",
+    "events/dev/secrets/key",
+    "fleet/truck/7",
+    "$SYS/broker/uptime"
+  ]
+
+  # A Role made with struct/2, so Role.new/1 does not check it. Without the
+  # fields, it applies to @ops and allows everything.
+  defp raw_role(fields) do
+    defaults = %{name: "raw", groups: [@ops], allow: ["#", "$SYS/#"], deny: []}
+    struct(Role, Map.merge(defaults, Map.new(fields)))
+  end
+
+  # A Scope made with struct/2. Without the fields, it sees every topic.
+  defp raw_scope(fields) do
+    defaults = %{roles: ["raw"], allow: ["#", "$SYS/#"], deny: [], view: []}
+    struct(Scope, Map.merge(defaults, Map.new(fields)))
+  end
+
+  defp assert_sees_nothing(scope, label) do
+    assert is_struct(scope, Scope), "#{label}: not a Scope: #{inspect(scope, structs: false)}"
+
+    for topic <- @probe_topics do
+      assert Authz.visible?(scope, topic) == false, "#{label}: #{inspect(topic)} is visible"
+    end
+  end
+
+  describe "compile/2 with a Role that Role.new/1 did not check (ml-1qx.2.1)" do
+    # Spec features/authorization.md: an invalid filter stops the application
+    # (fail closed). compile/2 returns a Scope, so the fail-closed result is a
+    # Scope that sees nothing. One invalid role in the list is sufficient,
+    # also when the role does not apply to the user groups.
+
+    test "the control: a valid raw role with allow # sees the probe topics" do
+      scope = Authz.compile([raw_role([])], [@ops])
+      for topic <- @probe_topics, do: assert(Authz.visible?(scope, topic), topic)
+    end
+
+    test "the probe: allow #, deny secret/#/x does not show secret/a/x" do
+      scope = Authz.compile([raw_role(deny: ["secret/#/x"])], [@ops])
+
+      refute Authz.visible?(scope, "secret/a/x")
+      assert_sees_nothing(scope, "deny secret/#/x")
+    end
+
+    for {label, filter} <- @invalid_filters do
+      test "an invalid deny filter gives a scope that sees nothing: #{label}" do
+        role = raw_role(deny: [unquote(filter)])
+        assert_sees_nothing(Authz.compile([role], [@ops]), unquote(label))
+      end
+
+      test "an invalid deny filter after valid ones gives a scope that sees nothing: #{label}" do
+        role = raw_role(deny: ["events/dev/secrets/#", unquote(filter)])
+        assert_sees_nothing(Authz.compile([role], [@ops]), unquote(label))
+      end
+
+      test "an invalid allow filter gives a scope that sees nothing: #{label}" do
+        role = raw_role(allow: ["#", "$SYS/#", unquote(filter)])
+        assert_sees_nothing(Authz.compile([role], [@ops]), unquote(label))
+      end
+    end
+
+    for value <- @non_binaries do
+      test "a non-binary deny element gives a scope that sees nothing: #{inspect(value)}" do
+        role = raw_role(deny: [unquote(Macro.escape(value))])
+        assert_sees_nothing(Authz.compile([role], [@ops]), "deny element")
+      end
+
+      test "a non-binary allow element gives a scope that sees nothing: #{inspect(value)}" do
+        role = raw_role(allow: ["#", "$SYS/#", unquote(Macro.escape(value))])
+        assert_sees_nothing(Authz.compile([role], [@ops]), "allow element")
+      end
+    end
+
+    for key <- [:allow, :deny, :groups], value <- [nil, "#", :all, %{"a" => "#"}, {"#"}] do
+      test "#{key} that is not a list gives a scope that sees nothing: #{inspect(value)}" do
+        role = raw_role([{unquote(key), unquote(Macro.escape(value))}])
+        assert_sees_nothing(Authz.compile([role], [@ops]), "#{unquote(key)}")
+      end
+    end
+
+    test "allow, deny and groups as improper lists give a scope that sees nothing" do
+      for {key, value} <- [
+            allow: ["#" | "$SYS/#"],
+            deny: ["a" | "secret/#/x"],
+            groups: [@ops | "/x"]
+          ] do
+        assert_sees_nothing(Authz.compile([raw_role([{key, value}])], [@ops]), "#{key}")
+      end
+    end
+
+    for value <- [nil, :ops, ~c"/mqtt-lens/ops", 1] do
+      test "a non-string group gives a scope that sees nothing: #{inspect(value)}" do
+        role = raw_role(groups: [@ops, unquote(Macro.escape(value))])
+        assert_sees_nothing(Authz.compile([role], [@ops]), "groups")
+      end
+    end
+
+    for value <- [nil, :raw, 1, ~c"raw", ["raw"]] do
+      test "a name that is not a string gives a scope that sees nothing: #{inspect(value)}" do
+        role = raw_role(name: unquote(Macro.escape(value)))
+        assert_sees_nothing(Authz.compile([role], [@ops]), "name")
+      end
+    end
+
+    test "a valid applied role does not hide an invalid deny of another applied role" do
+      roles = [role!(@ops_role), raw_role(groups: [@dev], deny: ["secret/#/x"])]
+      assert_sees_nothing(Authz.compile(roles, [@ops, @dev]), "two roles")
+      assert_sees_nothing(Authz.compile(Enum.reverse(roles), [@ops, @dev]), "two roles reversed")
+    end
+
+    test "an invalid role that does not apply still gives a scope that sees nothing" do
+      roles = [role!(@ops_role), raw_role(groups: ["/other"], deny: ["secret/#/x"])]
+      assert_sees_nothing(Authz.compile(roles, [@ops]), "role not applied")
+    end
+
+    test "an invalid allow of a role that does not apply gives a scope that sees nothing" do
+      roles = [role!(@ops_role), raw_role(groups: ["/other"], allow: ["a/#/b"])]
+      assert_sees_nothing(Authz.compile(roles, [@ops]), "allow of role not applied")
+    end
+
+    test "a narrow of the result still sees nothing" do
+      scope = Authz.compile([raw_role(deny: ["secret/#/x"])], [@ops])
+      assert_sees_nothing(narrow!(scope, "#"), "after narrow #")
+      assert_sees_nothing(narrow!(scope, "secret/#"), "after narrow secret/#")
+    end
+  end
+
+  describe "visible?/2 with a Scope that compile/2 did not make (ml-1qx.2.1)" do
+    test "the control: a valid raw scope with allow # sees the probe topics" do
+      scope = raw_scope([])
+      for topic <- @probe_topics, do: assert(Authz.visible?(scope, topic), topic)
+    end
+
+    test "the probe: allow #, deny secret/#/x does not show any topic" do
+      assert_sees_nothing(raw_scope(deny: ["secret/#/x"]), "deny secret/#/x")
+    end
+
+    for {label, filter} <- @invalid_filters do
+      test "an invalid deny filter: false for every topic: #{label}" do
+        assert_sees_nothing(raw_scope(deny: [unquote(filter)]), unquote(label))
+      end
+
+      test "an invalid allow filter: false for every topic: #{label}" do
+        assert_sees_nothing(raw_scope(allow: ["#", "$SYS/#", unquote(filter)]), unquote(label))
+      end
+
+      test "an invalid view filter: false for every topic: #{label}" do
+        assert_sees_nothing(raw_scope(view: ["#", unquote(filter)]), unquote(label))
+        assert_sees_nothing(raw_scope(view: [unquote(filter), "#"]), unquote(label))
+      end
+    end
+
+    for value <- @non_binaries do
+      test "a non-binary element: false and no raise: #{inspect(value)}" do
+        v = unquote(Macro.escape(value))
+        assert_sees_nothing(raw_scope(allow: ["#", "$SYS/#", v]), "allow element")
+        assert_sees_nothing(raw_scope(deny: [v]), "deny element")
+        assert_sees_nothing(raw_scope(view: ["#", v]), "view element")
+      end
+    end
+
+    for key <- [:allow, :deny, :view], value <- [nil, "#", :all, %{"a" => "#"}, {"#"}] do
+      test "#{key} that is not a list: false and no raise: #{inspect(value)}" do
+        scope = raw_scope([{unquote(key), unquote(Macro.escape(value))}])
+        assert_sees_nothing(scope, "#{unquote(key)}")
+      end
+    end
+
+    test "allow, deny and view as improper lists: false and no raise" do
+      for {key, value} <- [allow: ["#" | "$SYS/#"], deny: ["a" | "secret/#/x"], view: ["#" | "a"]] do
+        assert_sees_nothing(raw_scope([{key, value}]), "#{key}")
       end
     end
   end
