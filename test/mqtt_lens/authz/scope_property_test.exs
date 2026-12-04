@@ -8,7 +8,10 @@ defmodule MqttLens.Authz.ScopePropertyTest do
   Properties: narrow never widens, deny always wins over allow, a scope from
   no roles sees nothing, and a `$`-topic is visible only with an allow whose
   first level is the same `$`-level. `visible?/2` is also compared with the
-  simple reference `MqttLens.Authz.ScopeReference`. Each property has at
+  simple reference `MqttLens.Authz.ScopeReference`. For ml-1qx.2.1: a role
+  list with one Role made with `struct/2` that has an invalid filter or field
+  sees no topic, and `visible?/2` on a Scope made with `struct/2` that has a
+  bad allow, deny or view element is false for every topic. Each property has at
   least 1000 runs, as the topic properties (ml-1qx.1).
   """
   use ExUnit.Case, async: true
@@ -16,6 +19,7 @@ defmodule MqttLens.Authz.ScopePropertyTest do
 
   alias MqttLens.Authz
   alias MqttLens.Authz.Role
+  alias MqttLens.Authz.Scope
   alias MqttLens.Authz.ScopeGenerators, as: Gen
   alias MqttLens.Authz.ScopeReference, as: Reference
   alias MqttLens.Authz.TopicGenerators
@@ -303,6 +307,125 @@ defmodule MqttLens.Authz.ScopePropertyTest do
         scope = Authz.compile(roles!([map]), ["/s"])
 
         assert Authz.visible?(scope, topic)
+      end
+    end
+  end
+
+  # ml-1qx.2.1: a Role or a Scope made with struct/2 skips Role.new/1 and
+  # narrow/2. One invalid role in the list gives a Scope that sees nothing.
+
+  # A proper list of binaries that each pass check.
+  defp good_list?([], _check), do: true
+
+  defp good_list?([head | tail], check) when is_binary(head),
+    do: check.(head) and good_list?(tail, check)
+
+  defp good_list?(_other, _check), do: false
+
+  defp valid_role_fields?(%{name: name, groups: groups, allow: allow, deny: deny}) do
+    is_binary(name) and good_list?(groups, fn _ -> true end) and
+      good_list?(allow, &TopicReference.valid_filter?/1) and
+      good_list?(deny, &TopicReference.valid_filter?/1)
+  end
+
+  defp any_topic, do: StreamData.one_of([Gen.topic(), dollar_topic()])
+
+  # A filter list with one bad element at a random place.
+  defp with_bad_element(valid) do
+    {StreamData.list_of(Gen.filter(), max_length: 3), Gen.bad_filter_element(),
+     StreamData.integer(0..3)}
+    |> StreamData.tuple()
+    |> StreamData.map(fn {list, bad, index} -> List.insert_at(valid ++ list, index, bad) end)
+  end
+
+  defp raw_role(fields) do
+    defaults = %{name: "raw", groups: ["/r"], allow: ["#", "$SYS/#"], deny: []}
+    struct(Role, Map.merge(defaults, Map.new(fields)))
+  end
+
+  describe "a struct-literal Role with invalid content (ml-1qx.2.1)" do
+    property "a role list with an invalid deny filter sees no topic" do
+      check all(
+              maps <- Gen.role_maps(),
+              groups <- Gen.user_groups(),
+              raw_groups <- StreamData.list_of(Gen.group(), min_length: 1, max_length: 2),
+              applies <- StreamData.boolean(),
+              deny <- with_bad_element([]),
+              index <- StreamData.integer(0..4),
+              topic <- any_topic(),
+              max_runs: @runs
+            ) do
+        raw_groups = if applies, do: ["/r" | raw_groups], else: raw_groups
+        bad = raw_role(groups: raw_groups, deny: deny)
+        roles = List.insert_at(roles!(maps), index, bad)
+        user_groups = ["/r" | groups]
+        scope = Authz.compile(roles, user_groups)
+
+        assert Authz.visible?(scope, topic) == false,
+               "deny #{inspect(deny)} groups #{inspect(raw_groups)}: #{inspect(topic)} is visible"
+
+        assert Authz.visible?(scope, "secret/a/x") == false
+      end
+    end
+
+    property "a role list with an invalid allow filter sees no topic" do
+      check all(
+              maps <- Gen.role_maps(),
+              groups <- Gen.user_groups(),
+              allow <- with_bad_element(["#", "$SYS/#"]),
+              index <- StreamData.integer(0..4),
+              topic <- any_topic(),
+              max_runs: @runs
+            ) do
+        roles = List.insert_at(roles!(maps), index, raw_role(allow: allow))
+        scope = Authz.compile(roles, ["/r" | groups])
+
+        assert Authz.visible?(scope, topic) == false,
+               "allow #{inspect(allow)}: #{inspect(topic)} is visible"
+      end
+    end
+
+    property "a role with any non-valid field value sees no topic and does not raise" do
+      check all(
+              key <- StreamData.member_of([:name, :groups, :allow, :deny]),
+              value <- TopicGenerators.non_binary_term(),
+              topic <- any_topic(),
+              max_runs: @runs
+            ) do
+        role = raw_role([{key, value}])
+
+        unless valid_role_fields?(Map.from_struct(role)) do
+          scope = Authz.compile([role], ["/r"])
+
+          assert Authz.visible?(scope, topic) == false,
+                 "#{key} #{inspect(value)}: #{inspect(topic)} is visible"
+        end
+      end
+    end
+  end
+
+  describe "a struct-literal Scope with invalid content (ml-1qx.2.1)" do
+    property "visible?/2 is false for every topic when allow, deny or view has a bad element" do
+      check all(
+              key <- StreamData.member_of([:allow, :deny, :view]),
+              allow <- with_bad_element(["#", "$SYS/#"]),
+              deny <- with_bad_element([]),
+              view <- with_bad_element(["#"]),
+              topic <- any_topic(),
+              max_runs: @runs
+            ) do
+        fields =
+          case key do
+            :allow -> [allow: allow]
+            :deny -> [deny: deny]
+            :view -> [view: view]
+          end
+
+        defaults = [roles: ["raw"], allow: ["#", "$SYS/#"], deny: [], view: []]
+        scope = struct(Scope, Keyword.merge(defaults, fields))
+
+        assert Authz.visible?(scope, topic) == false,
+               "#{inspect(fields)}: #{inspect(topic)} is visible"
       end
     end
   end
