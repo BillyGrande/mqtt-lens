@@ -18,13 +18,17 @@ defmodule MqttLens.Authz do
   """
   @spec compile([Role.t()], [String.t()]) :: Scope.t()
   def compile(roles, user_groups) do
-    applied = applied(roles, user_groups)
+    if valid_roles?(roles) do
+      applied = applied(roles, user_groups)
 
-    %Scope{
-      roles: Enum.map(applied, & &1.name),
-      allow: Enum.flat_map(applied, & &1.allow),
-      deny: Enum.flat_map(applied, & &1.deny)
-    }
+      %Scope{
+        roles: Enum.map(applied, & &1.name),
+        allow: Enum.flat_map(applied, & &1.allow),
+        deny: Enum.flat_map(applied, & &1.deny)
+      }
+    else
+      %Scope{}
+    end
   end
 
   @doc "Returns the names of the roles that apply to the user groups."
@@ -39,7 +43,7 @@ defmodule MqttLens.Authz do
   """
   @spec visible?(Scope.t(), term()) :: boolean()
   def visible?(%Scope{allow: allow, deny: deny, view: view}, topic) do
-    Topic.validate_topic(topic) == :ok and
+    Topic.validate_topic(topic) == :ok and valid_scope?(allow, deny, view) and
       Enum.any?(allow, &Topic.matches?(&1, topic)) and
       not Enum.any?(deny, &Topic.matches?(&1, topic)) and
       Enum.all?(view, &Topic.matches?(&1, topic))
@@ -54,6 +58,16 @@ defmodule MqttLens.Authz do
     with :ok <- Topic.validate_filter(filter) do
       {:ok, %Scope{scope | view: view ++ [filter]}}
     end
+  end
+
+  defp valid_roles?(roles) do
+    roles == [] or
+      (match?([_ | _], roles) and match?({:ok, _}, Role.check(hd(roles))) and
+         valid_roles?(tl(roles)))
+  end
+
+  defp valid_scope?(allow, deny, view) do
+    Role.valid_filters?(allow) and Role.valid_filters?(deny) and Role.valid_filters?(view)
   end
 
   defp applied(roles, user_groups) do
