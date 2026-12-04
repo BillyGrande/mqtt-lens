@@ -22,6 +22,7 @@ defmodule MqttLens.Authz.Role do
 
   @type reason ::
           :not_a_map
+          | :not_a_role
           | :bad_keys
           | :bad_name
           | :bad_groups
@@ -35,16 +36,39 @@ defmodule MqttLens.Authz.Role do
   """
   @spec new(term()) :: {:ok, t()} | {:error, reason()}
   def new(map) when is_map(map) do
-    with :ok <- check_keys(map),
-         {:ok, name} <- name(map["name"]),
-         {:ok, groups} <- strings(map["groups"], :bad_groups),
-         {:ok, allow} <- filters(map["allow"], :allow, :bad_allow),
-         {:ok, deny} <- filters(map["deny"], :deny, :bad_deny) do
-      {:ok, %__MODULE__{name: name, groups: groups, allow: allow, deny: deny}}
+    with :ok <- check_keys(map) do
+      check(%__MODULE__{
+        name: map["name"],
+        groups: map["groups"],
+        allow: map["allow"],
+        deny: map["deny"]
+      })
     end
   end
 
   def new(_other), do: {:error, :not_a_map}
+
+  @doc """
+  Checks the content of a role struct. This is the one validation that `new/1`,
+  `MqttLens.Authz.compile/2` and `valid?/1` use. Returns `{:ok, role}` or an
+  error. It never raises.
+  """
+  @spec check(term()) :: {:ok, t()} | {:error, reason()}
+  def check(role),
+    do: if(is_struct(role, __MODULE__), do: check_fields(role), else: {:error, :not_a_role})
+
+  defp check_fields(%{name: name, groups: groups, allow: allow, deny: deny} = role) do
+    with {:ok, _name} <- name(name),
+         {:ok, _groups} <- strings(groups, :bad_groups),
+         {:ok, _allow} <- filters(allow, :allow, :bad_allow),
+         {:ok, _deny} <- filters(deny, :deny, :bad_deny) do
+      {:ok, role}
+    end
+  end
+
+  @doc "Returns `true` when `list` is a proper list of valid topic filters."
+  @spec valid_filters?(term()) :: boolean()
+  def valid_filters?(list), do: match?({:ok, _}, filters(list, :allow, :bad_allow))
 
   defp check_keys(map) do
     if map |> Map.keys() |> Enum.sort() == @keys, do: :ok, else: {:error, :bad_keys}
