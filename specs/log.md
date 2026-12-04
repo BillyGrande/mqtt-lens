@@ -3,6 +3,7 @@
 ## 2026-12-04
 
 - Test-author may write `.claude/hooks/test/` (ml-1a7.7, PR #26). Owner decision 2026-11-28. Updated the paths-per-role row in `process/roles.md`. This row also did not list `priv/`; fixed it (ml-1a7.7.1). Open follow-ups: ml-1a7.7.2 (hook tests not in CI), ml-1a7.7.3 (test-author could weaken hook tests), ml-1a7.7.4 (hook tests run with bash by other roles). `roles.md` `generated.at` changed; `status` stays `draft` (no owner approval yet).
+- As-built update for PR #27 (ml-1qx.1). Added the section "Topic matcher (as built)" to [authorization](/features/authorization.md): `MqttLens.Authz.Topic` API, the 8 reason atoms, the matching rules, and the rule that `matches?/2` does not validate. `generated.at` of authorization moved to 2026-12-04. The `verified` entry (2026-11-28) is now older than `generated.at`, so the owner must verify again. No other spec changed.
 
 ## 2026-11-27
 
