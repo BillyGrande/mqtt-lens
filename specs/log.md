@@ -1,5 +1,9 @@
 # Log
 
+## 2026-12-04
+
+- As-built update for PR #27 (ml-1qx.1). Added the section "Topic matcher (as built)" to [authorization](/features/authorization.md): `MqttLens.Authz.Topic` API, the 8 reason atoms, the matching rules, and the rule that `matches?/2` does not validate. `generated.at` of authorization moved to 2026-12-04. The `verified` entry (2026-11-28) is now older than `generated.at`, so the owner must verify again. No other spec changed.
+
 ## 2026-11-27
 
 - Documented the controls from the dry run (ml-2p3.15). Orchestrator file and spec: the `<git-common-dir>/mqtt-lens-ro/*.violation` check at session start and before each merge decision, the stage hand-off (`bd unclaim <id> --force`, then remove the stage worktree), the replacement branch and PR after a rebase conflict (force push is blocked), and the PR head check before a merge. `roles.md`: `isolation: worktree` and the detached checkout for verifier, reviewer and security-reviewer, and the `.violation` file on a second stop. `beads.md`: every task has a `Verify` line, criteria must be checkable on the PR, loop outcomes go to the epic. `.gitignore`: `.claude/worktrees/`. No `status` or `generated` field changed.
