@@ -126,11 +126,26 @@ for d in $allowed_dirs; do
     "$d"/?*) ok=1 ;;
   esac
 done
-for d in $denied_dirs; do
-  case "$rel" in
-    "$d" | "$d"/*) ok=0 ;;
+if [ "$allow_all" -eq 1 ]; then
+  # Compare in lower case: a case-insensitive file system maps .Claude to .claude (ml-1a7.10.2).
+  lrel="${rel,,}"
+  for d in $denied_dirs; do
+    case "$lrel" in
+      "$d" | "$d"/*) ok=0 ;;
+    esac
+  done
+  # A .git at any depth (ml-1a7.10.3).
+  case "/$lrel/" in
+    */.git/*) ok=0 ;;
   esac
-done
+  # Agent instruction and tool files (ml-1a7.10.1). Claude Code reads CLAUDE.md files at any depth.
+  case "/$lrel" in
+    */claude.md | */claude.local.md | */agents.md) ok=0 ;;
+  esac
+  case "$lrel" in
+    review.md | .mcp.json) ok=0 ;;
+  esac
+fi
 [ "$ok" -eq 1 ] || block "role $role may not write $rel"
 
 # --- Test-tamper (implementer only)
