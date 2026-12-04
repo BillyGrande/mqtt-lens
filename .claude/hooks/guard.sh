@@ -3,6 +3,8 @@
 # Input: hook JSON on stdin. Exit 0 = allow, exit 2 = block (stderr goes to Claude).
 # Specs: specs/process/roles.md, specs/process/orchestrator.md, specs/process/guardrails.md
 set -u
+# A fixed locale: the case compare below must not depend on the caller (ml-1a7.10.9).
+export LC_ALL=C
 
 block() {
   echo "guard.sh: blocked: $*" >&2
@@ -20,6 +22,20 @@ printf '%s' "$input" | jq -e '(has("agent_type") | not) or (.agent_type | type =
 
 role="$(printf '%s' "$input" | jq -r '.agent_type // ""')"
 tool="$(printf '%s' "$input" | jq -r '.tool_name // ""')"
+
+# --- Only the main session starts the emergency role (ml-1a7.11.1).
+# A call from any agent (agent_type present, the orchestrator too) is blocked.
+if [ "$tool" = "Agent" ] || [ "$tool" = "Task" ]; then
+  if [ -n "$role" ]; then
+    printf '%s' "$input" | jq -e '(.tool_input.subagent_type // "") | type == "string"' >/dev/null 2>&1 ||
+      block "subagent_type is not a string"
+    sub="$(printf '%s' "$input" | jq -r '.tool_input.subagent_type // ""')"
+    sub="${sub,,}"
+    sub="${sub//[[:space:]]/}"
+    [ "$sub" != "emergency" ] || block "only the main session may start the emergency role"
+  fi
+  exit 0
+fi
 
 # Main session (no agent_type) and unknown roles are allowed.
 case "$role" in
@@ -140,16 +156,17 @@ if [ "$allow_all" -eq 1 ]; then
       "$d" | "$d"/*) ok=0 ;;
     esac
   done
-  # A .git at any depth (ml-1a7.10.3).
+  # A .git, .claude or .claude-plugin directory at any depth (ml-1a7.10.3, ml-1a7.10.7).
   case "/$lrel/" in
-    */.git/*) ok=0 ;;
+    */.git/* | */.claude/* | */.claude-plugin/*) ok=0 ;;
   esac
-  # Agent instruction and tool files (ml-1a7.10.1). Claude Code reads CLAUDE.md files at any depth.
+  # Agent instruction and tool files (ml-1a7.10.1, ml-1a7.10.7), and .gitattributes, which can
+  # hide added lines from the denylist scans (ml-1a7.10.6). Claude Code reads CLAUDE.md at any depth.
   case "/$lrel" in
-    */claude.md | */claude.local.md | */agents.md) ok=0 ;;
+    */claude.md | */claude.local.md | */agents.md | */.mcp.json | */.gitattributes) ok=0 ;;
   esac
   case "$lrel" in
-    review.md | .mcp.json) ok=0 ;;
+    review.md) ok=0 ;;
   esac
 fi
 [ "$ok" -eq 1 ] || block "role $role may not write $rel"

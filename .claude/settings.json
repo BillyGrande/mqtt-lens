@@ -50,6 +50,15 @@
             "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/read-policy.sh"
           }
         ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard.sh"
+          }
+        ]
       }
     ],
     "PostToolUse": [
