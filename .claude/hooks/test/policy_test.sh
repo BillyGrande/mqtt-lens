@@ -121,7 +121,7 @@ check "bp allow main session merge --rebase" 0 "" $B "$(bj 'gh pr merge 5 --reba
 check "bp allow main session merge --rebase --delete-branch" 0 "" $B "$(bj 'gh pr merge 5 --rebase --delete-branch')"
 check "bp allow main session merge flag first" 0 "" $B "$(bj 'gh pr merge --rebase 5')"
 check "bp allow orchestrator merge --rebase" 0 "" $B "$(bja 'gh pr merge 5 --rebase' orchestrator)"
-for r in implementer verifier general-purpose test-author reviewer security-reviewer architect spec-keeper scout; do
+for r in implementer emergency verifier general-purpose test-author reviewer security-reviewer architect spec-keeper scout; do
   check "bp block $r merge --rebase" 2 "" $B "$(bja 'gh pr merge 5 --rebase' "$r")"
 done
 check "bp block merge without --rebase" 2 "" $B "$(bj 'gh pr merge 5')"

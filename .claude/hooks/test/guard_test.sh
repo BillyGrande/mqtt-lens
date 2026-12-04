@@ -158,6 +158,23 @@ check "dot segment normalised" 0 "$(edit implementer Write ./lib/./a.ex)"
 check "cwd not a git repo" 2 "$(edit implementer Write lib/a.ex "$outside")"
 check "absolute path from subdir cwd" 0 "$(edit implementer Write "$repo/lib/a.ex" "$repo/lib")"
 
+# --- emergency (owner decision 2026-12-04, ml-1a7.11): implementer paths plus .githooks, .beads, specs.
+for p in lib/a.ex Makefile mix.exs scripts/ci/test-tamper.sh .github/workflows/ci.yml \
+  .githooks/pre-commit .beads/issues.jsonl .beads/config.yaml specs/a.md specs/process/roles.md; do
+  check "emergency writes $p" 0 "$(edit emergency Write "$p")"
+done
+check "emergency Edit .githooks" 0 "$(edit emergency Edit .githooks/pre-push)"
+for p in .claude/settings.json .claude/hooks/guard.sh .claude/agents/emergency.md .claude/hooks/test/guard_test.sh \
+  .Claude/settings.json .git .git/config .GIT/config lib/.git/config CLAUDE.md lib/CLAUDE.md CLAUDE.local.md \
+  AGENTS.md REVIEW.md .mcp.json; do
+  check "emergency blocked from $p" 2 "$(edit emergency Write "$p")"
+done
+check "emergency blocked: symlink into .claude" 2 "$(edit emergency Write lnk_claude/settings.json)"
+check "emergency blocked: traversal" 2 "$(edit emergency Write lib/../.claude/x)"
+check "emergency blocked: outside root" 2 "$(edit emergency Write /etc/passwd)"
+check "tamper: emergency edits committed test" 2 "$(edit emergency Edit test/foo_test.exs)"
+check "tamper: emergency other test file allowed" 0 "$(edit emergency Write test/other_test.exs)"
+
 # --- No-write roles
 for r in verifier reviewer security-reviewer scout orchestrator; do
   check "$r blocked from Write" 2 "$(edit "$r" Write lib/a.ex)"
