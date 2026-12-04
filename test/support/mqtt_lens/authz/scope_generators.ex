@@ -12,6 +12,7 @@ defmodule MqttLens.Authz.ScopeGenerators do
   """
 
   alias MqttLens.Authz.TopicGenerators, as: Gen
+  alias MqttLens.Authz.TopicReference
   alias StreamData, as: SD
 
   @groups ["/mqtt-lens/dev", "/mqtt-lens/ops", "/mqtt-lens/dev/sub", "/MQTT-LENS/dev"]
@@ -63,4 +64,32 @@ defmodule MqttLens.Authz.ScopeGenerators do
 
   @doc "A list of 0 to 3 view filters."
   def view_filters, do: SD.list_of(filter(), max_length: 3)
+
+  @doc """
+  A binary that is not a valid topic filter (ml-1qx.2.1). It has a misplaced
+  `+` or `#`, is empty, has bytes that are not valid UTF-8, has U+0000, or is
+  a random binary. A random binary that is a valid filter gets the suffix
+  `/#/x`, so that its `#` is not the last level.
+  """
+  def invalid_filter do
+    random =
+      SD.map(Gen.any_binary(), fn value ->
+        if TopicReference.valid_filter?(value), do: value <> "/#/x", else: value
+      end)
+
+    SD.one_of([
+      Gen.misplaced_plus_filter(),
+      Gen.misplaced_hash_filter(),
+      SD.member_of(["", "secret/#/x", <<"a/", 0xFF>>, <<"a/", 0, "/b">>]),
+      random
+    ])
+  end
+
+  @doc """
+  An element of a filter list that `MqttLens.Authz.Role.new/1` rejects: an
+  invalid filter (often) or a term that is not a binary.
+  """
+  def bad_filter_element do
+    SD.frequency([{4, invalid_filter()}, {1, Gen.non_binary_term()}])
+  end
 end
