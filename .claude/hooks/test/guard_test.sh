@@ -32,6 +32,8 @@ echo i >"$repo/lib/impl.ex"
 git -C "$repo" add -A
 git -C "$repo" commit -q -m "impl"
 ln -s "$outside" "$repo/specs/escape"
+mkdir -p "$repo/.claude"
+ln -s "$repo/.claude" "$repo/lnk_claude"
 
 pass=0
 fail=0
@@ -90,8 +92,31 @@ check "test-author blocked from specs" 2 "$(edit test-author Write specs/a.md)"
 check "implementer blocked from specs" 2 "$(edit implementer Edit specs/a.md)"
 check "implementer blocked from hooks" 2 "$(edit implementer Write .claude/hooks/guard.sh)"
 check "implementer blocked from settings" 2 "$(edit implementer Write .claude/settings.json)"
-check "prefix confusion libx" 2 "$(edit implementer Write libx/a.ex)"
-check "bare dir name without file" 2 "$(edit implementer Write lib)"
+check "prefix confusion libx" 2 "$(edit test-author Write libx/a.ex)"
+check "bare dir name without file" 2 "$(edit test-author Write lib)"
+
+# --- implementer: deny-list (owner decision 2026-12-04, ml-1a7.10)
+# The implementer writes anywhere in the repo except .claude, .git, .githooks, .beads and specs.
+for p in Makefile mix.exs mix.lock README.md scripts/ci/coverage.sh scripts/ci/new.sh \
+  .github/workflows/ci.yml rel/env.sh.eex libx/a.ex docs/a.md .gitignore .credo.exs; do
+  check "implementer writes $p" 0 "$(edit implementer Write "$p")"
+done
+check "implementer Edit root file" 0 "$(edit implementer Edit Makefile)"
+check "implementer absolute root file" 0 "$(edit implementer Write "$repo/mix.exs")"
+for p in .claude/settings.json .claude/settings.local.json .claude/agents/implementer.md \
+  .claude/hooks/bash-policy.sh .claude/hooks/new.sh .claude/x .git .git/config .git/hooks/pre-commit \
+  .githooks/pre-commit .githooks .beads/issues.jsonl .beads specs specs/x.md specs/process/roles.md; do
+  check "implementer blocked from $p" 2 "$(edit implementer Write "$p")"
+done
+check "implementer blocked from .claude via dot segment" 2 "$(edit implementer Write ./.claude/./settings.json)"
+check "implementer blocked from .claude via absolute" 2 "$(edit implementer Write "$repo/.claude/settings.json")"
+check "implementer blocked from .git via .." 2 "$(edit implementer Write lib/../.git/config)"
+check "implementer blocked from repo root itself" 2 "$(edit implementer Write "$repo")"
+check "implementer blocked: symlink into .claude" 2 "$(edit implementer Write lnk_claude/settings.json)"
+check "implementer MultiEdit .claude" 2 "$(edit implementer MultiEdit .claude/settings.json)"
+check "implementer NotebookEdit .beads" 2 "$(edit implementer NotebookEdit .beads/n.ipynb)"
+check "implementer: .claudex is not .claude" 0 "$(edit implementer Write .claudex/a)"
+check "implementer: specsx is not specs" 0 "$(edit implementer Write specsx/a.md)"
 check "implementer MultiEdit lib" 0 "$(edit implementer MultiEdit lib/a.ex)"
 check "implementer NotebookEdit test" 0 "$(edit implementer NotebookEdit test/n.ipynb)"
 check "implementer NotebookEdit specs" 2 "$(edit implementer NotebookEdit specs/n.ipynb)"
