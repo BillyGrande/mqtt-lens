@@ -6,7 +6,7 @@ status: draft
 tags: [process, setup, session, beads, git]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-07T19:13:33Z
+  at: 2026-12-07T19:18:27Z
 x-mqttlens-beads: [ml-1a7.13]
 ---
 
@@ -193,7 +193,7 @@ There is no lock that enforces this rule. See the open questions.
 - **No merge commits on a task branch.** Never merge `main` into a task branch. The test-tamper check refuses a merge commit.
 - Force push is blocked. So a branch that is pushed cannot be rebased or rewritten in place. A broken branch, or a branch with a rebase conflict, gets a replacement branch `task/<id>-r2` ([dispatch rules](/process/orchestrator.md#dispatch-rules-performance-without-spaghetti)). The orchestrator cannot make it. The orchestrator writes an `ORCHESTRATOR DISPATCH` comment with `Branch: task/<id>-r2` and the commits to copy, then dispatches the runner for the kind of task:
   - A code task (a commit with a `Tests-Committed` trailer and a `Verify:` command): the implementer.
-  - A specs-only task: the role that made the PR (architect or spec-keeper) makes the `-r2` branch from `origin/main`.
+  - A specs-only task: the main session makes the `-r2` branch from `origin/main`. The architect and the spec-keeper do not make it and do not open PRs; the main session also opens the PR of a specs-only task.
   - A `.claude/**` task: the main session.
   The runner makes the branch from `origin/main`, cherry-picks the commits, runs the trailer check and the `Verify:` command (if the task has them) before the push, pushes, opens the new PR, and only then closes the old PR with a note that names the new PR.
   - **Cherry-pick conflict in a commit with a `Tests-Committed` trailer:** the implementer runs `git cherry-pick --abort`, does not edit the test files, pushes nothing and reports `RESULT: fail`. The test-author makes the tests commit again on the `-r2` branch (the same `Branch:` line). Then the implementer runs the normal way and makes the tests pass.
@@ -218,7 +218,7 @@ Merge only on the owner's word for that PR or batch, with `gh pr merge <n> --reb
 - Open question: the deny-list copy is by hand. There is no check that the two machines have the same deny-list version.
 - Open question: the one-active-machine rule has no lock. A possible control: a beads marker (for example a pinned issue with the name of the active machine) that section 2 sets and section 4 clears. The marker does not stop a race, because both machines read it before a pull. The owner decides.
 - Concern: no hook runs the scan before `bd dolt push`. The scan in section 4 step 4 is a written rule only. Beads data can go to the work repo without a scan if a session runs `bd dolt push` alone. A hook or a wrapper needs a follow-up task.
-- Concern: no written rule names who opens the PR of a kind A or kind B task. The implementer opens the PR of a kind C task only. This page says "the owner or the main session".
+- Concern: no written rule names who opens the PR of a kind A or kind B task. The implementer opens the PR of a kind C task only. This page says "the owner or the main session". The main session also opens the PR of a specs-only task and of a `.claude/**` task, and makes their `-r2` branch.
 
 # Citations
 
