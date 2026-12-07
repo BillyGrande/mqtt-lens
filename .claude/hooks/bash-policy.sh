@@ -9,13 +9,17 @@
 #   git push to main/master, force pushes, mass pushes (--all, --mirror, --tags)
 #   git reset --hard while on main (or when the branch cannot be read)
 #   git tag (create); docker/podman/buildah/nerdctl push
-#   the Claude CLI (claude, claude-code, npx/bunx/pnpx claude) for role agents (ml-1a7.12.1)
+#   the Claude CLI (claude, claude-code, package runners) for role agents (ml-1a7.12.1)
 # Before any gh call or git push, the active gh account must be BillyGrande.
 # Set MQTTLENS_GH_LOGIN to skip the lookup (tests only).
 #
 # Fail closed: unreadable input, unknown branch and failed account lookup all block.
+# Command-word finder (ml-1a7.12.1.1, ml-1a7.12.1.2): skips shell keywords, assignments,
+# redirections and wrappers with their options; follows launchers, find -exec, mix cmd and
+# package runners; a command substitution is checked, then stands as one word.
 # Limits: a shell string is split on ; & | ( ) { } and backticks, so a quoted text with
-# these characters can cause a false block. Variable indirection (git $X) is not seen.
+# these characters can cause a false block. Variable indirection (git $X), interpreters
+# (python, node cli.js) and unknown launchers are not seen (ml-1a7.10.8 class).
 set -u
 
 REQUIRED_LOGIN="BillyGrande"
@@ -242,65 +246,191 @@ handle_gh() {
   check_account
 }
 
-check_segment() {
-  local seg="$1" depth="$2"
-  local -a raw=() toks=()
-  local t name i skipnext=0 start=-1
-  read -ra raw <<<"$seg"
-  for t in "${raw[@]}"; do
-    t="${t//[\'\"\\]/}"
-    [ -n "$t" ] && toks+=("$t")
-  done
-  [ "${#toks[@]}" -gt 0 ] || return 0
-  for ((i = 0; i < ${#toks[@]}; i++)); do
-    t="${toks[$i]}"
-    if [ "$skipnext" -eq 1 ]; then
-      skipnext=0
-      continue
-    fi
-    name="${t##*/}"
+cli_block() {
+  [ -z "$agent" ] || block "a role agent may not start the Claude CLI"
+}
+
+# The Claude CLI by name (any path) or by package name.
+is_cli() {
+  case "${1##*/}" in
+    claude | claude-code) return 0 ;;
+  esac
+  case "$1" in
+    claude@* | claude-code@* | @anthropic-ai/claude-code | @anthropic-ai/claude-code@*) return 0 ;;
+  esac
+  return 1
+}
+
+# Skip the options of a wrapper in TOKS (the caller's array), from index $1.
+# $2: short options that take a value. $3: long options that take a value (space list).
+# $4: short options whose value is a command line. $5: the same for long options.
+# Sets OI to the index of the first token after the options. OCMD=1: OI is a command line.
+skip_opts() {
+  local i="$1" vs="$2" vl=" $3 " cs="$4" cl=" $5 " t c j rest lname adv
+  OCMD=0
+  while [ "$i" -lt "${#TOKS[@]}" ]; do
+    t="${TOKS[$i]}"
     case "$t" in
-      [A-Za-z_]*=*) continue ;;
+      --)
+        OI=$((i + 1))
+        return
+        ;;
+      --*=*)
+        lname="${t%%=*}"
+        lname="${lname#--}"
+        if [[ "$cl" == *" $lname "* ]]; then
+          TOKS[i]="${t#*=}"
+          OI=$i
+          OCMD=1
+          return
+        fi
+        i=$((i + 1))
+        ;;
+      --*)
+        lname="${t#--}"
+        if [[ "$cl" == *" $lname "* ]]; then
+          OI=$((i + 1))
+          OCMD=1
+          return
+        fi
+        if [[ "$vl" == *" $lname "* ]]; then i=$((i + 2)); else i=$((i + 1)); fi
+        ;;
+      -?*)
+        adv=1
+        for ((j = 1; j < ${#t}; j++)); do
+          c="${t:$j:1}"
+          rest="${t:$((j + 1))}"
+          if [ -n "$cs" ] && [[ "$cs" == *"$c"* ]]; then
+            if [ -n "$rest" ]; then
+              TOKS[i]="$rest"
+              OI=$i
+            else
+              OI=$((i + 1))
+            fi
+            OCMD=1
+            return
+          fi
+          if [ -n "$vs" ] && [[ "$vs" == *"$c"* ]]; then
+            [ -n "$rest" ] || adv=2
+            break
+          fi
+        done
+        i=$((i + adv))
+        ;;
+      *)
+        OI=$i
+        return
+        ;;
     esac
-    case "$name" in
-      sudo | doas | command | env | nohup | time | exec | builtin | nice | ionice | xargs | stdbuf)
+  done
+  OI=$i
+}
+
+# Find the command word in a token list and check the command (ml-1a7.12.1.1).
+# Shell keywords, assignments and wrappers (with their options) come before it.
+check_tokens() {
+  local depth="$1"
+  shift
+  [ "$depth" -le 5 ] || block "command nesting is too deep to check"
+  local -a TOKS=("$@")
+  local n=$# i=0 j t name OI=0 OCMD=0
+  while [ "$i" -lt "$n" ]; do
+    t="${TOKS[$i]}"
+    case "$t" in
+      [A-Za-z_]*=* | '!' | if | then | else | elif | while | until | do | coproc | -*)
+        i=$((i + 1))
         continue
+        ;;
+    esac
+    name="${t##*/}"
+    case "$name" in
+      sudo) skip_opts $((i + 1)) ughpUCDrtT "user group host prompt other-user close-from chdir role type command-timeout" "" "" ;;
+      doas) skip_opts $((i + 1)) uC "" "" "" ;;
+      env) skip_opts $((i + 1)) uC "unset chdir" S "split-string" ;;
+      exec) skip_opts $((i + 1)) a "" "" "" ;;
+      nice) skip_opts $((i + 1)) n "adjustment" "" "" ;;
+      ionice) skip_opts $((i + 1)) cnpPu "class classdata pid pgid uid" "" "" ;;
+      time) skip_opts $((i + 1)) fo "format output" "" "" ;;
+      stdbuf) skip_opts $((i + 1)) ioe "input output error" "" "" ;;
+      xargs) skip_opts $((i + 1)) adEILnPs "arg-file delimiter max-lines max-args max-procs max-chars process-slot-var" "" "" ;;
+      watch) skip_opts $((i + 1)) nq "interval equexit" "" "" ;;
+      nohup | builtin | setsid) skip_opts $((i + 1)) "" "" "" "" ;;
+      command)
+        # command -v / -V only looks up a name; it runs nothing.
+        for ((j = i + 1; j < n; j++)); do
+          case "${TOKS[$j]}" in
+            --) break ;;
+            --*) ;;
+            -*[vV]*) return 0 ;;
+            -*) ;;
+            *) break ;;
+          esac
+        done
+        skip_opts $((i + 1)) "" "" "" ""
         ;;
       timeout)
-        skipnext=1
-        continue
+        skip_opts $((i + 1)) sk "signal kill-after" "" ""
+        OI=$((OI + 1)) # the duration
+        ;;
+      flock)
+        # flock [options] file command... or flock [options] file -c command-line
+        skip_opts $((i + 1)) wE "timeout conflict-exit-code" c "command"
+        if [ "$OCMD" -eq 0 ]; then
+          OI=$((OI + 1)) # the lock file
+          case "${TOKS[$OI]:-}" in
+            -c | --command) OI=$((OI + 1)) ;;
+          esac
+        fi
+        ;;
+      find)
+        for ((j = i + 1; j < n; j++)); do
+          case "${TOKS[$j]}" in
+            -exec | -execdir | -ok | -okdir) check_tokens $((depth + 1)) "${TOKS[@]:$((j + 1))}" ;;
+          esac
+        done
+        return 0
+        ;;
+      mix)
+        [ "${TOKS[$((i + 1))]:-}" = "cmd" ] || return 0
+        skip_opts $((i + 2)) "" "app cd" "" ""
+        ;;
+      # Launchers with many options: each word after the launcher can be the command.
+      strace | ltrace | systemd-run | screen | tmux | script | su | runuser | chroot | unshare | nsenter | \
+        firejail | bwrap | fakeroot | taskset | chrt | numactl | prlimit | unbuffer | xvfb-run | \
+        dbus-run-session | sg | parallel | entr)
+        for ((j = i + 1; j < n; j++)); do
+          case "${TOKS[$j]}" in
+            -*) ;;
+            *) check_tokens $((depth + 1)) "${TOKS[@]:$j}" ;;
+          esac
+        done
+        return 0
+        ;;
+      *)
+        check_command "$depth" "${TOKS[@]:$i}"
+        return 0
         ;;
     esac
-    case "$t" in
-      -u | -g | -C | -h | -p | -U) skipnext=1 && continue ;;
-      -*) continue ;;
-    esac
-    start=$i
-    break
+    [ "$OI" -gt "$i" ] || return 0
+    i=$OI
   done
-  [ "$start" -ge 0 ] || return 0
-  name="${toks[$start]##*/}"
-  local -a args=("${toks[@]:$((start + 1))}")
+}
+
+check_command() {
+  local depth="$1" name="${2##*/}" t i
+  shift 2
+  local -a args=("$@")
   case "$name" in
     git) handle_git "${args[@]}" ;;
     gh) handle_gh "${args[@]}" ;;
     # A role agent must not start a new Claude session: it would have no agent_type,
     # so no role limits, or it could start the emergency role (ml-1a7.12.1).
-    claude | claude-code)
-      [ -z "$agent" ] || block "a role agent may not start the Claude CLI"
-      ;;
-    npx | bunx | pnpx)
-      if [ -n "$agent" ]; then
-        for t in "${args[@]}"; do
-          case "$t" in
-            -*) ;;
-            claude | claude@* | claude-code | claude-code@* | @anthropic-ai/claude-code | @anthropic-ai/claude-code@*)
-              block "a role agent may not start the Claude CLI"
-              ;;
-            *) break ;;
-          esac
-        done
-      fi
+    claude | claude-code) cli_block ;;
+    # Package runners (ml-1a7.12.1.2): any argument that names the CLI package.
+    npx | bunx | pnpx | npm | yarn | pnpm | bun)
+      for t in "${args[@]}"; do
+        is_cli "$t" && cli_block
+      done
       ;;
     docker | podman | buildah | nerdctl)
       for t in "${args[@]}"; do
@@ -312,7 +442,8 @@ check_segment() {
     bash | sh | zsh | dash | ksh)
       for ((i = 0; i < ${#args[@]}; i++)); do
         case "${args[$i]}" in
-          -c | -[a-z]c | -c[a-z] | -[a-z]c[a-z])
+          --*) ;;
+          -*c*)
             check_string "${args[*]:$((i + 1))}" $((depth + 1))
             break
             ;;
@@ -323,9 +454,56 @@ check_segment() {
   esac
 }
 
+check_segment() {
+  local seg="$1" depth="$2" t pre rest op drop=0
+  local -a raw=() toks=()
+  read -ra raw <<<"$seg"
+  for t in "${raw[@]}"; do
+    t="${t//[\'\"\\]/}"
+    [ -n "$t" ] || continue
+    if [ "$drop" -eq 1 ]; then
+      drop=0
+      continue
+    fi
+    case "$t" in
+      *[\<\>]*)
+        # A redirection: drop it and its target. A word joined before it stays.
+        pre="${t%%[<>]*}"
+        rest="${t#"$pre"}"
+        op="${rest%%[!<>]*}"
+        case "$pre" in
+          *[!0-9]*) toks+=("$pre") ;;
+        esac
+        [ "${#rest}" -gt "${#op}" ] || drop=1
+        ;;
+      *) toks+=("$t") ;;
+    esac
+  done
+  [ "${#toks[@]}" -gt 0 ] || return 0
+  check_tokens "$depth" "${toks[@]}"
+}
+
 check_string() {
-  local s="$1" depth="$2" seg
+  local s="$1" depth="$2" seg inner whole ph
+  local re_sub='\$\(([^()]*)\)' re_bt='`([^`]*)`'
   [ "$depth" -le 5 ] || block "command nesting is too deep to check"
+  # File-descriptor forms: >&2, 2>&1, &>file. The & is not a separator here.
+  s="${s//>&/> }"
+  s="${s//<&/< }"
+  s="${s//&>/ >}"
+  # Command substitution (ml-1a7.12.1.2): check the inner command, then put one word in
+  # its place: "claude" if it names the CLI, else a neutral word. So the finder sees
+  # "$(which claude) -p" as the CLI in the command-word position only.
+  while [[ "$s" =~ $re_sub ]] || [[ "$s" =~ $re_bt ]]; do
+    whole="${BASH_REMATCH[0]}"
+    inner="${BASH_REMATCH[1]}"
+    check_string "$inner" $((depth + 1))
+    ph="subst"
+    for seg in ${inner//[\'\"\\]/ }; do
+      is_cli "$seg" && ph="claude"
+    done
+    s="${s/"$whole"/$ph}"
+  done
   s="${s//\$\(/;}"
   s="${s//\`/;}"
   while IFS= read -r seg || [ -n "$seg" ]; do
@@ -333,5 +511,7 @@ check_string() {
   done < <(printf '%s' "$s" | tr '\n;&|(){}' '\n')
 }
 
-check_string "$cmd" 0
+# Fail closed: an unexpected error (exit 1, unbound variable) blocks too, because
+# Claude Code blocks a tool call only on exit 2.
+(check_string "$cmd" 0) || exit 2
 exit 0
