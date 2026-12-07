@@ -61,7 +61,7 @@ specs/
                  0009-toolchain-versions, 0010-oidc-provider-deployment-value,
                  0011-reference-broker-emqx, 0012-merge-on-owner-word
   process/       index, overview, roles, orchestrator, beads, okf-specs, guardrails, evals,
-                 repo-layout, environments-release-maintain
+                 repo-layout, environments-release-maintain, any-machine
   reviews/       index, spike-s0; security-review-<n>.md (created later)
   lessons/       post-mortems (type: lesson; created later)
 ```
