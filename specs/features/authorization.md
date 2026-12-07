@@ -6,12 +6,12 @@ status: approved
 tags: [authz, security]
 generated:
   by: claude-sonnet-5-5
-  at: 2026-12-07T18:00:00Z
+  at: 2026-12-07T17:31:50Z
 verified:
   - by: human:BillyGrande
     at: 2026-11-28T00:00:00Z
 x-mqttlens-source: docs/DESIGN.md §5
-x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1]
+x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1, ml-1qx.2.1.3, ml-1qx.2.1.5, ml-1qx.2.1.6, ml-1qx.2.1.7]
 ---
 
 # Authorization
@@ -67,9 +67,9 @@ PR #37 (ml-1qx.2). The modules are pure. They have no state and make no atoms fr
   - `Role.new/1` returns `{:ok, role}` or `{:error, reason}`. It never raises.
   - The input is a map with string keys only. The keys must be exactly `name`, `groups`, `allow` and `deny`. A missing or unknown key gives `{:error, :bad_keys}`. Atom keys also give `:bad_keys`.
   - `reason` is `:not_a_map`, `:bad_keys`, `:bad_name`, `:bad_groups`, `:bad_allow`, `:bad_deny` or `{:bad_filter, :allow | :deny, topic_reason}`. A value that is not a string, or a list with a non-string item, gives the `:bad_*` reason.
-  - `Role.check/1` is the one validation of a role: name, groups, allow, deny, and every filter through `Topic.validate_filter/1`. An invalid deny filter matches nothing, so it would fail open. `Role.new/1` uses `Role.check/1` and rejects it. `compile/2`, `roles_for_groups/2` and `visible?/2` also use it (ml-1qx.2.1, ml-1qx.2.1.1), because the `Role` struct is public: a role made with a struct literal or `struct/2` skips `Role.new/1`.
+  - `Role.check/1` is the one validation of a role: name, groups, allow, deny, and every filter through `Topic.validate_filter/1`. An invalid deny filter matches nothing, so it would fail open. `Role.new/1` uses `Role.check/1` and rejects it. `compile/2` and `roles_for_groups/2` also use it (ml-1qx.2.1, ml-1qx.2.1.1). `visible?/2` uses `Role.valid_filters?/1`, the same filter check. This is needed because the `Role` struct is public: a role made with a struct literal or `struct/2` skips `Role.new/1`.
 - `MqttLens.Authz.Scope` (`lib/mqtt_lens/authz/scope.ex`): struct with `roles` (names), `allow`, `deny` and `view` (lists of filters). All default to `[]`, so the default scope sees nothing. The struct holds no function. `inspect/1` shows only `roles` (`@derive {Inspect, only: [:roles]}`), so no filter goes into a log. Build a scope only with `compile/2` and `narrow/2`.
-- `MqttLens.Authz.compile(roles, user_groups)` returns a scope. A role applies when one of its groups equals one of the user's groups (exact string match). `allow` and `deny` are the joins of the filters of all applied roles. With no applied role, the scope sees nothing. Every role in the list is checked with `Role.check/1`, also a role that does not apply. If any role is invalid, or `roles` is not a proper list, the scope is empty (fail closed). It does not raise and makes no atoms from input.
+- `MqttLens.Authz.compile(roles, user_groups)` returns a scope. A role applies when one of its groups equals one of the user's groups (exact string match). `allow` and `deny` are the joins of the filters of all applied roles. With no applied role, the scope sees nothing. Every role in the list is checked with `Role.check/1`, also a role that does not apply. If any role is invalid, or `roles` is not a proper list, the scope is empty (fail closed). It makes no atoms from input. Some input shapes still raise and so fail closed: `user_groups` that is not a list, and a bare `%{__struct__: Role}` map in `roles`. The open task ml-1qx.2.1.3 tracks them.
 - `MqttLens.Authz.roles_for_groups(roles, user_groups)` returns the names of the applied roles (for M4). It shares the private `checked_applied/2` with `compile/2`, so the two agree on every input. If any role is invalid, it returns `[]`, so the M4 gate "no role, no session" fails closed.
 - `MqttLens.Authz.visible?(scope, topic)` returns a boolean. It is `false` when the topic fails `Topic.validate_topic/1` (also for non-binary input). Otherwise it is `true` only when some allow filter matches, no deny filter matches and every view filter matches. Deny wins over allow. It checks `allow`, `deny` and `view` on every call, so a bad filter or a bad field in a hand-built `%Scope{}` gives `false` for every topic. The `$`-topic rule comes from `Topic.matches?/2`.
 - `MqttLens.Authz.narrow(scope, filter)` validates the filter with `Topic.validate_filter/1`. It returns `{:ok, scope}` with the filter added at the end of `view`, or `{:error, topic_reason}` and the scope is not changed. A view filter can only hide more topics, so `narrow/2` never makes `visible?/2` true for a topic that was false before.
