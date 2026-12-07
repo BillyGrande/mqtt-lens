@@ -6,7 +6,7 @@ status: draft
 tags: [process, setup, session, beads, git]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-07T17:40:04Z
+  at: 2026-12-07T19:13:33Z
 x-mqttlens-beads: [ml-1a7.13]
 ---
 
@@ -191,7 +191,13 @@ There is no lock that enforces this rule. See the open questions.
 - Make a new branch only from `origin/main`: `git fetch origin main`, then `git checkout -b <branch> origin/main`.
 - **Never stack a branch on another task branch.** Do not make a child branch for each child task from its parent's branch. Each child task gets its own branch from `origin/main` and its own PR.
 - **No merge commits on a task branch.** Never merge `main` into a task branch. The test-tamper check refuses a merge commit.
-- Force push is blocked. So a branch that is pushed cannot be rebased or rewritten in place. A broken branch, or a branch with a rebase conflict, gets a replacement branch `task/<id>-r2` ([dispatch rules](/process/orchestrator.md#dispatch-rules-performance-without-spaghetti)). The orchestrator cannot make it. The orchestrator writes an `ORCHESTRATOR DISPATCH` comment with `Branch: task/<id>-r2` and the commits to copy, and dispatches the implementer. The implementer makes the branch from `origin/main`, cherry-picks the commits, opens a new PR, and closes the old PR with a note that names the new PR.
+- Force push is blocked. So a branch that is pushed cannot be rebased or rewritten in place. A broken branch, or a branch with a rebase conflict, gets a replacement branch `task/<id>-r2` ([dispatch rules](/process/orchestrator.md#dispatch-rules-performance-without-spaghetti)). The orchestrator cannot make it. The orchestrator writes an `ORCHESTRATOR DISPATCH` comment with `Branch: task/<id>-r2` and the commits to copy, then dispatches the runner for the kind of task:
+  - A code task (a commit with a `Tests-Committed` trailer and a `Verify:` command): the implementer.
+  - A specs-only task: the role that made the PR (architect or spec-keeper) makes the `-r2` branch from `origin/main`.
+  - A `.claude/**` task: the main session.
+  The runner makes the branch from `origin/main`, cherry-picks the commits, runs the trailer check and the `Verify:` command (if the task has them) before the push, pushes, opens the new PR, and only then closes the old PR with a note that names the new PR.
+  - **Cherry-pick conflict in a commit with a `Tests-Committed` trailer:** the implementer runs `git cherry-pick --abort`, does not edit the test files, pushes nothing and reports `RESULT: fail`. The test-author makes the tests commit again on the `-r2` branch (the same `Branch:` line). Then the implementer runs the normal way and makes the tests pass.
+  - **Cherry-pick conflict in a commit of the implementer with no trailer:** the implementer may resolve it, only in files that are not test files, and names each resolved file in the RESULT comment. It never resolves a conflict in a test file.
 - A fix that a review finds on an open PR goes on that PR's branch. The orchestrator writes `Branch: <PR branch>` in an `ORCHESTRATOR` comment on the fix task before the dispatch.
 - One task = one branch = one PR ([overview principle 7](/process/overview.md)).
 
