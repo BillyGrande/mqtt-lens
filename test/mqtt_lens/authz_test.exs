@@ -20,6 +20,9 @@ defmodule MqttLens.AuthzTest do
   list with one invalid role compiles to a Scope that sees nothing (the spec
   says that an invalid filter fails closed). `visible?/2` on a Scope with an
   invalid allow, deny or view value is false for every topic.
+
+  ml-1qx.2.1.1: `roles_for_groups/2` (the login gate) uses the same checked
+  roles as `compile/2`. One invalid role in the list gives [] and no raise.
   """
   use ExUnit.Case, async: true
 
@@ -570,6 +573,131 @@ defmodule MqttLens.AuthzTest do
       scope = Authz.compile([raw_role(deny: ["secret/#/x"])], [@ops])
       assert_sees_nothing(narrow!(scope, "#"), "after narrow #")
       assert_sees_nothing(narrow!(scope, "secret/#"), "after narrow secret/#")
+    end
+  end
+
+  # ml-1qx.2.1.1: roles_for_groups/2 is the login gate (oidc-login.md: no
+  # role -> 403 page, no session). It must use the same checked roles as
+  # compile/2. One invalid role in the list gives [] (fail closed), also when
+  # the invalid role does not apply. It never raises and never returns a
+  # name that is not a binary.
+  defp assert_no_roles(roles, groups, label) do
+    result =
+      try do
+        Authz.roles_for_groups(roles, groups)
+      rescue
+        error -> flunk("#{label}: roles_for_groups/2 raised #{inspect(error)}")
+      end
+
+    assert result == [], "#{label}: roles_for_groups/2 gave #{inspect(result)}"
+    assert Authz.compile(roles, groups).roles == [], "#{label}: compile/2 applied roles"
+  end
+
+  describe "roles_for_groups/2 with a Role that Role.new/1 did not check (ml-1qx.2.1.1)" do
+    test "the control: a valid raw role gives its name, the same as compile/2" do
+      roles = [role!(@ops_role), raw_role([])]
+
+      assert Enum.sort(Authz.roles_for_groups(roles, [@ops])) == ["ops-read-all", "raw"]
+      assert Enum.sort(Authz.compile(roles, [@ops]).roles) == ["ops-read-all", "raw"]
+    end
+
+    test "the probe: a good role and an applied role with deny a/#/b give []" do
+      roles = [role!(@ops_role), raw_role(name: "x", deny: ["a/#/b"])]
+      assert_no_roles(roles, [@ops], "probe")
+      assert_no_roles(Enum.reverse(roles), [@ops], "probe reversed")
+    end
+
+    for {label, filter} <- @invalid_filters do
+      test "an invalid deny filter of an applied role gives []: #{label}" do
+        roles = [role!(@ops_role), raw_role(deny: [unquote(filter)])]
+        assert_no_roles(roles, [@ops], unquote(label))
+      end
+
+      test "an invalid deny filter of a role that does not apply gives []: #{label}" do
+        roles = [role!(@ops_role), raw_role(groups: ["/other"], deny: [unquote(filter)])]
+        assert_no_roles(roles, [@ops], unquote(label))
+      end
+
+      test "an invalid allow filter gives []: #{label}" do
+        roles = [role!(@ops_role), raw_role(allow: ["#", unquote(filter)])]
+        assert_no_roles(roles, [@ops], unquote(label))
+      end
+    end
+
+    for value <- @non_binaries do
+      test "a non-binary deny element gives []: #{inspect(value)}" do
+        roles = [role!(@ops_role), raw_role(deny: [unquote(Macro.escape(value))])]
+        assert_no_roles(roles, [@ops], "deny element")
+      end
+    end
+
+    for value <- [nil, :admin, :raw, 1, ~c"raw", ["raw"], {"raw"}, %{"name" => "raw"}] do
+      test "a name that is not a string gives [] and no name: #{inspect(value)}" do
+        roles = [role!(@ops_role), raw_role(name: unquote(Macro.escape(value)))]
+        assert_no_roles(roles, [@ops], "name")
+        assert_no_roles([raw_role(name: unquote(Macro.escape(value)))], [@ops], "name alone")
+      end
+    end
+
+    test "improper groups give [] and do not raise" do
+      for groups <- [["a" | "b"], [@ops | "/x"], ["/x" | @ops]] do
+        assert_no_roles([raw_role(groups: groups)], ["a", @ops], inspect(groups))
+        assert_no_roles([role!(@ops_role), raw_role(groups: groups)], [@ops], inspect(groups))
+      end
+    end
+
+    for value <- [nil, :ops, ~c"/mqtt-lens/ops", 1] do
+      test "a non-string group gives []: #{inspect(value)}" do
+        roles = [role!(@ops_role), raw_role(groups: [@ops, unquote(Macro.escape(value))])]
+        assert_no_roles(roles, [@ops], "groups")
+      end
+    end
+
+    for key <- [:allow, :deny, :groups], value <- [nil, "#", :all, %{"a" => "#"}, {"#"}] do
+      test "#{key} that is not a list gives [] and does not raise: #{inspect(value)}" do
+        roles = [role!(@ops_role), raw_role([{unquote(key), unquote(Macro.escape(value))}])]
+        assert_no_roles(roles, [@ops], "#{unquote(key)}")
+      end
+    end
+
+    test "allow and deny as improper lists give []" do
+      for {key, value} <- [allow: ["#" | "$SYS/#"], deny: ["a" | "secret/#/x"]] do
+        assert_no_roles([role!(@ops_role), raw_role([{key, value}])], [@ops], "#{key}")
+      end
+    end
+
+    test "an element that is not a Role gives [] and does not raise" do
+      plain = %{name: "plain", groups: [@ops], allow: ["#"], deny: []}
+
+      for bad <- [plain, @ops_role, nil, "raw", :raw, struct(Scope, roles: ["x"])] do
+        assert_no_roles([role!(@ops_role), bad], [@ops], inspect(bad))
+      end
+    end
+
+    test "a role list that is not a proper list gives [] and does not raise" do
+      good = role!(@ops_role)
+
+      for roles <- [[good | good], [good, good | :tail], nil, good, %{}] do
+        assert_no_roles(roles, [@ops], inspect(roles, structs: false))
+      end
+    end
+
+    test "agrees with compile/2 on valid and invalid role lists" do
+      good = Enum.map([@dev_role, @ops_role, @sys_role], &role!/1)
+
+      lists = [
+        good,
+        good ++ [raw_role([])],
+        good ++ [raw_role(deny: ["secret/#/x"])],
+        [raw_role(name: :admin) | good],
+        [raw_role(groups: ["a" | "b"]) | good]
+      ]
+
+      for roles <- lists, groups <- [[], [@dev], [@ops], [@dev, @ops], ["/x"], ["a"]] do
+        assert Enum.sort(Authz.roles_for_groups(roles, groups)) ==
+                 Enum.sort(Authz.compile(roles, groups).roles),
+               "roles #{inspect(roles, structs: false)} groups #{inspect(groups)}"
+      end
     end
   end
 

@@ -11,7 +11,9 @@ defmodule MqttLens.Authz.ScopePropertyTest do
   simple reference `MqttLens.Authz.ScopeReference`. For ml-1qx.2.1: a role
   list with one Role made with `struct/2` that has an invalid filter or field
   sees no topic, and `visible?/2` on a Scope made with `struct/2` that has a
-  bad allow, deny or view element is false for every topic. Each property has at
+  bad allow, deny or view element is false for every topic. For ml-1qx.2.1.1:
+  `roles_for_groups/2` agrees with `compile/2` and gives [] for a role list
+  with one invalid role. Each property has at
   least 1000 runs, as the topic properties (ml-1qx.1).
   """
   use ExUnit.Case, async: true
@@ -400,6 +402,76 @@ defmodule MqttLens.Authz.ScopePropertyTest do
           assert Authz.visible?(scope, topic) == false,
                  "#{key} #{inspect(value)}: #{inspect(topic)} is visible"
         end
+      end
+    end
+  end
+
+  # ml-1qx.2.1.1: roles_for_groups/2 is the login gate. It must agree with
+  # compile/2 and give [] for a role list with one invalid role.
+  describe "roles_for_groups/2 with a struct-literal Role (ml-1qx.2.1.1)" do
+    property "a role list with an invalid filter gives [], applied or not" do
+      check all(
+              maps <- Gen.role_maps(),
+              groups <- Gen.user_groups(),
+              raw_groups <- StreamData.list_of(Gen.group(), min_length: 1, max_length: 2),
+              applies <- StreamData.boolean(),
+              key <- StreamData.member_of([:allow, :deny]),
+              allow <- with_bad_element(["#", "$SYS/#"]),
+              deny <- with_bad_element([]),
+              index <- StreamData.integer(0..4),
+              max_runs: @runs
+            ) do
+        raw_groups = if applies, do: ["/r" | raw_groups], else: raw_groups
+        fields = if key == :allow, do: [allow: allow], else: [deny: deny]
+        bad = raw_role([{:groups, raw_groups} | fields])
+        roles = List.insert_at(roles!(maps), index, bad)
+        user_groups = ["/r" | groups]
+
+        assert Authz.roles_for_groups(roles, user_groups) == [],
+               "#{inspect(fields)} groups #{inspect(raw_groups)}"
+
+        assert Authz.compile(roles, user_groups).roles == []
+      end
+    end
+
+    property "a role with any non-valid field value gives [] and does not raise" do
+      check all(
+              maps <- Gen.role_maps(),
+              key <- StreamData.member_of([:name, :groups, :allow, :deny]),
+              value <- TopicGenerators.non_binary_term(),
+              index <- StreamData.integer(0..4),
+              max_runs: @runs
+            ) do
+        role = raw_role([{key, value}])
+
+        unless valid_role_fields?(Map.from_struct(role)) do
+          roles = List.insert_at(roles!(maps), index, role)
+          user_groups = ["/r" | Gen.group_names()]
+
+          assert Authz.roles_for_groups(roles, user_groups) == [],
+                 "#{key} #{inspect(value)}"
+        end
+      end
+    end
+
+    property "roles_for_groups/2 agrees with compile/2 and gives only binaries" do
+      check all(
+              maps <- Gen.role_maps(),
+              groups <- Gen.user_groups(),
+              key <- StreamData.member_of([:none, :name, :groups, :allow, :deny]),
+              value <- TopicGenerators.non_binary_term(),
+              index <- StreamData.integer(0..4),
+              max_runs: @runs
+            ) do
+        extra = if key == :none, do: raw_role([]), else: raw_role([{key, value}])
+        roles = List.insert_at(roles!(maps), index, extra)
+        user_groups = ["/r" | groups]
+        names = Authz.roles_for_groups(roles, user_groups)
+
+        assert Enum.sort(names) == Enum.sort(Authz.compile(roles, user_groups).roles),
+               "#{key} #{inspect(value)}"
+
+        assert Enum.all?(names, &is_binary/1), "names #{inspect(names)}"
       end
     end
   end
