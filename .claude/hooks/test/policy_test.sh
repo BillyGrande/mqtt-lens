@@ -385,6 +385,96 @@ done
 for c in "gh pr merge 5 ${LC_NL} --rebase" "gh pr merge 5 ${LC_NL}--rebase"; do
   check "bp lj allow orchestrator: $(lj_show "$c")" 0 "" $B "$(bja "$c" orchestrator)"
 done
+# Here-document residual (ml-1a7.12.1.10): a here-document body is not shell code. An
+# apostrophe or an odd number of double quotes in the body must not stop the join of a
+# later backslash-newline. Bash check:
+# bash -c $'echo "$(cat <<\'EOF\'\nfix: don\'t join\nEOF\n)" && echo push origin task/x \\\n  --force'
+# prints "fix: don't join" and "push origin task/x --force" (one command).
+HD_C=$'git commit -m "$(cat <<\'EOF\'\nfix: don\'t join\nEOF\n)" && '
+HD_Q=$'git commit -m "$(cat <<\'EOF\'\nfix: say "hi\nEOF\n)" && '
+HD_U=$'cat <<EOF\ndon\'t\nEOF\n'
+HD_U2=$'cat <<EOF\nsay "hi\nEOF\n'
+HD_O=$'cat <<\'EOF\'\nit\'s\nEOF\n'
+for pre in "$HD_C" "$HD_Q" "$HD_U" "$HD_U2"; do
+  for c in "git push origin task/x ${LC_NL}  --force" "git push ${LC_NL}  --force origin task/x" \
+    "git push ${LC_NL}  origin main" "git push origin ${LC_NL}  main"; do
+    check "bp hd block implementer: $(lj_show "$pre$c")" 2 "" $B "$(bja "$pre$c" implementer)"
+  done
+  check "bp hd block main session: $(lj_show "${pre}git push origin task/x ${LC_NL}  --force")" 2 "" $B \
+    "$(bj "${pre}git push origin task/x ${LC_NL}  --force")"
+done
+for pre in "$HD_O" "$HD_C" "$HD_Q" "$HD_U"; do
+  for c in "gh pr merge 5 --rebase ${LC_NL}  --admin" "gh pr merge 5 --rebase ${LC_NL}  --squash"; do
+    check "bp hd block orchestrator: $(lj_show "$pre$c")" 2 "" $B "$(bja "$pre$c" orchestrator)"
+  done
+done
+# No new false block: the same forms with a normal push or a --rebase merge.
+for pre in "$HD_C" "$HD_Q" "$HD_U"; do
+  for c in "git push ${LC_NL}  -u origin task/x" "git push -u ${LC_NL}  origin task/x"; do
+    check "bp hd allow implementer: $(lj_show "$pre$c")" 0 "" $B "$(bja "$pre$c" implementer)"
+  done
+done
+for pre in "$HD_O" "$HD_C" "$HD_U"; do
+  check "bp hd allow orchestrator: $(lj_show "${pre}gh pr merge 5 ${LC_NL}  --rebase")" 0 "" $B \
+    "$(bja "${pre}gh pr merge 5 ${LC_NL}  --rebase" orchestrator)"
+done
+# Comment residual (ml-1a7.12.1.11): "$(" or a backtick in a comment does not start a
+# substitution, and the newline ends the comment. The next line is a new command.
+# Bash check: bash -c $'# $(x \\\necho RAN #)' prints "RAN"; the backtick form also.
+# "$$'" is the PID and a plain single quote, not $'...'.
+# Bash check: bash -c $'echo $$\'\\\'; echo push origin task/x \\\n  --force' prints
+# "<pid>\" and "push origin task/x --force".
+for c in "# \$(x ${LC_NL}claude -p hi #)" "# \`x ${LC_NL}claude -p hi #\`" "# x ${LC_NL}claude -p hi #" \
+  "# \$(x ${LC_NL}git push --force origin task/x #)" "# \`x ${LC_NL}git push --force origin task/x #\`" \
+  "# \$(x ${LC_NL}git push origin main #)" $'echo $$\'\\\'; git push origin task/x \\\n  --force'; do
+  check "bp cm block implementer: $(lj_show "$c")" 2 "" $B "$(bja "$c" implementer)"
+done
+for r in verifier test-author orchestrator; do
+  for c in "# \$(x ${LC_NL}claude -p hi #)" "# \`x ${LC_NL}claude -p hi #\`" "# x ${LC_NL}claude -p hi #"; do
+    check "bp cm block $r: $(lj_show "$c")" 2 "" $B "$(bja "$c" "$r")"
+  done
+done
+for c in "# \$(x ${LC_NL}gh pr merge 5 --admin #)" "# \`x ${LC_NL}gh pr merge 5 --admin #\`" \
+  "# \$(x ${LC_NL}gh pr merge 5 --rebase --admin #)" "# \$(x ${LC_NL}gh pr merge 5 --squash #)"; do
+  check "bp cm block orchestrator: $(lj_show "$c")" 2 "" $B "$(bja "$c" orchestrator)"
+done
+# Cost (ml-1a7.12.1.12): the check must not grow with the square of the command length,
+# and a command that is too long to check is blocked (fail closed), also when harmless.
+# bjs <agent_type or empty>: JSON from the command on stdin (no argument size limit).
+bjs() { jq -Rsc --arg a "$1" --arg d "$FEATREPO" \
+  '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:.},cwd:$d}
+   + (if $a == "" then {} else {agent_type:$a} end)'; }
+# check_fast <name> <want-rc> <max-ms> <json>
+check_fast() {
+  local name="$1" want="$2" max="$3" json="$4" t0 t1 ms
+  t0=$(date +%s%N)
+  run $B "$json"
+  t1=$(date +%s%N)
+  ms=$(((t1 - t0) / 1000000))
+  if [ "$RC" -ne "$want" ] || [ "$ms" -ge "$max" ]; then
+    FAIL=$((FAIL + 1))
+    echo "FAIL: $name (want rc=$want in <${max}ms, got rc=$RC in ${ms}ms) $ERR" | head -3
+    return
+  fi
+  PASS=$((PASS + 1))
+  echo "ok:   $name (${ms}ms)"
+}
+CO_LINE="echo $(printf 'a%.0s' {1..90}) ${LC_NL}"
+CO_50K=""
+for _ in {1..500}; do CO_50K+="$CO_LINE"; done
+CO_50K+="echo done"
+check_fast "bp co allow implementer: ${#CO_50K} chars with 500 <BSNL>" 0 3000 \
+  "$(printf '%s' "$CO_50K" | bjs implementer)"
+check_fast "bp co allow main session: ${#CO_50K} chars with 500 <BSNL>" 0 3000 \
+  "$(printf '%s' "$CO_50K" | bjs '')"
+CO_50KF="${CO_50K}; git push origin task/x ${LC_NL}  --force"
+check_fast "bp co block implementer: ${#CO_50KF} chars, push <BSNL> --force at end" 2 3000 \
+  "$(printf '%s' "$CO_50KF" | bjs implementer)"
+CO_BIG="echo $(printf 'a%.0s' {1..200001})"
+check "bp co block implementer: ${#CO_BIG} chars, harmless (too long to check)" 2 "" $B \
+  "$(printf '%s' "$CO_BIG" | bjs implementer)"
+check "bp co block main session: ${#CO_BIG} chars, harmless (too long to check)" 2 "" $B \
+  "$(printf '%s' "$CO_BIG" | bjs '')"
 # Finder residuals (ml-1a7.12.1.5): the clobber redirection >| before the command word,
 # mix do ... cmd, and the env -a/--argv0 value option must not hide the command word.
 # Exact probes from the task description (implementer, cwd on branch task/x).
