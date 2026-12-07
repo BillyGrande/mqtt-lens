@@ -1,5 +1,9 @@
 # Log
 
+## 2026-12-07
+
+- Added [continue on any machine](/process/any-machine.md) (ml-1a7.13, PR #44). One instruction set for a new machine and for each session: one-time setup, session start, current state from beads, git and `gh` only, end of session, branch rules, the one-active-machine rule. Each step names its runner (owner shell or `!` command, main session, orchestrator), because `guard.sh` blocks `git fetch`, `pull`, `checkout` and `push` for the orchestrator. Stage detection depends on the kind of task (specs only, `.claude/**`, code). `bd dolt push` runs no hook, so the page gives the scan command to run before it. Branch rule: the role agents read the branch from the newest `ORCHESTRATOR` comment line `Branch: <name>`, else `task/<id>`; new branches only from `origin/main`. Added the page to the layout list in `process/okf-specs.md`. `status: draft`.
+
 ## 2026-12-04
 
 - As-built update for PR #34, #35 and #36 (ml-1a7.10, ml-1a7.10.1, ml-1a7.11). `implementer` now writes any repo path except `.claude`, `.git`, `.githooks`, `.beads`, `specs`, the `CLAUDE.md`/`CLAUDE.local.md`/`AGENTS.md` files, root `REVIEW.md` and root `.mcp.json` (case-insensitive). New role `emergency` (Opus, worktree): writes what the implementer writes, and also `.githooks`, `.beads` and `specs`; never `.claude` or `.git`; starts only on the owner's `OWNER EMERGENCY:` comment for one task; labels its PR `emergency`; never merges. Updated the role table, the paths-per-role row and the worktree row in `process/roles.md`. Known limits written down: the start rule is self-enforced only (ml-1a7.11.1), the Bash route around `guard.sh` (ml-1a7.10.8), the nested `.claude` path (ml-1a7.10.7). `roles.md` `generated.at` changed; `status` stays `draft`.

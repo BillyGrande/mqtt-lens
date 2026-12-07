@@ -6,7 +6,7 @@ status: draft
 tags: [process, setup, session, beads, git]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-07T17:00:00Z
+  at: 2026-12-07T16:45:43Z
 x-mqttlens-beads: [ml-1a7.13]
 ---
 
@@ -18,15 +18,29 @@ from memory files or from notes on one machine.
 
 Do the steps in sequence. Each step names the page that has the full rule.
 
+## Who runs which step
+
+Each step on this page has one of these runners:
+
+| Runner | How | Can run |
+|---|---|---|
+| **Owner shell** | A terminal outside Claude, or a command with the `!` prefix in the Claude session. A `!` command is not a tool call, so the Claude hooks do not check it. | All commands on this page. |
+| **Main session** | `claude` with no `--agent`. | The commands that `guard.sh` and `bash-policy.sh` allow for a session with no agent type. |
+| **Orchestrator** | `claude --agent orchestrator` ([enforcement](/process/orchestrator.md#enforcement)). | Only `bd *`, `git status`, `git log`, `git worktree list`, `git worktree remove`, `gh pr view`, `gh pr list`, `gh pr checks` and `gh pr merge <n> --rebase`. No `;`, `&`, `|`, `$`, `<`, `>` or backticks. |
+
+The orchestrator cannot run `git fetch`, `git pull`, `git checkout` or `git push`. The owner shell runs them.
+
 ## 1. One-time setup of a new machine
 
-Do these steps once for each machine.
+Runner: owner shell. Do these steps once for each machine.
 
 1. Install the tools.
    - Erlang and Elixir: the versions in `.tool-versions` (`erlang 28.5.0.8`, `elixir 1.20.5-otp-28`). Use asdf or mise. See [toolchain versions](/decisions/0009-toolchain-versions.md).
    - `bd` 1.3.4 and `dolt` 2.7.6. Use these pinned versions only. Check the checksums as [beads setup](/process/beads.md) tells.
    - `gh`, authenticated to the owner's personal GitHub account (`gh auth status`).
+   - `jq` and `realpath` (GNU coreutils). All `.claude/hooks/*.sh` and `scripts/test-hooks.sh` need them.
    - Docker. `make integration` needs it.
+   - Claude Code.
 2. Clone the code repo and go into it.
    ```
    git clone https://github.com/BillyGrande/mqtt-lens.git
@@ -37,7 +51,11 @@ Do these steps once for each machine.
    git config core.hooksPath .githooks
    ```
    Do not use an absolute path. An absolute path is correct on one machine only.
-4. Set the repo-local git identity: user name `BillyGrande` and the GitHub noreply address. The pre-commit hook refuses other identities ([guardrails](/process/guardrails.md)).
+4. Set the repo-local git identity. The pre-commit hook refuses other identities (`.githooks/lib.sh`, [guardrails](/process/guardrails.md)).
+   ```
+   git config user.name BillyGrande
+   git config user.email 23191012+BillyGrande@users.noreply.github.com
+   ```
 5. Get the deny-list. The owner copies it by hand to `~/.config/mqtt-lens/denylist`, or sets `MQTTLENS_DENYLIST` to its path. The deny-list is private. It is not in git and not in beads. Never put it in a commit, an issue or a message. Without it, the pre-commit and pre-push hooks fail closed. This is correct. Do not bypass them.
 6. Get the beads database (server mode, database `ml`). The remote is the private work repo in `sync.remote` of `.beads/config.yaml`.
    ```
@@ -46,7 +64,7 @@ Do these steps once for each machine.
    bd metrics off
    ```
    **Never run `bd init` in this repo.** `bd init` writes many files and sets `core.hooksPath=.beads/hooks`, which removes our git hooks ([beads setup](/process/beads.md)). Use `bd bootstrap` for a new clone.
-   `bd metrics off` is once for each machine. `DO_NOT_TRACK=1` and `DOLT_DISABLE_EVENT_FLUSH=1` come from `.claude/settings.json`. You do not set them by hand.
+   `bd metrics off` is once for each machine. In a Claude session, `DO_NOT_TRACK=1` and `DOLT_DISABLE_EVENT_FLUSH=1` come from `.claude/settings.json`. In a terminal outside Claude, set them yourself before you run `bd`.
 7. Build and check.
    ```
    make setup
@@ -59,46 +77,73 @@ Do these steps once for each machine.
 
 Do these steps at the start of each session, also after `/clear` and after a switch from another machine.
 
-1. Make sure that this machine is the only active machine ([one active machine](#one-active-machine)).
-2. Update the main checkout. It must be on `main` and clean.
+1. Runner: owner. Make sure that this machine is the only active machine ([one active machine](#one-active-machine)).
+2. Runner: owner. Start the session in the repo root with `claude --agent orchestrator`.
+3. Runner: owner shell (use the `!` prefix in the session). Update the main checkout. It must be on `main` and clean.
    ```
-   git checkout main
-   git fetch origin
-   git pull --ff-only
+   !git checkout main
+   !git fetch origin
+   !git pull --ff-only
+   ```
+   If `git pull --ff-only` fails, stop. Do not merge and do not reset. `git fetch origin` also updates the `origin/task/*` refs. Without it, section 3 gives wrong results.
+4. Runner: orchestrator.
+   ```
    bd dolt pull
    bd prime
    ```
-   If `git pull --ff-only` fails, stop and tell the owner. Do not merge and do not reset.
-3. Do the session-start steps in [the orchestrator](/process/orchestrator.md#session-start-any-time-also-after-clear).
-4. Find the stage of each task that is in progress ([find the current state](#3-find-the-current-state)).
-5. Dispatch the next role as [the overview](/process/overview.md) and [the orchestrator dispatch rules](/process/orchestrator.md#dispatch-rules-performance-without-spaghetti) tell.
+5. Runner: orchestrator. Do the session-start steps in [the orchestrator](/process/orchestrator.md#session-start-any-time-also-after-clear).
+6. Runner: orchestrator. Find the stage of each task that is in progress ([find the current state](#3-find-the-current-state)).
+7. Runner: orchestrator. Dispatch the next role as [the overview](/process/overview.md) and [the orchestrator dispatch rules](/process/orchestrator.md#dispatch-rules-performance-without-spaghetti) tell.
 
 ## 3. Find the current state
 
-Use only these sources:
+Runner: orchestrator. Use only these sources and commands:
 
-| Question | Source |
+| Question | Command |
 |---|---|
 | What is open, ready or blocked? | `bd list --status in_progress`, `bd ready --json`, `bd list --label needs-human` |
-| What did each role do on a task? | `bd show <id> --json` and `bd comments <id> --json`: labels and RESULT comments |
-| Which PRs are open, and do their checks pass? | `gh pr list`, `gh pr checks <n>`, `gh pr view <n> --json headRefOid` |
-| Which branches exist? | `git branch -r --list 'origin/task/*'`, `git log origin/main..origin/task/<id>` |
+| What did each role do on a task? | `bd show <id> --json` and `bd comments <id> --json`: labels, RESULT comments, `Branch:` lines |
+| Which PRs are open, and do their checks pass? | `gh pr list --head <branch>`, `gh pr checks <n>`, `gh pr view <n> --json headRefOid,commits` |
+| Which commits are on a branch with no PR? | `git log --oneline origin/main..origin/<branch>` (correct only after the `git fetch origin` of section 2) |
+| Which worktrees exist on this machine? | `git worktree list`, `git status` |
+
+### The branch of a task
+
+The branch of a task is the branch in the line `Branch: <name>` of the newest comment that starts with `ORCHESTRATOR`. If no such line exists, the branch is `task/<id>`. All role agents use this rule ([branch rules](#branch-rules)).
 
 ### Stage of a task that is in progress
 
-Ask these questions in sequence. The first "no" gives the next role.
+First, find the kind of task from its `Files:` list. Then ask the questions for that kind in sequence. The first "no" gives the next step.
 
-1. Is there a commit with a `Tests-Committed:` trailer on `origin/task/<id>`?
-   (`git log origin/main..origin/task/<id> --grep='^Tests-Committed:'`). No → test-author.
-2. Is a PR open for `task/<id>`? (`gh pr list --head task/<id>`). No → implementer.
-3. Is there a verifier RESULT comment with `RESULT: pass` for the current PR head? No → verifier.
+**Kind A: specs and docs only** (all files under `specs/`, or other docs; architect or spec-keeper task). There is no test stage.
+
+1. Is there an architect (or spec-keeper) `RESULT: pass` comment with a commit? No → architect (or spec-keeper).
+2. Is a PR open for the branch? No → the owner or the main session opens the PR.
+3. Is there a reviewer RESULT comment for the current PR head, with no open `important` finding? No → reviewer. An `important` finding → architect again, on the same branch.
+4. Has the task the label `security`, and is there no security-reviewer RESULT comment for the current PR head? → security-reviewer.
+5. All yes → the PR waits for the owner's word to merge ([merge](/process/orchestrator.md#merge-h3)).
+
+**Kind B: `.claude/**` files.** Only the main session writes `.claude/**`, except `.claude/hooks/test/**`.
+
+1. Is there a test-author `RESULT: pass` comment, and a commit with a `Tests-Committed:` trailer on the branch? No → test-author.
+2. Is there a main-session commit with the fix, and is a PR open for the branch? No → the main session (not the orchestrator, not a role agent) writes the fix and opens the PR.
+3. Then the questions 3 to 6 of kind C.
+
+**Kind C: code.**
+
+1. Is there a commit with a `Tests-Committed:` trailer on the branch? No → test-author.
+   - No PR yet: `git log origin/main..origin/<branch> --grep=^Tests-Committed:`.
+   - PR open: `gh pr view <n> --json commits`, and look at the commit messages.
+   - The test-author RESULT comment also names the commit.
+2. Is a PR open for the branch? (`gh pr list --head <branch>`). No → implementer.
+3. Is there a verifier `RESULT: pass` comment for the current PR head? No → verifier.
 4. Is there a reviewer RESULT comment for the current PR head, with no open `important` finding? No → reviewer.
 5. Has the task the label `security`, and is there no security-reviewer RESULT comment for the current PR head? → security-reviewer.
 6. All yes → the PR waits for the owner's word to merge ([merge](/process/orchestrator.md#merge-h3)).
 7. After the merge → spec-keeper, then the orchestrator closes the task.
 
-A RESULT comment counts only for the PR head commit that it names. If the PR has new commits, run that role again.
-A `RESULT: fail` means that the previous role must fix the problem first. Two failed attempts on one task → label `needs-human`.
+A RESULT comment counts only for the PR head commit that it names (`headRefOid` of `gh pr view`). If the PR has new commits, run that role again.
+A `RESULT: fail` means that the previous step must fix the problem first. Two failed attempts on one task → label `needs-human`.
 
 ### Claims from another machine
 
@@ -112,15 +157,15 @@ A task can have a claim from an agent on another machine. That agent does not ru
 
 Do these steps at the end of each session, and always before a switch to another machine.
 
-1. Every agent is finished or stopped. Each finished agent has its RESULT comment in beads.
-2. Every task branch is pushed: `git push origin task/<id>`. Work that is only in a local worktree is lost to the other machine.
-3. Push beads:
+1. Runner: orchestrator. Every agent is finished or stopped. Each finished agent has its RESULT comment in beads. Check `git worktree list` and `git status` for work that is not committed.
+2. Runner: owner shell. Every task branch is pushed: `git push origin <branch>` (a normal push). Work that is only in a local worktree or a local branch is lost to the other machine. The pre-push hook scans the commits and the beads export of this push.
+3. Runner: owner shell. Scan the beads data, then push beads. **`bd dolt push` runs no hook and no scan.** The scan in `.githooks/pre-push` runs only on a `git push` of the code repo. So run the scan yourself immediately before each `bd dolt push`, also when there is no branch to push:
    ```
-   bd dolt push
+   tmp="$(mktemp)" && DO_NOT_TRACK=1 DOLT_DISABLE_EVENT_FLUSH=1 bd export -o "$tmp" && bash scripts/denylist-scan.sh "$tmp" && DO_NOT_TRACK=1 DOLT_DISABLE_EVENT_FLUSH=1 bd dolt push; rm -f "$tmp"
    ```
-   The pre-push scan runs on the beads export. If it fails, stop and tell the owner. Do not bypass it.
-4. The main checkout is on `main` and clean.
-5. Stop work on this machine before you start on the other machine.
+   `bd dolt push` runs only if the export and the scan pass. `scripts/denylist-scan.sh` prints only the file name and the deny-list line number of a hit, never the matched text. If the scan fails, stop and tell the owner. Do not push. Do not bypass the scan. The orchestrator does not run `bd dolt push`, because it cannot run the scan.
+4. Runner: owner shell. The main checkout is on `main` and clean (`git checkout main`, `git status`).
+5. Runner: owner. Stop work on this machine before you start on the other machine.
 
 ## Rules
 
@@ -129,13 +174,22 @@ Do these steps at the end of each session, and always before a switch to another
 Only one machine is active at a time. If two machines write to beads at the same time, Dolt gets conflicts.
 The switch is always: end of session on machine A (section 4), then start of session on machine B (section 2).
 
+The check is by the owner. Before section 2 on machine B, the owner makes sure of these items:
+
+- The Claude session on machine A is stopped.
+- Section 4 on machine A is complete: the scan passed and `bd dolt push` passed.
+- After `bd dolt pull` on machine B, `bd list --status in_progress` shows no claim with a live lease from an agent that runs on machine A.
+
+There is no lock that enforces this rule. See the open questions.
+
 ### Branch rules
 
-- Each task has one branch `task/<id>`. Make it from `origin/main`.
+- The branch of a task is in the newest `ORCHESTRATOR` comment line `Branch: <name>`. If no such line exists, it is `task/<id>` ([the branch of a task](#the-branch-of-a-task)).
+- Make a new branch only from `origin/main`: `git fetch origin main`, then `git checkout -b <branch> origin/main`.
 - **Never stack a branch on another task branch.** Do not make a child branch for each child task from its parent's branch. Each child task gets its own branch from `origin/main` and its own PR.
-- **Never merge `main` into a task branch.** The test-tamper check refuses a merge commit. Use rebase only.
-- Force push is blocked. A broken branch, or a branch that cannot rebase, gets a replacement branch `task/<id>-r2`. Make it from `origin/main`, cherry-pick the commits, open a new PR, and close the old PR with a note that names the new PR ([dispatch rules](/process/orchestrator.md#dispatch-rules-performance-without-spaghetti)).
-- A fix that a review finds on an open PR goes on that PR's branch. The orchestrator writes `Branch: task/<id>` in a dispatch comment on the fix task.
+- **No merge commits on a task branch.** Never merge `main` into a task branch. The test-tamper check refuses a merge commit.
+- Force push is blocked. So a branch that is pushed cannot be rebased or changed in place. A broken branch, or a branch with a rebase conflict, gets a replacement branch `task/<id>-r2`. Make it from `origin/main`, cherry-pick the commits, open a new PR, and close the old PR with a note that names the new PR ([dispatch rules](/process/orchestrator.md#dispatch-rules-performance-without-spaghetti)). The orchestrator writes `Branch: task/<id>-r2` in an `ORCHESTRATOR` comment.
+- A fix that a review finds on an open PR goes on that PR's branch. The orchestrator writes `Branch: <PR branch>` in an `ORCHESTRATOR` comment on the fix task before the dispatch.
 - One task = one branch = one PR ([overview principle 7](/process/overview.md)).
 
 ### Who writes what
@@ -153,6 +207,9 @@ Merge only on the owner's word for that PR or batch, with `gh pr merge <n> --reb
 - Concern: the first machine has an absolute `core.hooksPath`. Step 3 of section 1 uses the relative path `.githooks`. The owner can change the first machine to the relative path too.
 - Open question: the lease length of a claim is the `bd` default. A session on machine B can see a live lease from machine A for some time after machine A stops. Section 3 tells the session to ask the owner in that case. Should the end of session (section 4) also release the claims of stopped agents?
 - Open question: the deny-list copy is by hand. There is no check that the two machines have the same deny-list version.
+- Open question: the one-active-machine rule has no lock. A possible control: a beads marker (for example a pinned issue with the name of the active machine) that section 2 sets and section 4 clears. The marker does not stop a race, because both machines read it before a pull. The owner decides.
+- Concern: no hook runs the scan before `bd dolt push`. The scan in section 4 step 3 is a written rule only. Beads data can go to the work repo without a scan if a session runs `bd dolt push` alone. A hook or a wrapper needs a follow-up task.
+- Concern: no written rule names who opens the PR of a kind A or kind B task. The implementer opens the PR of a kind C task only. This page says "the owner or the main session".
 
 # Citations
 
