@@ -211,7 +211,7 @@ Merge only on the owner's word for that PR or batch, with `gh pr merge <n> --reb
 - Open question: the lease length of a claim is the `bd` default. A session on machine B can see a live lease from machine A for some time after machine A stops. Section 3 tells the session to ask the owner in that case. Should the end of session (section 4) also release the claims of stopped agents?
 - Open question: the deny-list copy is by hand. There is no check that the two machines have the same deny-list version.
 - Open question: the one-active-machine rule has no lock. A possible control: a beads marker (for example a pinned issue with the name of the active machine) that section 2 sets and section 4 clears. The marker does not stop a race, because both machines read it before a pull. The owner decides.
-- Concern: no hook runs the scan before `bd dolt push`. The scan in section 4 step 3 is a written rule only. Beads data can go to the work repo without a scan if a session runs `bd dolt push` alone. A hook or a wrapper needs a follow-up task.
+- Concern: no hook runs the scan before `bd dolt push`. The scan in section 4 step 4 is a written rule only. Beads data can go to the work repo without a scan if a session runs `bd dolt push` alone. A hook or a wrapper needs a follow-up task.
 - Concern: no written rule names who opens the PR of a kind A or kind B task. The implementer opens the PR of a kind C task only. This page says "the owner or the main session".
 
 # Citations
