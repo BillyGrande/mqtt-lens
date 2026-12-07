@@ -60,6 +60,26 @@ defmodule MqttLens.Authz.Topic do
     end
   end
 
+  @doc """
+  Splits a validated filter or topic name into levels. Use it one time for each
+  value, then match with `matches_levels?/2`.
+  """
+  @spec split(binary()) :: [binary()]
+  def split(value) when is_binary(value), do: String.split(value, "/")
+
+  @doc """
+  Like `matches?/2` for values that `split/1` made from validated input. It does
+  no check and no split.
+  """
+  @spec matches_levels?([binary()], [binary(), ...]) :: boolean()
+  def matches_levels?(filter_levels, [first | _] = topic_levels) do
+    if String.starts_with?(first, "$") and hd(filter_levels) in ["+", "#"] do
+      false
+    else
+      match_levels(filter_levels, topic_levels)
+    end
+  end
+
   defp validate_common(value) when not is_binary(value), do: {:error, :not_a_binary}
   defp validate_common(""), do: {:error, :empty}
   defp validate_common(value) when byte_size(value) > @max_bytes, do: {:error, :too_long}

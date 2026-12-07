@@ -20,10 +20,14 @@ defmodule MqttLens.Authz do
   def compile(roles, user_groups) do
     applied = checked_applied(roles, user_groups)
 
+    allow = Enum.flat_map(applied, & &1.allow)
+    deny = Enum.flat_map(applied, & &1.deny)
+
     %Scope{
       roles: Enum.map(applied, & &1.name),
-      allow: Enum.flat_map(applied, & &1.allow),
-      deny: Enum.flat_map(applied, & &1.deny)
+      allow: allow,
+      deny: deny,
+      checked: seal(Enum.map(allow, &Topic.split/1), Enum.map(deny, &Topic.split/1), [])
     }
   end
 
@@ -38,11 +42,12 @@ defmodule MqttLens.Authz do
   filter matches and every view filter matches. Any other input gives `false`.
   """
   @spec visible?(Scope.t(), term()) :: boolean()
-  def visible?(%Scope{allow: allow, deny: deny, view: view}, topic) do
-    Topic.validate_topic(topic) == :ok and valid_scope?(allow, deny, view) and
-      Enum.any?(allow, &Topic.matches?(&1, topic)) and
-      not Enum.any?(deny, &Topic.matches?(&1, topic)) and
-      Enum.all?(view, &Topic.matches?(&1, topic))
+  def visible?(%Scope{checked: checked}, topic) do
+    if sealed?(checked) and Topic.validate_topic(topic) == :ok do
+      checked.({:visible, Topic.split(topic)})
+    else
+      false
+    end
   end
 
   @doc """
@@ -50,11 +55,42 @@ defmodule MqttLens.Authz do
   topic that the scope did not show before.
   """
   @spec narrow(Scope.t(), term()) :: {:ok, Scope.t()} | {:error, Topic.reason()}
-  def narrow(%Scope{view: view} = scope, filter) do
+  def narrow(%Scope{view: view, checked: checked} = scope, filter) do
     with :ok <- Topic.validate_filter(filter) do
-      {:ok, %Scope{scope | view: view ++ [filter]}}
+      view = if is_list(view), do: view ++ [filter], else: [filter]
+
+      if sealed?(checked) do
+        {allow, deny, views} = checked.(:parts)
+
+        {:ok,
+         %Scope{scope | view: view, checked: seal(allow, deny, views ++ [Topic.split(filter)])}}
+      else
+        {:ok, %Scope{scope | view: view}}
+      end
     end
   end
+
+  # The stored form is a closure. Its levels are in its environment, so code
+  # cannot change one part of it. visible?/2 and narrow/2 trust only a closure
+  # that is local to this module (the check is a few calls of fun_info).
+  defp seal(allow, deny, view) do
+    fn
+      :parts ->
+        {allow, deny, view}
+
+      {:visible, topic_levels} ->
+        Enum.any?(allow, &Topic.matches_levels?(&1, topic_levels)) and
+          not Enum.any?(deny, &Topic.matches_levels?(&1, topic_levels)) and
+          Enum.all?(view, &Topic.matches_levels?(&1, topic_levels))
+    end
+  end
+
+  defp sealed?(fun) when is_function(fun, 1) do
+    Function.info(fun, :module) == {:module, __MODULE__} and
+      Function.info(fun, :type) == {:type, :local}
+  end
+
+  defp sealed?(_other), do: false
 
   # One source of truth: if any role is invalid, no role applies (fail closed).
   defp checked_applied(roles, user_groups) do
@@ -65,10 +101,6 @@ defmodule MqttLens.Authz do
     roles == [] or
       (match?([_ | _], roles) and match?({:ok, _}, Role.check(hd(roles))) and
          valid_roles?(tl(roles)))
-  end
-
-  defp valid_scope?(allow, deny, view) do
-    Role.valid_filters?(allow) and Role.valid_filters?(deny) and Role.valid_filters?(view)
   end
 
   defp applied(roles, user_groups) do
