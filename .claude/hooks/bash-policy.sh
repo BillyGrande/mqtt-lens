@@ -542,12 +542,106 @@ check_segment() {
   check_tokens "$depth" "${toks[@]}"
 }
 
+# join_lines STRING: set JOINED to STRING with each backslash-newline removed where
+# bash removes it (ml-1a7.12.1.8). States: n normal, s '...', a $'...', d "...",
+# c comment. A $( or ` pushes the state, and the matching ) or ` pops it.
+join_lines() {
+  JOINED="$1"
+  [[ "$1" == *$'\\\n'* ]] || return 0
+  local LC_ALL=C
+  local s="$1" out="" c nx st=n stack="" prev=$'\n'
+  local -i i=0 n=${#1}
+  while (( i < n )); do
+    c="${s:i:1}"
+    nx="${s:i+1:1}"
+    case "$st" in
+      n | d)
+        if [[ "$c" == '\' ]]; then
+          if [[ "$nx" == $'\n' ]]; then
+            i+=2
+          else
+            out+="$c$nx"
+            prev="$nx"
+            i+=2
+          fi
+          continue
+        fi
+        if [[ "$c" == '$' && "$nx" == '(' ]]; then
+          stack+="$st"
+          st=n
+          out+='$('
+          prev='('
+          i+=2
+          continue
+        fi
+        if [[ "$c" == '`' ]]; then
+          # A backtick closes the open backtick substitution, or opens a new one.
+          if [[ "${stack: -1}" == [ND] ]]; then
+            if [[ "${stack: -1}" == N ]]; then st=n; else st=d; fi
+            stack="${stack%?}"
+          else
+            if [[ "$st" == d ]]; then stack+=D; else stack+=N; fi
+            st=n
+          fi
+          out+="$c"
+          prev="$c"
+          i+=1
+          continue
+        fi
+        if [[ "$st" == d ]]; then
+          [[ "$c" == '"' ]] && st=n
+        else
+          case "$c" in
+            "'")
+              if [[ "$prev" == '$' ]]; then st=a; else st=s; fi
+              ;;
+            '"') st=d ;;
+            '(') stack+=P ;;
+            ')')
+              if [[ -n "$stack" ]]; then
+                case "${stack: -1}" in
+                  P) stack="${stack%?}" ;;
+                  n | d)
+                    st="${stack: -1}"
+                    stack="${stack%?}"
+                    ;;
+                esac
+              fi
+              ;;
+            '#')
+              if [[ "$prev" == [[:space:]\;\&\|\(\)\<\>] ]]; then st=c; fi
+              ;;
+          esac
+        fi
+        ;;
+      s) [[ "$c" == "'" ]] && st=n ;;
+      a)
+        if [[ "$c" == '\' ]]; then
+          out+="$c$nx"
+          prev="$nx"
+          i+=2
+          continue
+        fi
+        [[ "$c" == "'" ]] && st=n
+        ;;
+      c) [[ "$c" == $'\n' ]] && st=n ;;
+    esac
+    out+="$c"
+    prev="$c"
+    i+=1
+  done
+  JOINED="$out"
+}
+
 check_string() {
   local s="$1" depth="$2" seg inner whole ph
   local re_sub='\$\(([^()]*)\)' re_bt='`([^`]*)`'
   [ "$depth" -le 5 ] || block "command nesting is too deep to check"
-  # A backslash-newline joins two lines into one command (ml-1a7.12.1.4).
-  s="${s//$'\\\n'/}"
+  # A backslash-newline joins two lines into one command (ml-1a7.12.1.4), but only
+  # where bash joins: not after an escaped backslash, not in a comment and not in
+  # single quotes (ml-1a7.12.1.8).
+  join_lines "$s"
+  s="$JOINED"
   # File-descriptor forms: >&2, 2>&1, &>file. The & is not a separator here.
   s="${s//>&/> }"
   s="${s//<&/< }"
