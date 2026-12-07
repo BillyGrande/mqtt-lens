@@ -323,6 +323,68 @@ for c in "gh pr merge 5 ${LC_NL}  --rebase" "gh pr merge ${LC_NL}  5 --rebase --
   check "bp lc allow main session: $(lc_show "$c")" 0 "" $B "$(bj "$c")"
 done
 check "bp lc allow orchestrator: gh pr merge 5 <BSNL> --rebase" 0 "" $B "$(bja "gh pr merge 5 ${LC_NL}  --rebase" orchestrator)"
+# Join residuals (ml-1a7.12.1.8): bash joins a backslash-newline only when the backslash
+# is not quoted. An escaped pair "\\" at the end of a line is one literal backslash, and
+# the newline ends the command. In a comment ("# text \"), the backslash is part of the
+# comment, and the newline ends the comment. In both cases the next line is a new command.
+# Bash check: bash -c $'echo A \\\\\necho B' prints "A \" and "B";
+# bash -c $'# note \\\necho C' prints "C".
+LJ_E2=$'\\\\\n'
+LJ_B3=$'\\\\\\\n'
+LJ_B4=$'\\\\\\\\\n'
+LJ_B5=$'\\\\\\\\\\\n'
+# Test name: each backslash as [BS], each newline as [NL].
+lj_show() {
+  local s="${1//\\/[BS]}"
+  s="${s//$'\n'/[NL]}"
+  printf '%s' "$s"
+}
+# Exact probes from the task description.
+for c in "echo a ${LJ_E2}claude -p hi" "echo a ${LJ_E2}git push --force origin task/x" \
+  "echo a ${LJ_E2}git push origin main" "# note ${LC_NL}claude -p hi" \
+  "# note ${LC_NL}git push --force origin task/x" "true # x ${LC_NL}claude -p hi"; do
+  check "bp lj probe implementer: $(lj_show "$c")" 2 "" $B "$(bja "$c" implementer)"
+done
+for c in "echo a ${LJ_E2}gh pr merge 5 --squash" "# note ${LC_NL}gh pr merge 5 --admin"; do
+  check "bp lj probe orchestrator: $(lj_show "$c")" 2 "" $B "$(bja "$c" orchestrator)"
+done
+# Variants: each probe command after each of the three line ends, an even run of four
+# backslashes, other role agents for the CLI, and the main session for push and merge.
+for pre in "echo a ${LJ_E2}" "echo a ${LJ_B4}" "# note ${LC_NL}" "true # x ${LC_NL}" "ls # x ${LC_NL}"; do
+  for c in "claude -p hi" "git push --force origin task/x" "git push origin main" \
+    "git push -f origin task/x" "git push origin task/x:main" "env -u CLAUDECODE claude -p hi"; do
+    check "bp lj block implementer: $(lj_show "$pre$c")" 2 "" $B "$(bja "$pre$c" implementer)"
+  done
+  for c in "gh pr merge 5 --squash" "gh pr merge 5 --admin" "gh pr merge 5 --rebase --admin" \
+    "gh pr merge 5 --merge" "claude -p hi"; do
+    check "bp lj block orchestrator: $(lj_show "$pre$c")" 2 "" $B "$(bja "$pre$c" orchestrator)"
+  done
+  for r in test-author verifier reviewer; do
+    check "bp lj block $r: $(lj_show "${pre}claude -p hi")" 2 "" $B "$(bja "${pre}claude -p hi" "$r")"
+  done
+  for c in "git push --force origin task/x" "git push origin main" "gh pr merge 5 --squash"; do
+    check "bp lj block main session: $(lj_show "$pre$c")" 2 "" $B "$(bj "$pre$c")"
+  done
+done
+# A fix that never joins is not safe: these continuations must still block.
+for c in "git push ${LC_NL}--force origin task/x" "git push ${LC_NL} --force origin task/x" \
+  "git push ${LC_NL}origin main" "git push ${LC_NL} origin main" "git push origin ${LC_NL}main"; do
+  check "bp lj join block implementer: $(lj_show "$c")" 2 "" $B "$(bja "$c" implementer)"
+done
+for c in "gh pr merge 5 --rebase ${LC_NL}--squash" "gh pr merge 5 --rebase ${LC_NL} --admin"; do
+  check "bp lj join block orchestrator: $(lj_show "$c")" 2 "" $B "$(bja "$c" orchestrator)"
+done
+# No new false block. An odd run of backslashes before a newline joins: "\\" is one
+# literal backslash and the last "\" joins, so the CLI name is an echo argument.
+# Bash check: bash -c $'echo a\\\\\\\necho B' prints "a\echo B".
+for c in "echo a${LJ_B3}claude -p hi" "echo a${LJ_B5}claude -p hi" "mix test ${LC_NL}  --trace" \
+  "mix test ${LC_NL}--trace" "git push ${LC_NL} -u origin task/x" \
+  "git commit -m 'subject ${LC_NL}body'" "git commit -m \"subject ${LJ_E2}body\""; do
+  check "bp lj allow implementer: $(lj_show "$c")" 0 "" $B "$(bja "$c" implementer)"
+done
+for c in "gh pr merge 5 ${LC_NL} --rebase" "gh pr merge 5 ${LC_NL}--rebase"; do
+  check "bp lj allow orchestrator: $(lj_show "$c")" 0 "" $B "$(bja "$c" orchestrator)"
+done
 # Finder residuals (ml-1a7.12.1.5): the clobber redirection >| before the command word,
 # mix do ... cmd, and the env -a/--argv0 value option must not hide the command word.
 # Exact probes from the task description (implementer, cwd on branch task/x).
