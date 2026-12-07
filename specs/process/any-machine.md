@@ -6,7 +6,7 @@ status: draft
 tags: [process, setup, session, beads, git]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-07T19:18:27Z
+  at: 2026-12-07T19:56:00Z
 x-mqttlens-beads: [ml-1a7.13]
 ---
 
@@ -25,7 +25,7 @@ Each step on this page has one of these runners:
 | Runner | How | Can run |
 |---|---|---|
 | **Owner shell** | A terminal outside Claude, or a command with the `!` prefix in the Claude session. A `!` command is not a tool call, so the Claude hooks should not check it (not tested). | All commands on this page. |
-| **Main session** | `claude` with no `--agent`. | The commands that `guard.sh` and `bash-policy.sh` allow for a session with no agent type. |
+| **Main session** | `claude` with no `--agent`. | The commands that `guard.sh` and `bash-policy.sh` allow for a session with no agent type. Only this session may start the Claude CLI; `bash-policy.sh` blocks it for every role agent ([guardrails](/process/guardrails.md#claude-cli-block-as-built)). |
 | **Orchestrator** | `claude --agent orchestrator` ([enforcement](/process/orchestrator.md#enforcement)). | Only `bd *`, `git status`, `git log`, `git worktree list`, `git worktree remove`, `gh pr view`, `gh pr list`, `gh pr checks` and `gh pr merge <n> --rebase`. No `;`, `&`, `|`, `$`, `<`, `>` or backticks. |
 
 The orchestrator cannot run `git fetch`, `git pull`, `git checkout` or `git push`. The owner shell runs them.
