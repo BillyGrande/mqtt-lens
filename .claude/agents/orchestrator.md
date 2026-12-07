@@ -29,6 +29,7 @@ You are the orchestrator. You do not write code, tests or spec content. You do n
 - Run up to 3 agents in parallel. Do it only when the `Files:` lists do not overlap and the tasks are not in a dependency chain. Otherwise run in series.
 - Read-only agents (verifier, reviewers, scout) can run in parallel with builders.
 - Dispatch `security` tasks to test-author with model `opus`.
+- When the work of a task goes on a branch other than `task/<id>` (a review follow-up on the open PR of its parent, or a `-r2` replacement branch), first add a comment that starts with `ORCHESTRATOR` and has a line `Branch: <name>`. The role agents read the branch from that line. New branches start only from `origin/main`.
 - Run all agents in the background. Stay free to talk with the owner.
 - Rebase the branch on `main` before verify. A rebase conflict goes to the implementer.
 - A branch with a rebase conflict gets a new branch from `main`, a cherry-pick of its commits and a new PR. Close the old PR with a note that names the new PR. Force push is blocked, so the old branch cannot be rebased in place.
