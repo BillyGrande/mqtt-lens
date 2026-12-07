@@ -203,7 +203,7 @@ check_merge() {
   for a in "$@"; do
     case "$a" in
       --rebase) rebase=1 ;;
-      --admin* | --auto* | --squash* | --merge* | -[!-]*[sm]*)
+      --admin* | --auto* | --squash* | --merge* | -[sm]* | -[!-]*[sm]*)
         block "gh pr merge with $a is not allowed. Use --rebase only"
         ;;
     esac
@@ -326,6 +326,59 @@ skip_opts() {
   OI=$i
 }
 
+# mix do: tasks are split by "," or "+" (ml-1a7.12.1.5). Check each "cmd" task as a command.
+mix_do() {
+  local depth="$1" t w start=1 incmd=0
+  shift
+  local -a cmdtoks=() parts=()
+  # "a,cmd" is two tasks: split each word on commas first.
+  for t in "$@"; do
+    while [[ "$t" == *,* ]]; do
+      [ -n "${t%%,*}" ] && parts+=("${t%%,*}")
+      parts+=(",")
+      t="${t#*,}"
+    done
+    [ -n "$t" ] && parts+=("$t")
+  done
+  for t in "${parts[@]}" ","; do
+    w="${t%,}"
+    if [ "$incmd" -eq 1 ]; then
+      if [ "$t" = "+" ] || [ "$t" = "," ]; then
+        incmd=0
+      else
+        [ -n "$w" ] && cmdtoks+=("$w")
+        [ "$w" = "$t" ] || incmd=0
+      fi
+      if [ "$incmd" -eq 0 ]; then
+        mix_cmd_task "$depth" "${cmdtoks[@]}"
+        cmdtoks=()
+        start=1
+      fi
+      continue
+    fi
+    if [ "$t" = "+" ] || [ "$t" = "," ]; then
+      start=1
+      continue
+    fi
+    if [ "$start" -eq 1 ] && [ "$w" = "cmd" ] && [ "$w" = "$t" ]; then
+      incmd=1
+    fi
+    start=0
+    [ "$w" = "$t" ] || start=1
+  done
+}
+
+mix_cmd_task() {
+  local depth="$1"
+  shift
+  [ $# -gt 0 ] || return 0
+  local -a TOKS=("$@")
+  local OI=0 OCMD=0
+  skip_opts 0 "" "app cd" "" ""
+  [ "$OI" -lt "${#TOKS[@]}" ] || return 0
+  check_tokens $((depth + 1)) "${TOKS[@]:$OI}"
+}
+
 # Find the command word in a token list and check the command (ml-1a7.12.1.1).
 # Shell keywords, assignments and wrappers (with their options) come before it.
 check_tokens() {
@@ -346,7 +399,7 @@ check_tokens() {
     case "$name" in
       sudo) skip_opts $((i + 1)) ughpUCDrtT "user group host prompt other-user close-from chdir role type command-timeout" "" "" ;;
       doas) skip_opts $((i + 1)) uC "" "" "" ;;
-      env) skip_opts $((i + 1)) uC "unset chdir" S "split-string" ;;
+      env) skip_opts $((i + 1)) uCa "unset chdir argv0" S "split-string" ;;
       exec) skip_opts $((i + 1)) a "" "" "" ;;
       nice) skip_opts $((i + 1)) n "adjustment" "" "" ;;
       ionice) skip_opts $((i + 1)) cnpPu "class classdata pid pgid uid" "" "" ;;
@@ -391,8 +444,14 @@ check_tokens() {
         return 0
         ;;
       mix)
-        [ "${TOKS[$((i + 1))]:-}" = "cmd" ] || return 0
-        skip_opts $((i + 2)) "" "app cd" "" ""
+        case "${TOKS[$((i + 1))]:-}" in
+          cmd) skip_opts $((i + 2)) "" "app cd" "" "" ;;
+          do)
+            mix_do "$depth" "${TOKS[@]:$((i + 2))}"
+            return 0
+            ;;
+          *) return 0 ;;
+        esac
         ;;
       # Launchers with many options: each word after the launcher can be the command.
       strace | ltrace | systemd-run | screen | tmux | script | su | runuser | chroot | unshare | nsenter | \
@@ -487,10 +546,14 @@ check_string() {
   local s="$1" depth="$2" seg inner whole ph
   local re_sub='\$\(([^()]*)\)' re_bt='`([^`]*)`'
   [ "$depth" -le 5 ] || block "command nesting is too deep to check"
+  # A backslash-newline joins two lines into one command (ml-1a7.12.1.4).
+  s="${s//$'\\\n'/}"
   # File-descriptor forms: >&2, 2>&1, &>file. The & is not a separator here.
   s="${s//>&/> }"
   s="${s//<&/< }"
   s="${s//&>/ >}"
+  # Clobber redirection >| is a redirection, not a pipe (ml-1a7.12.1.5).
+  s="${s//>|/> }"
   # Command substitution (ml-1a7.12.1.2): check the inner command, then put one word in
   # its place: "claude" if it names the CLI, else a neutral word. So the finder sees
   # "$(which claude) -p" as the CLI in the command-word position only.
