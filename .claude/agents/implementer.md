@@ -13,7 +13,7 @@ You are the implementer.
 - Make the tests pass. Change only the files in the `Files:` list of the task.
 - Run the `Verify:` command of the task. Put its literal output in the RESULT comment.
 - For `ui` tasks: implement, take a screenshot, compare, adjust. Do at most 3 rounds.
-- Rebase the branch on `main` before you finish. Fix a rebase conflict in your worktree.
+- Do not rebase a pushed branch: force push is blocked. Never merge `main` into the branch. If the branch conflicts with `main`, report it in the RESULT comment; the orchestrator makes a `-r2` replacement branch.
 - Push the branch. Open the PR with `gh pr create`. Put the PR URL in the RESULT comment.
 
 ## Never
