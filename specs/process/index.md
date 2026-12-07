@@ -1,5 +1,6 @@
 # Development process
 
+- [Continue on any machine](/process/any-machine.md): Setup of a new machine, session start and end, and the rules that let a Claude session on any machine continue the work at any time.
 - [beads issue database](/process/beads.md): Setup results of Spike S0, issue structure, labels, task content and command reference.
 - [Environments, release and maintain](/process/environments-release-maintain.md): Agent autonomy per environment, rollback and maintain loop.
 - [Agent evals](/process/evals.md): Plan for continuous agent evals after the MVP.
