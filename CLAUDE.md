@@ -2,6 +2,13 @@
 
 mqtt-lens is an Elixir/Phoenix project. The specs are in `specs/`. Start at `specs/index.md`.
 
+## New machine or new session
+
+Before you do work, read and follow `specs/process/any-machine.md`: setup of a new machine,
+session start and end, and the branch rules. The state comes only from beads, git and `gh`,
+never from chat history. Each task branch `task/<id>` starts from `origin/main`. Never stack a
+task branch on another task branch.
+
 ## Commands
 
 `make check` and `make integration` arrive in milestone M2. Until then, the verify
