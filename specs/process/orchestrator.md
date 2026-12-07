@@ -6,7 +6,7 @@ status: draft
 tags: [process, orchestrator]
 generated:
   by: claude-sonnet-5-5
-  at: 2026-11-24T10:19:47Z
+  at: 2026-12-07T17:34:21Z
 x-mqttlens-source: docs/DEVELOPMENT.md §6
 ---
 
@@ -36,12 +36,12 @@ The orchestrator can be cleared at any time. No compaction and no handoff files 
 
 - Dispatch only tasks from `bd ready` that have the required content ([task content](/process/beads.md)).
 - Each agent gets the issue ID, its role and the worktree path. Nothing more.
+- The branch of a task is `task/<id>`. To use another branch (a fix on the branch of an open PR, or a `-r2` replacement branch), the orchestrator writes the line `Branch: <name>` in an `ORCHESTRATOR` dispatch comment on the task. Every role agent reads the branch from the newest such line, else `task/<issue-id>`. A writer creates a new branch only from `origin/main`.
 - The agent claims the task (`bd update <id> --claim`, without `--if-status`) before it starts. A failed claim = the agent stops and reports.
 - **Parallel: up to 3 agents, at the orchestrator's choice.** Run in parallel only when the
   `Files:` lists do not overlap and the tasks are not in a dependency chain. Otherwise run in series.
 - Read-only agents (verifier, reviewers, scout) can run in parallel with builders.
-- Before verify, the branch is rebased on `main`. A rebase conflict → the implementer fixes it in its worktree.
-- If the conflict stays, the branch gets a replacement. Make a new branch from `main`, cherry-pick the commits and open a new PR. Close the old PR with a note that names the new PR. Force push is blocked, so the old branch cannot be rebased in place.
+- A branch that is not pushed yet can be rebased on `main` before verify. A branch that is pushed cannot be rebased in place, because force push is blocked. A rebase conflict goes to a replacement branch `task/<id>-r2`: a new branch from `origin/main`, cherry-pick the commits, a new PR. Close the old PR with a note that names the new PR. The orchestrator writes `Branch: task/<id>-r2` in a dispatch comment. Never merge `main` into a task branch.
 - Stage hand-off: after each stage, the orchestrator runs `bd unclaim <id> --force`, because the stage agent is finished. Without it, the claim of the next role fails. Then it removes that stage's worktree, only when the worktree is clean and pushed, before the next writer starts. A branch can be checked out in one worktree only.
 - Before each merge decision, the orchestrator looks for `<git-common-dir>/mqtt-lens-ro/*.violation` files. Each file means that a read-only agent changed the repo and stopped a second time. Show every such file to the owner. Do not merge while an unexplained `.violation` file exists.
 - All agents run in the background. The orchestrator stays free to talk with the owner.
