@@ -267,6 +267,62 @@ for c in 'setsid mix test' 'flock /tmp/l mix test' 'watch -n1 git status' 'strac
   'mix test --only claude' 'git log --grep claude'; do
   check "bp nr allow implementer: $c" 0 "" $B "$(bja "$c" implementer)"
 done
+# Line continuation (ml-1a7.12.1.4): bash removes each backslash-newline pair before it
+# parses the command, so the two lines are one command.
+# Exact probes from the task description (implementer, cwd on branch task/x).
+LC_NL=$'\\\n'
+# Test name: each backslash-newline pair as <BSNL>, each other newline as <NL>.
+lc_show() {
+  local s="${1//"$LC_NL"/<BSNL>}"
+  s="${s//$'\n'/<NL>}"
+  printf '%s' "$s"
+}
+for c in "git push origin task/x ${LC_NL}  --force" "git push ${LC_NL}  --force origin task/x" \
+  "git push ${LC_NL}  origin main" "git push origin ${LC_NL}  main" "git push origin ${LC_NL}  +task/x" \
+  "git push origin ${LC_NL}  task/x:main" "timeout -s KILL ${LC_NL} 60 claude -p hi" "clau${LC_NL}de -p hi"; do
+  check "bp lc probe implementer: $(lc_show "$c")" 2 "" $B "$(bja "$c" implementer)"
+done
+for c in "gh pr merge 5 --rebase ${LC_NL}  --admin" "gh pr merge 5 --rebase ${LC_NL}  --squash"; do
+  check "bp lc probe orchestrator: $(lc_show "$c")" 2 "" $B "$(bja "$c" orchestrator)"
+done
+# Variants: the main session, other flags and refspecs, more than one continuation,
+# continuations around separators, and the CLI rule for other role agents.
+for c in "git push origin task/x ${LC_NL}  --force" "git push ${LC_NL}  -f origin task/x" \
+  "git push ${LC_NL}  --force-with-lease origin task/x" "git push origin ${LC_NL}  main" \
+  "git push origin ${LC_NL}  HEAD:main" "git push origin ${LC_NL}  master" "git push ${LC_NL}  --all origin" \
+  "git push ${LC_NL}  --tags origin" "git ${LC_NL}  push ${LC_NL}  origin ${LC_NL}  main" \
+  "git push origin task/x ${LC_NL}${LC_NL}  --force" "ls && git push ${LC_NL}  --force origin task/x" \
+  "gh pr merge 5 --rebase ${LC_NL}  --admin" "gh pr merge 5 --rebase ${LC_NL}  --squash" \
+  "gh pr merge 5 --rebase ${LC_NL}  --auto" "gh pr merge 5 --rebase ${LC_NL}  --merge" \
+  "gh pr merge 5 ${LC_NL}  --rebase ${LC_NL}  --admin" "g${LC_NL}it push origin main" "git pu${LC_NL}sh origin main"; do
+  check "bp lc block main session: $(lc_show "$c")" 2 "" $B "$(bj "$c")"
+done
+for c in "gh pr merge 5 --rebase ${LC_NL}  --auto" "gh pr merge 5 --rebase ${LC_NL}  --merge" \
+  "gh pr merge ${LC_NL}  5 --rebase ${LC_NL}  --squash" "gh pr ${LC_NL}  merge 5 ${LC_NL}  --admin --rebase"; do
+  check "bp lc block orchestrator: $(lc_show "$c")" 2 "" $B "$(bja "$c" orchestrator)"
+done
+for r in implementer test-author verifier reviewer orchestrator; do
+  for c in "claude ${LC_NL}  -p hi" "env -u CLAUDECODE ${LC_NL}  claude -p hi" "nice -n ${LC_NL} 5 claude -p hi" \
+    "timeout ${LC_NL}  60 ${LC_NL}  claude -p --agent emergency hi" "clau${LC_NL}de -p hi" "claude${LC_NL}-code -p hi" \
+    "npx ${LC_NL}  @anthropic-ai/claude-code -p hi" "setsid ${LC_NL}  claude -p hi"; do
+    check "bp lc block $r: $(lc_show "$c")" 2 "" $B "$(bja "$c" "$r")"
+  done
+done
+# No new false block: normal multi-line commands, a backslash that is not at the end of
+# a line, and a backslash-newline inside quoted text.
+for c in "mix test ${LC_NL}  --trace" "mix ${LC_NL}  test" "git push ${LC_NL}  -u origin task/x" \
+  "git push origin ${LC_NL}  task/x" "git commit -m \"first line${LC_NL}second line\"" \
+  $'git commit -m "subject\n\nbody line one\nbody line two"' \
+  "gh pr create --title t ${LC_NL}  --body \"line one${LC_NL}line two\"" \
+  $'gh pr create --title t --body "line one\nline two\n\nmore"' \
+  'find . -maxdepth 0 -exec ls {} \;' 'echo a\ b' 'grep -n "a\|b" lib' \
+  "grep -rn claude ${LC_NL}  lib" "cat ${LC_NL}  CLAUDE.md" "ls ${LC_NL}  .claude/agents"; do
+  check "bp lc allow implementer: $(lc_show "$c")" 0 "" $B "$(bja "$c" implementer)"
+done
+for c in "gh pr merge 5 ${LC_NL}  --rebase" "gh pr merge ${LC_NL}  5 --rebase --delete-branch" "claude ${LC_NL}  -p hi"; do
+  check "bp lc allow main session: $(lc_show "$c")" 0 "" $B "$(bj "$c")"
+done
+check "bp lc allow orchestrator: gh pr merge 5 <BSNL> --rebase" 0 "" $B "$(bja "gh pr merge 5 ${LC_NL}  --rebase" orchestrator)"
 check "bp block merge --rebase --squash" 2 "" $B "$(bj 'gh pr merge 5 --rebase --squash')"
 check "bp block merge --rebase --merge" 2 "" $B "$(bj 'gh pr merge 5 --rebase --merge')"
 check "bp block merge --squash" 2 "" $B "$(bj 'gh pr merge 5 --squash')"
