@@ -6,7 +6,7 @@ status: draft
 tags: [process, setup, session, beads, git]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-07T16:45:43Z
+  at: 2026-12-07T17:34:21Z
 x-mqttlens-beads: [ml-1a7.13]
 ---
 
@@ -24,7 +24,7 @@ Each step on this page has one of these runners:
 
 | Runner | How | Can run |
 |---|---|---|
-| **Owner shell** | A terminal outside Claude, or a command with the `!` prefix in the Claude session. A `!` command is not a tool call, so the Claude hooks do not check it. | All commands on this page. |
+| **Owner shell** | A terminal outside Claude, or a command with the `!` prefix in the Claude session. A `!` command is not a tool call, so the Claude hooks should not check it (not tested). | All commands on this page. |
 | **Main session** | `claude` with no `--agent`. | The commands that `guard.sh` and `bash-policy.sh` allow for a session with no agent type. |
 | **Orchestrator** | `claude --agent orchestrator` ([enforcement](/process/orchestrator.md#enforcement)). | Only `bd *`, `git status`, `git log`, `git worktree list`, `git worktree remove`, `gh pr view`, `gh pr list`, `gh pr checks` and `gh pr merge <n> --rebase`. No `;`, `&`, `|`, `$`, `<`, `>` or backticks. |
 
@@ -77,7 +77,7 @@ Runner: owner shell. Do these steps once for each machine.
 
 Do these steps at the start of each session, also after `/clear` and after a switch from another machine.
 
-1. Runner: owner. Make sure that this machine is the only active machine ([one active machine](#one-active-machine)).
+1. Runner: owner. Make sure that the other machines are stopped and that their end of session is complete ([one active machine](#one-active-machine)). The last check of that rule comes after step 4.
 2. Runner: owner. Start the session in the repo root with `claude --agent orchestrator`.
 3. Runner: owner shell (use the `!` prefix in the session). Update the main checkout. It must be on `main` and clean.
    ```
@@ -91,6 +91,7 @@ Do these steps at the start of each session, also after `/clear` and after a swi
    bd dolt pull
    bd prime
    ```
+   Now do the last check of [one active machine](#one-active-machine): `bd list --status in_progress` shows no claim with a live lease from an agent on another machine. If it does, stop and ask the owner.
 5. Runner: orchestrator. Do the session-start steps in [the orchestrator](/process/orchestrator.md#session-start-any-time-also-after-clear).
 6. Runner: orchestrator. Find the stage of each task that is in progress ([find the current state](#3-find-the-current-state)).
 7. Runner: orchestrator. Dispatch the next role as [the overview](/process/overview.md) and [the orchestrator dispatch rules](/process/orchestrator.md#dispatch-rules-performance-without-spaghetti) tell.
@@ -157,13 +158,14 @@ A task can have a claim from an agent on another machine. That agent does not ru
 
 Do these steps at the end of each session, and always before a switch to another machine.
 
-1. Runner: orchestrator. Every agent is finished or stopped. Each finished agent has its RESULT comment in beads. Check `git worktree list` and `git status` for work that is not committed.
+1. Runner: orchestrator. Every agent is finished or stopped. Each finished agent has its RESULT comment in beads. Run `git worktree list`. `git status` in the main checkout does not show uncommitted work in the agent worktrees (`.claude/worktrees/*`), and the orchestrator cannot run `git status` with a path option. So the owner shell runs `git status` in each worktree path of the list and commits or discards the work. Work that is not committed and pushed is lost at a machine switch.
 2. Runner: owner shell. Every task branch is pushed: `git push origin <branch>` (a normal push). Work that is only in a local worktree or a local branch is lost to the other machine. The pre-push hook scans the commits and the beads export of this push.
 3. Runner: owner shell. Scan the beads data, then push beads. **`bd dolt push` runs no hook and no scan.** The scan in `.githooks/pre-push` runs only on a `git push` of the code repo. So run the scan yourself immediately before each `bd dolt push`, also when there is no branch to push:
    ```
-   tmp="$(mktemp)" && DO_NOT_TRACK=1 DOLT_DISABLE_EVENT_FLUSH=1 bd export -o "$tmp" && bash scripts/denylist-scan.sh "$tmp" && DO_NOT_TRACK=1 DOLT_DISABLE_EVENT_FLUSH=1 bd dolt push; rm -f "$tmp"
+   (tmp="$(mktemp)" && trap 'rm -f "$tmp"' EXIT && DO_NOT_TRACK=1 DOLT_DISABLE_EVENT_FLUSH=1 bd export -o "$tmp" && bash scripts/denylist-scan.sh "$tmp" && DO_NOT_TRACK=1 DOLT_DISABLE_EVENT_FLUSH=1 bd dolt push)
    ```
-   `bd dolt push` runs only if the export and the scan pass. `scripts/denylist-scan.sh` prints only the file name and the deny-list line number of a hit, never the matched text. If the scan fails, stop and tell the owner. Do not push. Do not bypass the scan. The orchestrator does not run `bd dolt push`, because it cannot run the scan.
+   The subshell with the `trap` removes the temp file and keeps the exit status of the command chain. A failed export, scan or push gives a non-zero status. Do not add a `; rm` at the end, because it hides the failure.
+   `bd dolt push` runs only if the export and the scan pass. `scripts/denylist-scan.sh` prints only the file name and the deny-list line number of a hit, never the matched text. The scan sees only the current export, not the Dolt history that `bd dolt push` sends ([beads setup](/process/beads.md)). If the scan fails, stop and tell the owner. Do not push. Do not bypass the scan. The orchestrator does not run `bd dolt push`, because it cannot run the scan.
 4. Runner: owner shell. The main checkout is on `main` and clean (`git checkout main`, `git status`).
 5. Runner: owner. Stop work on this machine before you start on the other machine.
 
