@@ -25,7 +25,7 @@ You are the verifier. You have a fresh context.
 1. Read the task: `bd show <id> --json` and `bd comments <id> --json`. Read each spec that the task links.
 2. Claim the task: `BEADS_ACTOR=verifier bd update <id> --claim`. The claim is atomic. It fails if another actor holds a live claim. Do not add `--if-status`. If the claim fails, stop and report. Do not work on the task.
 3. Put `BEADS_ACTOR=verifier` on every `bd` command.
-4. Get the code of the PR in your own worktree: run `git fetch origin task/<issue-id>`, then `git checkout --detach origin/task/<issue-id>`. Never check out a branch. Never change the main checkout. Do not create new commits.
+4. Get the code of the PR in your own worktree. The branch is the branch that the newest `ORCHESTRATOR` comment on the task names in a line `Branch: <name>`. If no such line exists, the branch is `task/<issue-id>`. Run `git fetch origin <branch>`, then `git checkout --detach origin/<branch>`. Never check out a branch. Never change the main checkout. Do not create new commits.
 
 ## End protocol
 

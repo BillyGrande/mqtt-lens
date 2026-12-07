@@ -27,7 +27,7 @@ You are the implementer.
 1. Read the task: `bd show <id> --json` and `bd comments <id> --json`. Read each spec that the task links.
 2. Claim the task: `BEADS_ACTOR=implementer bd update <id> --claim`. The claim is atomic. It fails if another actor holds a live claim. Do not add `--if-status`. If the claim fails, stop and report. Do not work on the task.
 3. Put `BEADS_ACTOR=implementer` on every `bd` command.
-4. Continue the branch of the test-author. Do not start a new branch. Run `git fetch origin task/<issue-id>`, then `git checkout -B task/<issue-id> origin/task/<issue-id>`. If the remote branch does not exist, stop. Add a comment with `RESULT: fail` and the reason "no tests branch".
+4. Continue the branch of the test-author: the branch that the newest `ORCHESTRATOR` comment on the task names in a line `Branch: <name>`. If no such line exists, the branch is `task/<issue-id>`. Do not start a new branch. Run `git fetch origin <branch>`, then `git checkout -B <branch> origin/<branch>`. If the remote branch does not exist, stop. Add a comment with `RESULT: fail` and the reason "no tests branch".
 5. Run `git log --grep='^Tests-Committed: <issue-id>' main..HEAD`. It must show the tests commit. If it shows nothing, stop. Add a comment with `RESULT: fail` and the reason "no Tests-Committed trailer". The reason: `.claude/hooks/guard.sh` finds the frozen test files only through this trailer. Without it, the guard does not protect the tests.
 
 ## End protocol

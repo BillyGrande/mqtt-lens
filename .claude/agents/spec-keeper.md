@@ -21,7 +21,7 @@ You are the spec-keeper.
 1. Read the task: `bd show <id> --json` and `bd comments <id> --json`. Read each spec that the task links.
 2. Claim the task: `BEADS_ACTOR=spec-keeper bd update <id> --claim`. The claim is atomic. It fails if another actor holds a live claim. Do not add `--if-status`. If the claim fails, stop and report. Do not work on the task.
 3. Put `BEADS_ACTOR=spec-keeper` on every `bd` command.
-4. Use the branch `task/<issue-id>`. Create it yourself if it does not exist.
+4. Use the branch that the newest `ORCHESTRATOR` comment on the task names in a line `Branch: <name>`. If no such line exists, the branch is `task/<issue-id>`. If the branch exists on origin, run `git fetch origin <branch>`, then `git checkout -B <branch> origin/<branch>`. Create a new branch only from `origin/main`: `git fetch origin main`, then `git checkout -b <branch> origin/main`. Never create a branch from another task branch (no stacked branches).
 
 ## End protocol
 
