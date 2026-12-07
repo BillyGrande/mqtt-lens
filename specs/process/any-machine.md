@@ -6,7 +6,7 @@ status: draft
 tags: [process, setup, session, beads, git]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-07T17:34:21Z
+  at: 2026-12-07T17:40:04Z
 x-mqttlens-beads: [ml-1a7.13]
 ---
 
@@ -91,7 +91,7 @@ Do these steps at the start of each session, also after `/clear` and after a swi
    bd dolt pull
    bd prime
    ```
-   Now do the last check of [one active machine](#one-active-machine): `bd list --status in_progress` shows no claim with a live lease from an agent on another machine. If it does, stop and ask the owner.
+   Now do the last check of [one active machine](#one-active-machine): `bd list --status in_progress --json` shows no claim with a live lease (fields `assignee`, `lease_expires_at`, `heartbeat_at`) that comes from machine A. The assignee is a role name, not a machine name. So a claim comes from machine A when its lease is not expired and the owner knows that an agent of that role ran on machine A. If you cannot tell, stop and ask the owner.
 5. Runner: orchestrator. Do the session-start steps in [the orchestrator](/process/orchestrator.md#session-start-any-time-also-after-clear).
 6. Runner: orchestrator. Find the stage of each task that is in progress ([find the current state](#3-find-the-current-state)).
 7. Runner: orchestrator. Dispatch the next role as [the overview](/process/overview.md) and [the orchestrator dispatch rules](/process/orchestrator.md#dispatch-rules-performance-without-spaghetti) tell.
@@ -102,7 +102,7 @@ Runner: orchestrator. Use only these sources and commands:
 
 | Question | Command |
 |---|---|
-| What is open, ready or blocked? | `bd list --status in_progress`, `bd ready --json`, `bd list --label needs-human` |
+| What is open, ready or blocked? | `bd list --status in_progress --json`, `bd ready --json`, `bd list --label needs-human` |
 | What did each role do on a task? | `bd show <id> --json` and `bd comments <id> --json`: labels, RESULT comments, `Branch:` lines |
 | Which PRs are open, and do their checks pass? | `gh pr list --head <branch>`, `gh pr checks <n>`, `gh pr view <n> --json headRefOid,commits` |
 | Which commits are on a branch with no PR? | `git log --oneline origin/main..origin/<branch>` (correct only after the `git fetch origin` of section 2) |
@@ -158,16 +158,17 @@ A task can have a claim from an agent on another machine. That agent does not ru
 
 Do these steps at the end of each session, and always before a switch to another machine.
 
-1. Runner: orchestrator. Every agent is finished or stopped. Each finished agent has its RESULT comment in beads. Run `git worktree list`. `git status` in the main checkout does not show uncommitted work in the agent worktrees (`.claude/worktrees/*`), and the orchestrator cannot run `git status` with a path option. So the owner shell runs `git status` in each worktree path of the list and commits or discards the work. Work that is not committed and pushed is lost at a machine switch.
-2. Runner: owner shell. Every task branch is pushed: `git push origin <branch>` (a normal push). Work that is only in a local worktree or a local branch is lost to the other machine. The pre-push hook scans the commits and the beads export of this push.
-3. Runner: owner shell. Scan the beads data, then push beads. **`bd dolt push` runs no hook and no scan.** The scan in `.githooks/pre-push` runs only on a `git push` of the code repo. So run the scan yourself immediately before each `bd dolt push`, also when there is no branch to push:
+1. Runner: orchestrator. Every agent is finished or stopped. Each finished agent has its RESULT comment in beads. Run `git worktree list` to see the agent worktrees (`.claude/worktrees/*`).
+2. Runner: owner shell. `git status` in the main checkout does not show uncommitted work in the agent worktrees, and the orchestrator cannot run `git status` with a path option. So run `git status` in each worktree path of the list from step 1, and commit or discard the work. Work that is not committed and pushed is lost at a machine switch.
+3. Runner: owner shell. Every task branch is pushed: `git push origin <branch>` (a normal push). Work that is only in a local worktree or a local branch is lost to the other machine. The pre-push hook scans the commits and the beads export of this push.
+4. Runner: owner shell. Scan the beads data, then push beads. **`bd dolt push` runs no hook and no scan.** The scan in `.githooks/pre-push` runs only on a `git push` of the code repo. So run the scan yourself immediately before each `bd dolt push`, also when there is no branch to push:
    ```
    (tmp="$(mktemp)" && trap 'rm -f "$tmp"' EXIT && DO_NOT_TRACK=1 DOLT_DISABLE_EVENT_FLUSH=1 bd export -o "$tmp" && bash scripts/denylist-scan.sh "$tmp" && DO_NOT_TRACK=1 DOLT_DISABLE_EVENT_FLUSH=1 bd dolt push)
    ```
    The subshell with the `trap` removes the temp file and keeps the exit status of the command chain. A failed export, scan or push gives a non-zero status. Do not add a `; rm` at the end, because it hides the failure.
    `bd dolt push` runs only if the export and the scan pass. `scripts/denylist-scan.sh` prints only the file name and the deny-list line number of a hit, never the matched text. The scan sees only the current export, not the Dolt history that `bd dolt push` sends ([beads setup](/process/beads.md)). If the scan fails, stop and tell the owner. Do not push. Do not bypass the scan. The orchestrator does not run `bd dolt push`, because it cannot run the scan.
-4. Runner: owner shell. The main checkout is on `main` and clean (`git checkout main`, `git status`).
-5. Runner: owner. Stop work on this machine before you start on the other machine.
+5. Runner: owner shell. The main checkout is on `main` and clean (`git checkout main`, `git status`).
+6. Runner: owner. Stop work on this machine before you start on the other machine.
 
 ## Rules
 
@@ -180,7 +181,7 @@ The check is by the owner. Before section 2 on machine B, the owner makes sure o
 
 - The Claude session on machine A is stopped.
 - Section 4 on machine A is complete: the scan passed and `bd dolt push` passed.
-- After `bd dolt pull` on machine B, `bd list --status in_progress` shows no claim with a live lease from an agent that runs on machine A.
+- After `bd dolt pull` on machine B, `bd list --status in_progress --json` shows no claim with a live lease from an agent that ran on machine A (the assignee is a role name, so the owner decides from the lease and from what ran on machine A).
 
 There is no lock that enforces this rule. See the open questions.
 
@@ -190,7 +191,7 @@ There is no lock that enforces this rule. See the open questions.
 - Make a new branch only from `origin/main`: `git fetch origin main`, then `git checkout -b <branch> origin/main`.
 - **Never stack a branch on another task branch.** Do not make a child branch for each child task from its parent's branch. Each child task gets its own branch from `origin/main` and its own PR.
 - **No merge commits on a task branch.** Never merge `main` into a task branch. The test-tamper check refuses a merge commit.
-- Force push is blocked. So a branch that is pushed cannot be rebased or changed in place. A broken branch, or a branch with a rebase conflict, gets a replacement branch `task/<id>-r2`. Make it from `origin/main`, cherry-pick the commits, open a new PR, and close the old PR with a note that names the new PR ([dispatch rules](/process/orchestrator.md#dispatch-rules-performance-without-spaghetti)). The orchestrator writes `Branch: task/<id>-r2` in an `ORCHESTRATOR` comment.
+- Force push is blocked. So a branch that is pushed cannot be rebased or rewritten in place. A broken branch, or a branch with a rebase conflict, gets a replacement branch `task/<id>-r2` ([dispatch rules](/process/orchestrator.md#dispatch-rules-performance-without-spaghetti)). The orchestrator cannot make it. The orchestrator writes an `ORCHESTRATOR DISPATCH` comment with `Branch: task/<id>-r2` and the commits to copy, and dispatches the implementer. The implementer makes the branch from `origin/main`, cherry-picks the commits, opens a new PR, and closes the old PR with a note that names the new PR.
 - A fix that a review finds on an open PR goes on that PR's branch. The orchestrator writes `Branch: <PR branch>` in an `ORCHESTRATOR` comment on the fix task before the dispatch.
 - One task = one branch = one PR ([overview principle 7](/process/overview.md)).
 
