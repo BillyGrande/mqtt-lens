@@ -323,6 +323,53 @@ for c in "gh pr merge 5 ${LC_NL}  --rebase" "gh pr merge ${LC_NL}  5 --rebase --
   check "bp lc allow main session: $(lc_show "$c")" 0 "" $B "$(bj "$c")"
 done
 check "bp lc allow orchestrator: gh pr merge 5 <BSNL> --rebase" 0 "" $B "$(bja "gh pr merge 5 ${LC_NL}  --rebase" orchestrator)"
+# Finder residuals (ml-1a7.12.1.5): the clobber redirection >| before the command word,
+# mix do ... cmd, and the env -a/--argv0 value option must not hide the command word.
+# Exact probes from the task description (implementer, cwd on branch task/x).
+for c in '>| /dev/null claude -p hi' '2>| /dev/null claude -p hi' \
+  '>| f claude -p hi' '2>| f claude -p hi' ">| /dev/null $CW_FP" '>| f git push --force origin task/x' \
+  'mix do cmd claude -p hi' 'mix do cmd claude -p hi + test' 'mix do compile, cmd claude -p hi' \
+  'env -a x claude -p hi' 'env --argv0 x claude -p hi'; do
+  check "bp fr probe implementer: $c" 2 "" $B "$(bja "$c" implementer)"
+done
+# Variants: other role agents, the main session for the force-push and push-to-main
+# rules, other mix do forms, and env -a with other options.
+for c in '>|/dev/null claude -p hi' '>|f claude-code -p hi' '1>| f claude -p hi' '>| f >| g claude -p hi' \
+  '>| f npx @anthropic-ai/claude-code -p hi' '>| f env -u CLAUDECODE claude -p hi' '! >| f claude -p hi' \
+  'ls && >| f claude -p hi' "bash -c '>| f claude -p hi'" '2>| f gh pr merge 5' \
+  'mix do compile + cmd claude -p hi' 'mix do compile, cmd claude-code -p hi' 'mix do test, cmd claude -p hi, compile' \
+  'mix do cmd /usr/local/bin/claude -p hi' 'mix do cmd env -u CLAUDECODE claude -p hi' \
+  'mix do cmd git push --force origin task/x' 'mix do compile, cmd git push origin main' \
+  'env -a x -u CLAUDECODE claude -p hi' 'env -u CLAUDECODE -a x claude -p hi' 'env -i -a x claude -p hi' \
+  'env --argv0 x -u CLAUDECODE claude -p hi' 'env -a x git push --force origin task/x' \
+  'timeout 60 env -a x claude -p hi' 'nice -n 5 env --argv0 x claude -p hi'; do
+  check "bp fr block implementer: $c" 2 "" $B "$(bja "$c" implementer)"
+done
+for r in test-author verifier reviewer orchestrator; do
+  for c in '>| f claude -p hi' '2>| f claude -p hi' 'mix do cmd claude -p hi' 'env -a x claude -p hi' \
+    'env --argv0 x claude -p hi'; do
+    check "bp fr block $r: $c" 2 "" $B "$(bja "$c" "$r")"
+  done
+done
+for c in ">| /dev/null $CW_FP" ">| f git push origin main" "2>| f git push -f origin task/x" \
+  "mix do cmd $CW_FP" "mix do compile, cmd git push origin main" "env -a x $CW_FP" \
+  "env --argv0 x git push origin main" '>| f gh pr merge 5' 'mix do cmd gh pr merge 5 --rebase --squash'; do
+  check "bp fr block main session: $c" 2 "" $B "$(bj "$c")"
+done
+# No new false block: normal commands with >|, mix do and env -a; the main session may
+# use the CLI in the same forms.
+for c in 'ls >| out' 'ls 2>| err' 'mix test >| log' '>| out ls' '>| f mix test' 'git status >| f' \
+  'git push origin task/x >| log' 'grep -rn claude lib >| out' '>| f grep -rn claude lib' \
+  'mix do compile, test' 'mix do compile + test' 'mix do deps.get, compile, test' 'mix do cmd mix test' \
+  'mix do compile, cmd cat CLAUDE.md' 'mix do cmd grep -rn claude lib' \
+  'env -a x mix test' 'env --argv0 x mix test' 'env -a x grep -rn claude lib' 'env -a x git push origin task/x' \
+  'echo "a >| b"' 'ls | grep x'; do
+  check "bp fr allow implementer: $c" 0 "" $B "$(bja "$c" implementer)"
+done
+for c in '>| f claude -p hi' '2>| /dev/null claude -p hi' 'mix do cmd claude -p hi' 'mix do compile, cmd claude -p hi' \
+  'env -a x claude -p hi' 'env --argv0 x claude -p hi' '>| f gh pr merge 5 --rebase'; do
+  check "bp fr allow main session: $c" 0 "" $B "$(bj "$c")"
+done
 check "bp block merge --rebase --squash" 2 "" $B "$(bj 'gh pr merge 5 --rebase --squash')"
 check "bp block merge --rebase --merge" 2 "" $B "$(bj 'gh pr merge 5 --rebase --merge')"
 check "bp block merge --squash" 2 "" $B "$(bj 'gh pr merge 5 --squash')"
