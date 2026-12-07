@@ -542,34 +542,47 @@ check_segment() {
   check_tokens "$depth" "${toks[@]}"
 }
 
-# join_lines STRING: set JOINED to STRING with each backslash-newline removed where
-# bash removes it (ml-1a7.12.1.8). States: n normal, s '...', a $'...', d "...",
-# c comment. A $( or ` pushes the state, and the matching ) or ` pops it.
+# join_lines STRING: set two views of STRING (ml-1a7.12.1.8, .10, .11, .12).
+# JOINED: each backslash-newline removed where bash removes it. A scanner tracks the
+#   states n normal, s '...', a $'...', d "...", c comment, and skips here-document
+#   bodies. A $( or ` pushes the state, and the matching ) or ` pops it.
+# JOINED_PLAIN: each backslash-newline removed after an odd run of backslashes, in
+#   any state. The caller checks both views and blocks if either view blocks, so a
+#   scanner state error cannot hide a continuation that bash joins.
+# The scanner reads the string in chunks of 256 bytes, because ${s:i:1} on the whole
+# string costs time in proportion to its length.
 join_lines() {
   JOINED="$1"
+  JOINED_PLAIN="$1"
   [[ "$1" == *$'\\\n'* ]] || return 0
   local LC_ALL=C
-  local s="$1" out="" c nx st=n stack="" prev=$'\n'
-  local -i i=0 n=${#1}
+  local s="$1" out="" c nx n3 st=n stack="" prev=$'\n' ch w dl line rest t
+  local -i i=0 n=${#1} base=0 last=0 p dash k
+  local -a hd=() hdt=() lines=()
+  local -i C=256
+  ch="${s:0:C+2}"
   while (( i < n )); do
-    c="${s:i:1}"
-    nx="${s:i+1:1}"
+    if (( i - base >= C )); then
+      base=i
+      ch="${s:base:C+2}"
+    fi
+    c="${ch:i-base:1}"
+    nx="${ch:i-base+1:1}"
     case "$st" in
       n | d)
         if [[ "$c" == '\' ]]; then
           if [[ "$nx" == $'\n' ]]; then
-            i+=2
+            out+="${s:last:i-last}"
+            last=i+2
           else
-            out+="$c$nx"
             prev="$nx"
-            i+=2
           fi
+          i+=2
           continue
         fi
         if [[ "$c" == '$' && "$nx" == '(' ]]; then
           stack+="$st"
           st=n
-          out+='$('
           prev='('
           i+=2
           continue
@@ -583,7 +596,6 @@ join_lines() {
             if [[ "$st" == d ]]; then stack+=D; else stack+=N; fi
             st=n
           fi
-          out+="$c"
           prev="$c"
           i+=1
           continue
@@ -611,13 +623,60 @@ join_lines() {
             '#')
               if [[ "$prev" == [[:space:]\;\&\|\(\)\<\>] ]]; then st=c; fi
               ;;
+            '<')
+              # A here-document: << or <<-, not <<<. Keep its delimiter word.
+              n3="${ch:i-base+2:1}"
+              if [[ "$nx" == '<' && "$n3" != '<' ]]; then
+                p=i+2
+                dash=0
+                if [[ "$n3" == '-' ]]; then
+                  dash=1
+                  p+=1
+                fi
+                w="${s:p:256}"
+                w="${w#"${w%%[![:blank:]]*}"}"
+                w="${w%%[[:space:];|&<>()]*}"
+                dl="${w//[\'\"\\]/}"
+                if [[ -n "$dl" ]]; then
+                  hd+=("$dl")
+                  hdt+=("$dash")
+                fi
+                prev='<'
+                i+=2
+                continue
+              fi
+              ;;
+            $'\n')
+              if (( ${#hd[@]} > 0 )); then
+                # Skip each here-document body to the line after its delimiter.
+                i+=1
+                rest="${s:i}"
+                for k in "${!hd[@]}"; do
+                  while (( i < n )); do
+                    line="${rest%%$'\n'*}"
+                    t="$line"
+                    if (( hdt[k] )); then t="${line#"${line%%[!$'\t']*}"}"; fi
+                    if [[ "$line" == "$rest" ]]; then
+                      i=n
+                      break
+                    fi
+                    i+=${#line}+1
+                    rest="${rest:${#line}+1}"
+                    [[ "$t" == "${hd[k]}" ]] && break
+                  done
+                done
+                hd=()
+                hdt=()
+                prev=$'\n'
+                continue
+              fi
+              ;;
           esac
         fi
         ;;
       s) [[ "$c" == "'" ]] && st=n ;;
       a)
         if [[ "$c" == '\' ]]; then
-          out+="$c$nx"
           prev="$nx"
           i+=2
           continue
@@ -626,22 +685,33 @@ join_lines() {
         ;;
       c) [[ "$c" == $'\n' ]] && st=n ;;
     esac
-    out+="$c"
     prev="$c"
     i+=1
   done
-  JOINED="$out"
+  JOINED="$out${s:last}"
+  # Plain view: join after an odd run of backslashes.
+  out=""
+  readarray -t lines <<< "$s"
+  for (( k = 0; k < ${#lines[@]}; k++ )); do
+    line="${lines[k]}"
+    if (( k == ${#lines[@]} - 1 )); then
+      out+="$line"
+      break
+    fi
+    t="${line%"${line##*[!\\]}"}"
+    if (( (${#line} - ${#t}) % 2 == 1 )); then
+      out+="${line%?}"
+    else
+      out+="$line"$'\n'
+    fi
+  done
+  JOINED_PLAIN="$out"
 }
 
 check_string() {
   local s="$1" depth="$2" seg inner whole ph
   local re_sub='\$\(([^()]*)\)' re_bt='`([^`]*)`'
   [ "$depth" -le 5 ] || block "command nesting is too deep to check"
-  # A backslash-newline joins two lines into one command (ml-1a7.12.1.4), but only
-  # where bash joins: not after an escaped backslash, not in a comment and not in
-  # single quotes (ml-1a7.12.1.8).
-  join_lines "$s"
-  s="$JOINED"
   # File-descriptor forms: >&2, 2>&1, &>file. The & is not a separator here.
   s="${s//>&/> }"
   s="${s//<&/< }"
@@ -670,5 +740,15 @@ check_string() {
 
 # Fail closed: an unexpected error (exit 1, unbound variable) blocks too, because
 # Claude Code blocks a tool call only on exit 2.
-(check_string "$cmd" 0) || exit 2
+# A backslash-newline joins two lines into one command (ml-1a7.12.1.4). Join only at
+# the top level, then check both views of join_lines (ml-1a7.12.1.8, .10, .11).
+# A command over 200000 bytes is not checked: block it, so that a hook timeout
+# cannot let it run (ml-1a7.12.1.12).
+check_command_text() {
+  (( ${#cmd} <= 200000 )) || block "command is too long to check (over 200000 bytes)"
+  join_lines "$cmd"
+  check_string "$JOINED" 0
+  [[ "$JOINED_PLAIN" == "$JOINED" ]] || check_string "$JOINED_PLAIN" 0
+}
+(check_command_text) || exit 2
 exit 0
