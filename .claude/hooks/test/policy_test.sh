@@ -374,6 +374,24 @@ check "bp block merge --rebase --squash" 2 "" $B "$(bj 'gh pr merge 5 --rebase -
 check "bp block merge --rebase --merge" 2 "" $B "$(bj 'gh pr merge 5 --rebase --merge')"
 check "bp block merge --squash" 2 "" $B "$(bj 'gh pr merge 5 --squash')"
 check "bp block merge -r -s" 2 "" $B "$(bj 'gh pr merge 5 -r -s')"
+# Short merge-method flags (ml-1a7.12.1.7): a lone -s (--squash) or -m (--merge), or a
+# short cluster that holds s or m, overrides --rebase (gh uses the last method flag).
+for c in 'gh pr merge 5 --rebase -s' 'gh pr merge 5 --rebase -m' 'gh pr merge 5 -s --rebase' 'gh pr merge 5 -m --rebase' \
+  'gh pr merge 5 -r -m' 'gh pr merge 5 --rebase -ds' 'gh pr merge 5 --rebase -sd' 'gh pr merge 5 --rebase -rs' \
+  'gh pr merge 5 --rebase -ms' 'gh pr merge 5 --rebase -dm' 'gh pr merge 5 --rebase -md' 'gh pr merge 5 -rs' \
+  'gh pr merge 5 --rebase -d -s' 'gh pr merge --rebase -s 5' 'gh -R o/r pr merge 5 --rebase -s'; do
+  check "bp sm block main session: $c" 2 "" $B "$(bj "$c")"
+  check "bp sm block orchestrator: $c" 2 "" $B "$(bja "$c" orchestrator)"
+done
+# No new false block: --rebase with -d/--delete-branch and the -b/-t value options.
+# (-r without --rebase is blocked today with "needs --rebase"; this task does not change that.)
+for c in 'gh pr merge 5 --rebase' 'gh pr merge --rebase 5' 'gh pr merge 5 --rebase -d' \
+  'gh pr merge 5 --rebase --delete-branch' 'gh pr merge 5 -d --rebase' \
+  'gh pr merge 5 --rebase -b body' 'gh pr merge 5 --rebase -t title' 'gh pr merge 5 --rebase -b body -t title -d' \
+  'gh pr merge 5 --rebase --body body --subject title' 'gh pr merge 5 --rebase --match-head-commit abc123'; do
+  check "bp sm allow main session: $c" 0 "" $B "$(bj "$c")"
+  check "bp sm allow orchestrator: $c" 0 "" $B "$(bja "$c" orchestrator)"
+done
 check "bp block merge --rebase wrong account" 2 "gh account" $B "$(bj 'gh pr merge 5 --rebase')" MQTTLENS_GH_LOGIN=other
 check "bp block api merge (main session)" 2 "" $B "$(bj 'gh api -X PUT repos/o/r/pulls/3/merge -f merge_method=rebase')"
 check "bp block api merge (orchestrator)" 2 "" $B "$(bja 'gh api -X PUT repos/o/r/pulls/3/merge' orchestrator)"
