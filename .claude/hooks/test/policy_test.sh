@@ -147,6 +147,64 @@ check "bp allow role: grep claude" 0 "" $B "$(bja 'grep -rn claude lib' implemen
 check "bp allow role: cat CLAUDE.md" 0 "" $B "$(bja 'cat CLAUDE.md' implementer)"
 check "bp allow role: npx prettier" 0 "" $B "$(bja 'npx prettier --check .' implementer)"
 check "bp allow role: ls .claude" 0 "" $B "$(bja 'ls .claude/agents' reviewer)"
+# Command-word finder (ml-1a7.12.1.1): shell keywords, redirections and wrapper options
+# that take a value must not hide the command word. Each form holds the slot @ for the
+# command. The CLI, force-push, push-to-main and merge rules must all see it.
+CW_FORMS=(
+  '! @' 'if true; then @; fi' 'if false; then :; else @; fi' 'if false; then :; elif @; then :; fi'
+  'while @; do :; done' 'until @; do :; done' 'while true; do @; done' 'coproc @' 'time @'
+  '>/dev/null @' '</dev/null @' '2>/dev/null @' '> /dev/null @' '2> /dev/null @' '>>log @'
+  'nice -n 5 @' 'nice -n5 @' 'nice --adjustment=5 @' 'nice --adjustment 5 @'
+  'timeout -s KILL 60 @' 'timeout -k 5 60 @' 'timeout --foreground 60 @' 'timeout --signal=KILL 60 @'
+  'timeout --kill-after=5 60 @' 'timeout -s KILL -k 5 60 @'
+  'time -p @' 'command -p @' 'exec -a foo @' 'exec -c @' 'exec -l @'
+  'env -u CLAUDECODE @' 'env -C /tmp @' 'env -i @' 'sudo -u root @'
+  'if true; then nice -n 5 @; fi' '! >/dev/null timeout -s KILL 9 @'
+)
+CW_FP='git push --force origin task/x'
+for f in "${CW_FORMS[@]}"; do
+  for c in 'claude -p hi' 'claude-code -p hi' '/usr/local/bin/claude -p hi' 'npx @anthropic-ai/claude-code -p hi'; do
+    check "bp cw block implementer: ${f//@/$c}" 2 "" $B "$(bja "${f//@/$c}" implementer)"
+  done
+  check "bp cw block implementer: ${f//@/$CW_FP}" 2 "" $B "$(bja "${f//@/$CW_FP}" implementer)"
+  check "bp cw block main session: ${f//@/$CW_FP}" 2 "" $B "$(bj "${f//@/$CW_FP}")"
+  check "bp cw block main session: ${f//@/git push origin main}" 2 "" $B "$(bj "${f//@/git push origin main}")"
+  check "bp cw block implementer: ${f//@/gh pr merge 5}" 2 "" $B "$(bja "${f//@/gh pr merge 5}" implementer)"
+  check "bp cw block implementer: ${f//@/gh pr merge 5 --rebase}" 2 "" $B \
+    "$(bja "${f//@/gh pr merge 5 --rebase}" implementer)"
+  check "bp cw block main session: ${f//@/gh pr merge 5}" 2 "" $B "$(bj "${f//@/gh pr merge 5}")"
+done
+# Redirections joined to the command word: the name ends at the first < or >.
+for c in 'claude</dev/null -p hi' 'claude>/dev/null -p hi' 'claude 2>/dev/null -p hi' 'claude -p hi </dev/null' \
+  'claude</dev/null' 'claude-code>out -p hi'; do
+  check "bp cw block implementer: $c" 2 "" $B "$(bja "$c" implementer)"
+done
+check "bp cw block implementer: git>/dev/null push force" 2 "" $B "$(bja 'git>/dev/null push -f origin task/x' implementer)"
+check "bp cw block implementer: gh</dev/null pr merge 5" 2 "" $B "$(bja 'gh</dev/null pr merge 5' implementer)"
+# A -S string for env is a command line; it must not hide the CLI.
+check "bp cw block implementer: env -S claude" 2 "" $B "$(bja "env -S 'claude -p hi'" implementer)"
+# Exact probes from the task description.
+for c in '! claude -p hi' 'if true; then claude -p hi; fi' 'while claude -p hi; do :; done' 'coproc claude -p hi' \
+  '>/dev/null claude -p hi' '</dev/null claude -p' 'claude</dev/null -p hi' 'nice -n 5 claude -p hi' \
+  'timeout -s KILL 60 claude -p hi' 'timeout -k 5 60 claude -p hi' 'timeout --foreground 60 claude -p hi' \
+  'time -p claude -p hi' 'command -p claude -p hi' 'exec -a foo claude -p hi' \
+  "if true; then $CW_FP; fi" "! $CW_FP" ">/dev/null $CW_FP" "nice -n 5 $CW_FP" \
+  "time -p $CW_FP" "command -p $CW_FP" 'timeout -s KILL 9 gh pr merge 5'; do
+  check "bp cw probe implementer: $c" 2 "" $B "$(bja "$c" implementer)"
+done
+# No new false block: the main session and normal commands in the same forms.
+for f in '! @' 'if true; then @; fi' 'while @; do :; done' '>/dev/null @' '2>/dev/null @' 'nice -n 5 @' \
+  'timeout -s KILL 60 @' 'timeout --foreground 60 @' 'time -p @' 'command -p @' 'exec -a foo @' 'env -C /tmp @'; do
+  check "bp cw allow main session: ${f//@/claude -p hi}" 0 "" $B "$(bj "${f//@/claude -p hi}")"
+  check "bp cw allow main session: ${f//@/gh pr merge 5 --rebase}" 0 "" $B "$(bj "${f//@/gh pr merge 5 --rebase}")"
+  for c in 'grep -rn claude lib' 'rg claude lib' 'cat CLAUDE.md' 'mix test' 'git push origin task/x' 'ls .claude/agents'; do
+    check "bp cw allow implementer: ${f//@/$c}" 0 "" $B "$(bja "${f//@/$c}" implementer)"
+  done
+done
+for c in 'grep -rn claude lib >/dev/null' 'cat CLAUDE.md 2>/dev/null' 'rg claude lib </dev/null' \
+  'mix test >log 2>&1' 'git push origin task/x 2>/dev/null' 'nice -n 5 mix test' 'timeout 60 mix test'; do
+  check "bp cw allow implementer: $c" 0 "" $B "$(bja "$c" implementer)"
+done
 check "bp block merge --rebase --squash" 2 "" $B "$(bj 'gh pr merge 5 --rebase --squash')"
 check "bp block merge --rebase --merge" 2 "" $B "$(bj 'gh pr merge 5 --rebase --merge')"
 check "bp block merge --squash" 2 "" $B "$(bj 'gh pr merge 5 --squash')"
