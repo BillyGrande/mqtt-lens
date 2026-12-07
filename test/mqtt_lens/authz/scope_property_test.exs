@@ -13,7 +13,10 @@ defmodule MqttLens.Authz.ScopePropertyTest do
   sees no topic, and `visible?/2` on a Scope made with `struct/2` that has a
   bad allow, deny or view element is false for every topic. For ml-1qx.2.1.1:
   `roles_for_groups/2` agrees with `compile/2` and gives [] for a role list
-  with one invalid role. Each property has at
+  with one invalid role. For ml-1qx.2.1.2: `visible?/2` agrees with the
+  reference also for roles with many filters, a Scope made with `struct/2`
+  sees nothing, and a change of one field of a checked Scope (also of the
+  stored form) does not raise and does not widen it. Each property has at
   least 1000 runs, as the topic properties (ml-1qx.1).
   """
   use ExUnit.Case, async: true
@@ -498,6 +501,107 @@ defmodule MqttLens.Authz.ScopePropertyTest do
 
         assert Authz.visible?(scope, topic) == false,
                "#{inspect(fields)}: #{inspect(topic)} is visible"
+      end
+    end
+  end
+
+  # ml-1qx.2.1.2: compile/2 and narrow/2 store a checked form of the filters.
+  # visible?/2 uses only that form.
+
+  # A value for a changed field: a term that is not a binary, a list of valid
+  # filters, a list with a bad element, or the empty list.
+  defp field_value do
+    StreamData.one_of([
+      TopicGenerators.non_binary_term(),
+      StreamData.list_of(Gen.filter(), max_length: 3),
+      StreamData.constant(["#", "$SYS/#"]),
+      StreamData.constant([]),
+      with_bad_element([])
+    ])
+  end
+
+  defp safe_visible?(scope, topic) do
+    Authz.visible?(scope, topic)
+  rescue
+    error -> flunk("visible?/2 raised #{inspect(error)} for #{inspect(topic)}")
+  end
+
+  # narrow/2 still raises on some shapes, for example a view that is not a
+  # list. That is ml-1qx.2.1.3 (out of scope here). A raise gives no scope, so
+  # it does not widen anything.
+  defp safe_narrow(scope, filter) do
+    Authz.narrow(scope, filter)
+  rescue
+    _error -> {:error, :raised}
+  end
+
+  describe "the checked form (ml-1qx.2.1.2)" do
+    property "visible?/2 agrees with the reference for roles with many filters" do
+      check all(
+              maps <- Gen.many_filters_role_maps(),
+              groups <- Gen.user_groups(),
+              view <- Gen.view_filters(),
+              topic <- any_topic(),
+              max_runs: @runs
+            ) do
+        scope = maps |> roles!() |> Authz.compile(groups) |> narrow_all!(view)
+
+        assert Authz.visible?(scope, topic) == Reference.visible?(maps, groups, view, topic),
+               "roles #{inspect(maps)} groups #{inspect(groups)} view #{inspect(view)} " <>
+                 "topic #{inspect(topic)}"
+      end
+    end
+
+    property "a Scope made with struct/2 with valid filters sees no topic, also after narrow/2" do
+      check all(
+              allow <- StreamData.list_of(Gen.filter(), max_length: 4),
+              deny <- StreamData.list_of(Gen.filter(), max_length: 2),
+              view <- Gen.view_filters(),
+              filter <- Gen.filter(),
+              topic <- any_topic(),
+              max_runs: @runs
+            ) do
+        unchecked =
+          struct(Scope, roles: ["raw"], allow: ["#", "$SYS/#" | allow], deny: deny, view: view)
+
+        assert Authz.visible?(unchecked, topic) == false, "#{inspect(topic)} is visible"
+        assert {:ok, narrowed} = Authz.narrow(unchecked, filter)
+        assert Authz.visible?(narrowed, topic) == false, "#{inspect(topic)} is visible"
+      end
+    end
+
+    property "a change of one field of a checked Scope does not widen it, also after narrow/2" do
+      check all(
+              maps <- Gen.role_maps(),
+              groups <- Gen.user_groups(),
+              view <- Gen.view_filters(),
+              index <- StreamData.non_negative_integer(),
+              value <- field_value(),
+              filter <- Gen.filter(),
+              topic <- any_topic(),
+              max_runs: @runs
+            ) do
+        scope = maps |> roles!() |> Authz.compile(groups) |> narrow_all!(view)
+        keys = scope |> Map.from_struct() |> Map.keys() |> Enum.sort()
+        key = Enum.at(keys, rem(index, length(keys)))
+        changed = Map.put(scope, key, value)
+
+        if safe_visible?(changed, topic) do
+          assert Authz.visible?(scope, topic),
+                 "#{key} #{inspect(value)}: #{inspect(topic)} is visible"
+        end
+
+        case safe_narrow(changed, filter) do
+          {:ok, narrowed} ->
+            if safe_visible?(narrowed, topic) do
+              assert Authz.visible?(scope, topic) and TopicReference.matches?(filter, topic),
+                     "#{key} #{inspect(value)} narrow #{inspect(filter)}: " <>
+                       "#{inspect(topic)} is visible"
+            end
+
+          {:error, _} ->
+            :ok
+        end
       end
     end
   end

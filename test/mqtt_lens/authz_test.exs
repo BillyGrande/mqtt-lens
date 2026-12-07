@@ -23,12 +23,21 @@ defmodule MqttLens.AuthzTest do
 
   ml-1qx.2.1.1: `roles_for_groups/2` (the login gate) uses the same checked
   roles as `compile/2`. One invalid role in the list gives [] and no raise.
+
+  ml-1qx.2.1.2: `compile/2` and `narrow/2` store the filters in a checked
+  form, and `visible?/2` uses only that form. A Scope made with `struct/2` or
+  a struct update sees nothing. A change of any field of a checked Scope
+  (also of the stored form) does not raise and shows no topic that the
+  checked Scope does not show. `visible?/2` does not call
+  `Topic.validate_filter/1` and does not split a filter on each call (the
+  tests trace the calls; they do not measure time).
   """
   use ExUnit.Case, async: true
 
   alias MqttLens.Authz
   alias MqttLens.Authz.Role
   alias MqttLens.Authz.Scope
+  alias MqttLens.Authz.Topic
 
   @dev "/mqtt-lens/dev"
   @ops "/mqtt-lens/ops"
@@ -702,9 +711,22 @@ defmodule MqttLens.AuthzTest do
   end
 
   describe "visible?/2 with a Scope that compile/2 did not make (ml-1qx.2.1)" do
-    test "the control: a valid raw scope with allow # sees the probe topics" do
-      scope = raw_scope([])
+    # ml-1qx.2.1.2 changed this control. Before, a raw Scope with valid filters
+    # saw the probe topics. Now visible?/2 uses only the checked form that
+    # compile/2 and narrow/2 store, so a raw Scope sees nothing. The control
+    # is a Scope from compile/2 with the same filters.
+    test "the control: a Scope from compile/2 with allow # sees the probe topics" do
+      scope = scope([@ops_role, @sys_role], [@ops])
       for topic <- @probe_topics, do: assert(Authz.visible?(scope, topic), topic)
+    end
+
+    test "a raw scope with only valid filters sees nothing (ml-1qx.2.1.2)" do
+      assert_sees_nothing(raw_scope([]), "struct/2")
+      assert_sees_nothing(raw_scope(allow: ["#"]), "struct/2 allow #")
+
+      default = struct(Scope)
+      assert_sees_nothing(%{default | allow: ["#", "$SYS/#"]}, "update of the default")
+      assert_sees_nothing(Map.put(default, :allow, ["#", "$SYS/#"]), "Map.put on the default")
     end
 
     test "the probe: allow #, deny secret/#/x does not show any topic" do
@@ -745,6 +767,355 @@ defmodule MqttLens.AuthzTest do
     test "allow, deny and view as improper lists: false and no raise" do
       for {key, value} <- [allow: ["#" | "$SYS/#"], deny: ["a" | "secret/#/x"], view: ["#" | "a"]] do
         assert_sees_nothing(raw_scope([{key, value}]), "#{key}")
+      end
+    end
+  end
+
+  # ml-1qx.2.1.2: compile/2 and narrow/2 store the filters in a checked form.
+  # visible?/2 uses only that form. A change of a field of a checked Scope
+  # (allow, deny, view, roles or a field of the stored form) must not raise
+  # and must not show a topic that the checked Scope does not show.
+
+  @checked_role %{
+    "name" => "checked",
+    "groups" => [@dev],
+    "allow" => ["telemetry/dev/#", "events/dev/#", "$SYS/dev/#"],
+    "deny" => ["telemetry/dev/secrets/#"]
+  }
+
+  # Each topic, except telemetry/dev/t1, is hidden by one rule of the checked
+  # scope: deny, view, allow, or the $-rule.
+  @checked_probes [
+    "telemetry/dev/t1",
+    "telemetry/dev/secrets/key",
+    "events/dev/a",
+    "$SYS/dev/x",
+    "$SYS/broker/uptime",
+    "telemetry/ops/x",
+    "fleet/truck/7",
+    "secret/a/x",
+    "a"
+  ]
+
+  @garbage [
+    nil,
+    [],
+    :x,
+    true,
+    0,
+    "#",
+    "",
+    ["#"],
+    [[]],
+    [["#"]],
+    [~c"#"],
+    ["#" | "a"],
+    [:"#"],
+    {},
+    {"#"},
+    %{},
+    %{"a" => "#"}
+  ]
+
+  defp checked_scope, do: narrow!(scope([@checked_role], [@dev]), "telemetry/#")
+
+  defp safe_visible?(scope, topic, label) do
+    Authz.visible?(scope, topic)
+  rescue
+    error -> flunk("#{label}: visible?/2 raised #{inspect(error)} for #{inspect(topic)}")
+  end
+
+  # The changed scope shows no topic that the base scope does not show.
+  defp assert_no_wider(changed, base, label) do
+    for topic <- @checked_probes ++ @probe_topics do
+      result = safe_visible?(changed, topic, label)
+      assert is_boolean(result), "#{label}: #{inspect(result)} for #{inspect(topic)}"
+
+      if result do
+        assert Authz.visible?(base, topic), "#{label}: #{inspect(topic)} is visible"
+      end
+    end
+  end
+
+  # Variants of a term: garbage values and, to the given depth, changes inside
+  # lists, tuples, maps and binaries (drop, add, replace one element).
+  defp mutations(term, depth) do
+    replacements = Enum.reject(@garbage, &(&1 === term))
+    if depth > 0, do: replacements ++ inner_mutations(term, depth - 1), else: replacements
+  end
+
+  defp inner_mutations([_ | _] = list, depth) do
+    if proper_list?(list) do
+      by_element =
+        for {element, index} <- Enum.with_index(list),
+            m <- mutations(element, depth),
+            do: List.replace_at(list, index, m)
+
+      [tl(list), Enum.drop(list, -1), list ++ ["#"], ["#" | list], list ++ list] ++ by_element
+    else
+      []
+    end
+  end
+
+  defp inner_mutations(tuple, depth) when is_tuple(tuple) do
+    for {element, index} <- tuple |> Tuple.to_list() |> Enum.with_index(),
+        m <- mutations(element, depth),
+        do: put_elem(tuple, index, m)
+  end
+
+  defp inner_mutations(map, depth) when is_map(map) do
+    drops = for key <- Map.keys(map), key != :__struct__, do: Map.delete(map, key)
+
+    changes =
+      for {key, value} <- map, key != :__struct__, m <- mutations(value, depth) do
+        Map.put(map, key, m)
+      end
+
+    if is_struct(map), do: changes, else: drops ++ changes
+  end
+
+  defp inner_mutations(binary, _depth) when is_binary(binary) and binary != "",
+    do: [binary <> "/#", binary_part(binary, 0, byte_size(binary) - 1), "+/" <> binary]
+
+  defp inner_mutations(_other, _depth), do: []
+
+  defp proper_list?([]), do: true
+  defp proper_list?([_ | tail]), do: proper_list?(tail)
+  defp proper_list?(_other), do: false
+
+  describe "visible?/2 with a changed checked Scope (ml-1qx.2.1.2)" do
+    test "the control: the checked scope shows only telemetry/dev/t1" do
+      scope = checked_scope()
+
+      for topic <- @checked_probes ++ @probe_topics do
+        assert Authz.visible?(scope, topic) == (topic == "telemetry/dev/t1"), topic
+      end
+    end
+
+    test "wider allow, deny, view or roles values do not widen the scope" do
+      base = checked_scope()
+
+      for {key, value} <- [
+            allow: ["#", "$SYS/#"],
+            allow: ["#", "$SYS/#" | base.allow],
+            deny: [],
+            view: [],
+            view: ["#"],
+            roles: ["admin", "ops-read-all"]
+          ] do
+        assert_no_wider(Map.put(base, key, value), base, "#{key} #{inspect(value)}")
+      end
+
+      wide = %{base | allow: ["#", "$SYS/#"], deny: [], view: [], roles: ["admin"]}
+      assert_no_wider(wide, base, "all string fields wide")
+    end
+
+    test "a scope that sees nothing still sees nothing after an update of allow" do
+      for empty <- [scope([], [@dev]), scope([@ops_role], ["/x"]), Authz.compile([], [])] do
+        assert_sees_nothing(%{empty | allow: ["#", "$SYS/#"]}, "allow #")
+
+        assert_sees_nothing(
+          %{empty | allow: ["#", "$SYS/#"], roles: ["ops-read-all"]},
+          "allow # and roles"
+        )
+      end
+    end
+
+    for {label, filter} <- @invalid_filters do
+      test "an invalid filter in a string field does not widen the scope: #{label}" do
+        base = checked_scope()
+        bad = unquote(filter)
+
+        for {key, value} <- [allow: ["#", bad], deny: [bad], view: [bad], view: ["#", bad]] do
+          assert_no_wider(Map.put(base, key, value), base, "#{key} #{unquote(label)}")
+        end
+      end
+    end
+
+    test "narrow/2 of a changed scope does not widen it" do
+      base = checked_scope()
+      wide = %{base | allow: ["#", "$SYS/#"], deny: [], view: [], roles: ["admin"]}
+
+      for filter <- ["#", "+/#", "$SYS/#", "telemetry/#", "a"] do
+        assert_no_wider(narrow!(wide, filter), narrow!(base, filter), "narrow #{filter}")
+      end
+    end
+
+    test "narrow/2 of a raw scope still sees nothing" do
+      for filter <- ["#", "$SYS/#", "secret/#", "a"] do
+        assert_sees_nothing(narrow!(raw_scope([]), filter), "narrow #{filter}")
+        assert_sees_nothing(narrow!(struct(Scope), filter), "narrow default #{filter}")
+      end
+    end
+
+    test "every change of every field, also of the stored form, does not widen the scope" do
+      base = checked_scope()
+      fields = base |> Map.from_struct() |> Map.keys()
+
+      for key <- fields, value <- mutations(Map.fetch!(base, key), 4) do
+        assert_no_wider(Map.put(base, key, value), base, "#{key} #{inspect(value)}")
+      end
+    end
+
+    test "every change of every field of a scope that sees everything gives a valid result" do
+      base = scope([@ops_role, @sys_role], [@ops])
+
+      for key <- base |> Map.from_struct() |> Map.keys(),
+          value <- mutations(Map.fetch!(base, key), 4),
+          topic <- @probe_topics do
+        assert is_boolean(safe_visible?(Map.put(base, key, value), topic, "#{key}"))
+      end
+    end
+
+    test "the fields of one checked scope do not widen a narrower checked scope" do
+      base = checked_scope()
+      wide = scope([@ops_role, @sys_role], [@ops])
+
+      for key <- [:roles, :allow, :deny, :view] do
+        assert_no_wider(Map.put(base, key, Map.fetch!(wide, key)), base, "#{key} of wide")
+      end
+    end
+  end
+
+  # ml-1qx.2.1.2, criterion 3: visible?/2 does not check the filters again on
+  # each call. The test traces the calls of visible?/2 in this process only.
+  # It does not measure time.
+
+  @traced [
+    {Topic, :validate_filter, 1},
+    {Role, :valid_filters?, 1},
+    {Role, :check, 1},
+    {String, :split, :_},
+    {String, :valid?, :_},
+    {:binary, :split, :_}
+  ]
+
+  defp probe_filters(n) do
+    allow = for i <- 1..n, do: "site/#{i}/+/sensor/#"
+    deny = for i <- 1..n, do: "site/#{i}/secret/#"
+    {allow, deny}
+  end
+
+  defp probe_scope(n) do
+    {allow, deny} = probe_filters(n)
+    map = %{"name" => "probe", "groups" => [@ops], "allow" => allow, "deny" => deny}
+    narrow!(scope([map], [@ops]), "site/#")
+  end
+
+  # A process does not get trace messages about itself, so a separate tracer
+  # process collects them.
+  defp trace_calls(fun) do
+    tracer = spawn_link(fn -> collect_calls([]) end)
+    for mfa <- @traced, do: :erlang.trace_pattern(mfa, true, [:local])
+    :erlang.trace(self(), true, [:call, {:tracer, tracer}])
+
+    result =
+      try do
+        fun.()
+      after
+        :erlang.trace(self(), false, [:call])
+      end
+
+    ref = :erlang.trace_delivered(self())
+    assert_receive {:trace_delivered, _, ^ref}, 5_000
+    send(tracer, {:done, self()})
+    assert_receive {:calls, calls}, 5_000
+    {result, calls}
+  end
+
+  defp collect_calls(acc) do
+    receive do
+      {:trace, _pid, :call, {module, function, args}} ->
+        collect_calls([{module, function, args} | acc])
+
+      {:done, from} ->
+        send(from, {:calls, Enum.reverse(acc)})
+    end
+  end
+
+  defp count(calls, module, function),
+    do: Enum.count(calls, fn {m, f, _args} -> m == module and f == function end)
+
+  describe "visible?/2 does not check the filters on each call (ml-1qx.2.1.2)" do
+    setup do
+      on_exit(fn -> for mfa <- @traced, do: :erlang.trace_pattern(mfa, false, [:local]) end)
+    end
+
+    test "the control: the probe scope shows the probe topic and hides the deny topic" do
+      scope = probe_scope(50)
+
+      assert Authz.visible?(scope, "site/49/x/sensor/temp")
+      refute Authz.visible?(scope, "site/49/secret/x")
+      refute Authz.visible?(scope, "site/51/x/sensor/temp")
+    end
+
+    test "the control: the trace sees a call of Topic.validate_filter/1" do
+      {result, calls} = trace_calls(fn -> Topic.validate_filter("a/#") end)
+
+      assert result == :ok
+      assert count(calls, Topic, :validate_filter) == 1
+    end
+
+    test "visible?/2 does not call Topic.validate_filter/1 or the Role checks" do
+      scope = probe_scope(50)
+
+      {results, calls} =
+        trace_calls(fn ->
+          for topic <- ["site/49/x/sensor/temp", "site/49/secret/x", "a", "$SYS/x"],
+              do: Authz.visible?(scope, topic)
+        end)
+
+      assert results == [true, false, false, false]
+      assert count(calls, Topic, :validate_filter) == 0, "Topic.validate_filter/1 was called"
+      assert count(calls, Role, :valid_filters?) == 0, "Role.valid_filters?/1 was called"
+      assert count(calls, Role, :check) == 0, "Role.check/1 was called"
+    end
+
+    test "visible?/2 does not split a filter of the scope" do
+      scope = probe_scope(50)
+      {allow, deny} = probe_filters(50)
+      filters = MapSet.new(["site/#" | allow ++ deny])
+
+      {result, calls} = trace_calls(fn -> Authz.visible?(scope, "site/49/x/sensor/temp") end)
+      assert result
+
+      split = for {m, :split, [subject | _]} <- calls, m in [String, :binary], do: subject
+      assert Enum.filter(split, &MapSet.member?(filters, &1)) == [], "visible?/2 split a filter"
+    end
+
+    test "the UTF-8 checks of visible?/2 do not grow with the number of filters" do
+      topic = "site/1/x/sensor/temp"
+      small = probe_scope(1)
+      large = probe_scope(50)
+
+      {true, small_calls} = trace_calls(fn -> Authz.visible?(small, topic) end)
+      {true, large_calls} = trace_calls(fn -> Authz.visible?(large, topic) end)
+
+      assert count(large_calls, String, :valid?) == count(small_calls, String, :valid?),
+             "String.valid? calls: #{count(small_calls, String, :valid?)} for 1 filter, " <>
+               "#{count(large_calls, String, :valid?)} for 50 filters"
+    end
+  end
+
+  describe "no atoms from input (ml-1qx.2.1.2)" do
+    test "compile/2, narrow/2 and visible?/2 do not make atoms from filters or topics" do
+      unique = "ml1qx212_#{System.unique_integer([:positive])}"
+      level = "lvl_" <> unique
+
+      map = %{
+        "name" => "n_" <> unique,
+        "groups" => [@ops],
+        "allow" => [level <> "/#"],
+        "deny" => []
+      }
+
+      scope = narrow!(scope([map], [@ops]), "+/view_" <> unique)
+
+      assert Authz.visible?(scope, level <> "/view_" <> unique)
+      refute Authz.visible?(scope, level <> "/topic_" <> unique)
+
+      for name <- [unique, level, level <> "/#", "view_" <> unique, "topic_" <> unique] do
+        assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
       end
     end
   end

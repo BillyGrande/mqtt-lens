@@ -62,6 +62,27 @@ defmodule MqttLens.Authz.ScopeGenerators do
     end)
   end
 
+  @doc """
+  A list of 1 to 3 role maps with many filters: up to 20 allow and 20 deny
+  filters each (ml-1qx.2.1.2). The names are big-0, big-1, ...
+  """
+  def many_filters_role_maps do
+    SD.bind(SD.integer(1..3), fn count ->
+      0..(count - 1)//1
+      |> Enum.map(&many_filters_role_map("big-#{&1}"))
+      |> SD.fixed_list()
+    end)
+  end
+
+  defp many_filters_role_map(name) do
+    {SD.list_of(group(), min_length: 1, max_length: 2), SD.list_of(filter(), max_length: 20),
+     SD.list_of(filter(), max_length: 20)}
+    |> SD.tuple()
+    |> SD.map(fn {groups, allow, deny} ->
+      %{"name" => name, "groups" => groups, "allow" => allow, "deny" => deny}
+    end)
+  end
+
   @doc "A list of 0 to 3 view filters."
   def view_filters, do: SD.list_of(filter(), max_length: 3)
 
