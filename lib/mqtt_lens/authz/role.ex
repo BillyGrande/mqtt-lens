@@ -66,10 +66,6 @@ defmodule MqttLens.Authz.Role do
     end
   end
 
-  @doc "Returns `true` when `list` is a proper list of valid topic filters."
-  @spec valid_filters?(term()) :: boolean()
-  def valid_filters?(list), do: match?({:ok, _}, filters(list, :allow, :bad_allow))
-
   defp check_keys(map) do
     if map |> Map.keys() |> Enum.sort() == @keys, do: :ok, else: {:error, :bad_keys}
   end
