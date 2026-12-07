@@ -205,6 +205,68 @@ for c in 'grep -rn claude lib >/dev/null' 'cat CLAUDE.md 2>/dev/null' 'rg claude
   'mix test >log 2>&1' 'git push origin task/x 2>/dev/null' 'nice -n 5 mix test' 'timeout 60 mix test'; do
   check "bp cw allow implementer: $c" 0 "" $B "$(bja "$c" implementer)"
 done
+# Nested CLI routes (ml-1a7.12.1.2): launchers that run their arguments as a command,
+# package runners, and a command substitution as the command word.
+# Exact probes from the task description.
+for c in 'setsid claude -p hi' 'flock /tmp/l claude -p hi' 'watch -n1 claude -p hi' \
+  'strace -o /dev/null claude -p hi' 'systemd-run --user claude -p hi' 'screen -dm claude -p hi' \
+  "tmux new -d 'claude -p hi'" "script -qc 'claude -p hi' /dev/null" \
+  'find . -maxdepth 0 -exec claude -p hi \;' 'find . -maxdepth 0 -execdir claude -p hi \;' \
+  'find . -maxdepth 0 -ok claude -p hi \;' 'mix cmd claude -p hi' \
+  'npm exec @anthropic-ai/claude-code -- -p hi' 'npm x @anthropic-ai/claude-code -p hi' \
+  'yarn dlx @anthropic-ai/claude-code -p hi' 'pnpm dlx @anthropic-ai/claude-code -p hi' \
+  'bun x @anthropic-ai/claude-code -p hi' '$(which claude) -p hi' '`which claude` -p hi'; do
+  check "bp nr probe implementer: $c" 2 "" $B "$(bja "$c" implementer)"
+done
+# Variants: other options of the same launchers, the claude-code name, a bin path,
+# and the launchers after a separator or inside a shell -c string.
+for c in 'setsid -f claude -p hi' 'setsid -w claude-code -p hi' 'flock -n /tmp/l claude -p hi' \
+  'flock -w 5 /tmp/l claude -p hi' 'watch -n 1 claude -p hi' 'watch claude -p hi' \
+  'strace -f -e trace=none claude -p hi' 'strace claude -p hi' 'systemd-run --user --scope claude -p hi' \
+  'screen -S x -dm claude -p hi' 'screen claude -p hi' "tmux new-session -d 'claude -p hi'" \
+  "tmux new -d -s x 'claude -p hi'" "script -q -c 'claude -p hi' /dev/null" "script -c 'claude -p hi'" \
+  'find . -exec claude -p hi {} +' 'find . -maxdepth 0 -exec /usr/local/bin/claude -p hi \;' \
+  'find . -maxdepth 0 -exec env -u CLAUDECODE claude -p hi \;' 'mix cmd claude-code -p hi' \
+  'npm exec -y @anthropic-ai/claude-code@latest -- -p hi' 'npm exec -- @anthropic-ai/claude-code -p hi' \
+  'npm x -y @anthropic-ai/claude-code -p hi' 'yarn dlx @anthropic-ai/claude-code@latest -p hi' \
+  'pnpm dlx @anthropic-ai/claude-code@latest -p hi' 'bun x @anthropic-ai/claude-code@latest -p hi' \
+  '$(command -v claude) -p hi' '$(type -p claude) -p hi' '$(which claude-code) -p hi' \
+  '"$(which claude)" -p hi' '`command -v claude` -p hi' '$(readlink -f ~/.local/bin/claude) -p hi' \
+  'ls && $(which claude) -p hi' 'env -u CLAUDECODE $(which claude) -p hi' \
+  'ls; setsid claude -p hi' 'true && npm exec @anthropic-ai/claude-code -- -p hi' \
+  "bash -c 'setsid claude -p hi'" "sh -c 'npm x @anthropic-ai/claude-code -p hi'" \
+  'nohup setsid claude -p hi' 'timeout 60 flock /tmp/l claude -p hi'; do
+  check "bp nr block implementer: $c" 2 "" $B "$(bja "$c" implementer)"
+done
+# Every role agent, for one probe of each class.
+for r in emergency test-author verifier reviewer security-reviewer architect spec-keeper scout orchestrator general-purpose; do
+  for c in 'setsid claude -p hi' 'npm exec @anthropic-ai/claude-code -- -p hi' '$(which claude) -p hi' \
+    'find . -maxdepth 0 -exec claude -p hi \;'; do
+    check "bp nr block $r: $c" 2 "" $B "$(bja "$c" "$r")"
+  done
+done
+# No new false block: the main session may use every route.
+for c in 'setsid claude -p hi' 'flock /tmp/l claude -p hi' 'watch -n1 claude -p hi' "tmux new -d 'claude -p hi'" \
+  "script -qc 'claude -p hi' /dev/null" 'find . -maxdepth 0 -exec claude -p hi \;' 'mix cmd claude -p hi' \
+  'npm exec @anthropic-ai/claude-code -- -p hi' 'npm x @anthropic-ai/claude-code -p hi' \
+  'yarn dlx @anthropic-ai/claude-code -p hi' 'bun x @anthropic-ai/claude-code -p hi' \
+  '$(which claude) -p hi' '`which claude` -p hi'; do
+  check "bp nr allow main session: $c" 0 "" $B "$(bj "$c")"
+done
+# No new false block: normal commands in the same launchers, runners and substitutions.
+for c in 'setsid mix test' 'flock /tmp/l mix test' 'watch -n1 git status' 'strace -o /dev/null ls' \
+  'systemd-run --user mix test' 'screen -dm mix test' "tmux new -d 'mix test'" "script -qc 'mix test' /dev/null" \
+  'mix cmd mix test' 'npm exec prettier -- --check .' 'npm x eslint .' 'yarn dlx prettier --check .' \
+  'pnpm dlx prettier --check .' 'bun x prettier --check .' \
+  'find lib -exec grep -l claude {} +' "find . -name '*.ex' -exec grep -n claude {} \\;" \
+  'find . -maxdepth 1 -exec cat CLAUDE.md \;' 'find . -name claude' 'find .claude -name "*.md"' \
+  'setsid grep -rn claude lib' 'flock /tmp/l rg claude lib' 'mix cmd cat CLAUDE.md' \
+  'echo $(which mix)' 'ls $(git rev-parse --show-toplevel)' 'grep -rn claude $(git ls-files)' \
+  'cat $(git rev-parse --show-toplevel)/CLAUDE.md' '$(git rev-parse --show-toplevel)/scripts/test-hooks.sh' \
+  'git push origin $(git branch --show-current)' 'ls `git rev-parse --show-toplevel`/.claude/agents' \
+  'mix test --only claude' 'git log --grep claude'; do
+  check "bp nr allow implementer: $c" 0 "" $B "$(bja "$c" implementer)"
+done
 check "bp block merge --rebase --squash" 2 "" $B "$(bj 'gh pr merge 5 --rebase --squash')"
 check "bp block merge --rebase --merge" 2 "" $B "$(bj 'gh pr merge 5 --rebase --merge')"
 check "bp block merge --squash" 2 "" $B "$(bj 'gh pr merge 5 --squash')"
