@@ -48,13 +48,13 @@ if config_env() == :prod do
     |> System.get_env("/etc/mqtt-lens/mqtt-lens.toml")
     |> MqttLens.Config.read_settings!()
 
-  app_config =
-    "MQTT_LENS_SECRETS_DIR"
-    |> System.get_env("/run/secrets/mqtt-lens")
-    |> then(&MqttLens.Config.load!(settings, &1))
+  secrets_dir = System.get_env("MQTT_LENS_SECRETS_DIR", "/run/secrets/mqtt-lens")
+  app_config = MqttLens.Config.load!(settings, secrets_dir)
 
   config :mqtt_lens, :oidc_origin, app_config.issuer_origin
   config :mqtt_lens, :roles, app_config.roles
+  config :mqtt_lens, :broker, MqttLens.Config.Broker.load!(settings, secrets_dir)
+  config :mqtt_lens, :limits, MqttLens.Config.Limits.load!(settings)
 
   config :mqtt_lens, MqttLensWeb.Endpoint,
     url: [host: app_config.public_host, port: 443, scheme: "https"],
