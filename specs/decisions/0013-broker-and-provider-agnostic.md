@@ -6,8 +6,8 @@ status: draft
 tags: [mqtt, oidc, authz, publish]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T09:00:00Z
-x-mqttlens-beads: [ml-6rc, ml-6rc.1]
+  at: 2026-12-08T21:20:00Z
+x-mqttlens-beads: [ml-6rc, ml-6rc.1, ml-mna.7]
 ---
 
 # Context
@@ -36,6 +36,8 @@ break of the role config files.
    - The app needs only standard MQTT 3.1.1 or 5.0.
    - The broker user of the app is subscribe-only. This is a broker-neutral rule. An EMQX ACL
      is one example.
+     Exception: the opt-in `anonymous = true`
+     ([decision 0014](/decisions/0014-anonymous-broker-opt-in.md)).
    - The app does not depend on `$SYS` content or on a broker HTTP API.
    - EMQX stays the reference and test broker ([decision 0011](/decisions/0011-reference-broker-emqx.md)).
    - Details: [broker ingest](/features/broker-ingest.md).
@@ -55,7 +57,8 @@ break of the role config files.
   and a Keycloak "Reference setup" section.
 - The CSP `form-action` names the issuer host, not a provider name
   ([web security](/features/web-security.md)).
-- [Broker ingest](/features/broker-ingest.md) states the subscribe-only rule for every broker.
+- [Broker ingest](/features/broker-ingest.md) states the subscribe-only rule for every broker,
+  with one exception ([decision 0014](/decisions/0014-anonymous-broker-opt-in.md)).
 - The [MVP plan](/architecture/mvp-plan.md) has the v0.1 beta cut.
 - The [threat model](/architecture/threat-model.md) gets two residual risks (local logout,
   broker with no per-user publish deny) and a section for the publish pass.
@@ -85,3 +88,4 @@ break of the role config files.
 4. [MVP plan](/architecture/mvp-plan.md)
 5. [OIDC provider is a deployment value](/decisions/0010-oidc-provider-deployment-value.md)
 6. [Reference broker EMQX 6.2.2](/decisions/0011-reference-broker-emqx.md)
+7. [Anonymous broker access as an explicit opt-in](/decisions/0014-anonymous-broker-opt-in.md)

@@ -6,9 +6,9 @@ status: draft
 tags: [deployment, kubernetes, security]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T20:57:00Z
+  at: 2026-12-08T21:20:00Z
 x-mqttlens-source: docs/DESIGN.md §8
-x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7]
+x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2]
 ---
 
 # Kubernetes
@@ -47,9 +47,10 @@ x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7]
 - Non-secret config: a ConfigMap with `mqtt-lens.toml` (roles, broker host, limits, public host).
 - Secrets: a Kubernetes Secret (the deployment chooses the source, for example External Secrets), mounted as files:
   OIDC client secret, MQTT password, `secret_key_base`, signing and encryption salts.
-  With `anonymous = true` in `[broker]` the Secret has no MQTT password file. If the file is
-  there, startup stops ([broker ingest](/features/broker-ingest.md), "Anonymous broker access
-  (opt-in)").
+  With `anonymous = true` in `[broker]` the Secret has no MQTT password file. If an entry
+  with the name `mqtt_password` is there (a file, a directory or a symlink, also a broken
+  symlink), startup stops ([broker ingest](/features/broker-ingest.md), "Anonymous broker
+  access (opt-in)").
 - `config/runtime.exs` reads the files. Startup fails (fail closed) on: a missing secret,
   an invalid filter, an `http://` issuer, an `mqtt_password` file or a `username` together with
   `anonymous = true`, a `check_origin` that is not an exact `https://` origin,
