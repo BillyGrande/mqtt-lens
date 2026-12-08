@@ -5,13 +5,13 @@ description: Role model, server-side checks and the LiveView event rule.
 status: approved
 tags: [authz, security]
 generated:
-  by: claude-sonnet-5-5
-  at: 2026-12-07T19:00:00Z
+  by: claude-opus-5-5
+  at: 2026-12-08T09:00:00Z
 verified:
   - by: human:BillyGrande
     at: 2026-11-28T00:00:00Z
 x-mqttlens-source: docs/DESIGN.md §5
-x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1, ml-1qx.2.1.2, ml-1qx.2.1.2.1, ml-1qx.2.1.3, ml-1qx.2.1.5, ml-1qx.2.1.6, ml-1qx.2.1.7]
+x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1, ml-1qx.2.1.2, ml-1qx.2.1.2.1, ml-1qx.2.1.3, ml-1qx.2.1.5, ml-1qx.2.1.6, ml-1qx.2.1.7, ml-6rc.1]
 ---
 
 # Authorization
@@ -23,16 +23,20 @@ Configured in `runtime.exs` from a mounted TOML or JSON config file (no atoms fr
 ```toml
 [[roles]]
 name   = "dev-read"
-groups = ["/mqtt-lens/dev"]             # Keycloak group paths, exact match
+groups = ["/mqtt-lens/dev"]             # example: Keycloak group path, exact match
 allow  = ["telemetry/dev/#", "events/dev/#"]
 deny   = ["events/dev/secrets/#"]
 
 [[roles]]
 name   = "ops-read-all"
-groups = ["/mqtt-lens/ops"]
+groups = ["00000000-0000-0000-0000-000000000001"]   # example: Entra ID group object ID
 allow  = ["#"]
 deny   = []
 ```
+
+- `groups` holds the values of the provider's group claim, in the format that the provider
+  sends ([OIDC login](/features/oidc-login.md), "Group claim values"). Match is exact,
+  byte-for-byte and case-sensitive. The app does not know the provider.
 
 - Deny by default. A topic is visible if at least one role allows it **and** no role of
   the user denies it.
@@ -42,6 +46,44 @@ deny   = []
 - Filters are checked at startup: an invalid filter stops the application (fail closed).
 - At login, the user's roles compile into one `%MqttLens.Authz.Scope{}` struct. The struct
   is kept in the session and assigned to the socket.
+
+## Role format and publish (publish-ready)
+
+The role format is ready for a publish permission after the beta. Publish can be added with no
+breaking change to a role config file. Publish is not in the beta: there is no publish code in
+the release ([overview](/architecture/overview.md), goal 7).
+
+Rules for the format, now and later:
+
+1. `allow` and `deny` mean **read** (subscribe-side visibility). Their meaning never changes.
+   No key is renamed.
+2. `publish` is a reserved key. In the beta, `Role.new/1` rejects it with `{:error, :bad_keys}`
+   (the exact-keys rule), so startup fails. Thus an operator cannot think that publish works.
+3. After the beta, `publish` becomes an optional key: a list of topic filters, default `[]`.
+   A role file without `publish` stays valid and keeps its meaning. This is the reason that
+   the change does not break.
+4. Every new key after the beta is optional and has a default that gives no new access. A file
+   that was valid before gives the same access after the change.
+5. Planned publish rule (after the beta, not final): a user can publish to a topic only when a
+   `publish` filter of an applied role matches the topic and no `deny` filter of the user
+   matches it. `publish` gives no read access. `allow` gives no publish access.
+6. Publish uses its own compiled permission, not the read `Scope`. A publish filter can never
+   make `visible?/2` true.
+
+Example of a planned role (after the beta; the beta rejects it):
+
+```toml
+[[roles]]
+name    = "dev-operator"
+groups  = ["/mqtt-lens/dev-operators"]
+allow   = ["telemetry/dev/#"]
+deny    = []
+publish = ["commands/dev/+/reset"]
+```
+
+The planned publish path (after the beta) is in
+[decision 0013](/decisions/0013-broker-and-provider-agnostic.md): a second MQTT connection, a
+second broker user with a narrow publish ACL, an audit log, and its own threat-model pass.
 
 ## Topic matcher (as built)
 
@@ -100,10 +142,13 @@ LiveView events are client input. The router does not protect them.
 - Event parameters are validated: only expected keys, strings only, max 1 024 bytes.
   An unknown event or a bad parameter is logged (`authz_denied`) and ignored.
 - The MVP has only read events: `select_topic`, `expand_node`, `set_filter`, `pause`,
-  `resume`, `set_view`. No event changes broker state.
+  `resume`, `set_view`. No event changes broker state. A publish event after the beta needs its own
+  authorization rule and threat-model pass.
 - Tests send each event with a forbidden topic and check that no data is in the render.
 
 # Citations
 
 1. [Threat model](/architecture/threat-model.md)
 2. [Testing](/architecture/testing.md)
+3. [OIDC login](/features/oidc-login.md)
+4. [Broker and provider agnostic, publish-ready roles](/decisions/0013-broker-and-provider-agnostic.md)

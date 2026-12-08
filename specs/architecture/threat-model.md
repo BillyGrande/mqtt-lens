@@ -5,9 +5,10 @@ description: Assets, attackers, threats T1-T20, controls and accepted residual r
 status: draft
 tags: [security, threat-model]
 generated:
-  by: claude-sonnet-5-5
-  at: 2026-11-24T10:19:47Z
+  by: claude-opus-5-5
+  at: 2026-12-08T09:00:00Z
 x-mqttlens-source: docs/DESIGN.md §2
+x-mqttlens-beads: [ml-6rc.1]
 ---
 
 # Threat model
@@ -48,23 +49,34 @@ x-mqttlens-source: docs/DESIGN.md §2
 | T10 | A4 does clickjacking | `frame-ancestors 'none'` ([web security](/features/web-security.md)). |
 | T11 | Session theft or fixation | `__Host-` cookie, HttpOnly, Secure, new token at login, idle and absolute timeouts, server-side store ([sessions](/features/sessions.md)). |
 | T12 | An open socket outlives the session (logout, expiry) | Server closes the user's sockets; periodic re-check ([sessions](/features/sessions.md)). |
-| T13 | OIDC attacks (code injection, token replay, mix-up) | PKCE S256, `state`, `nonce`, exact `iss`/`aud`/`azp` checks, algorithm allow-list ([OIDC login](/features/oidc-login.md)). |
+| T13 | OIDC attacks (code injection, token replay, mix-up) | PKCE S256, `state`, `nonce`, exact `iss`/`aud`/`azp` checks, algorithm allow-list, discovery `issuer` equal to the configured issuer, userinfo `sub` equal to the ID token `sub` ([OIDC login](/features/oidc-login.md)). |
 | T14 | SSRF into the cluster | No user-supplied hosts. Egress NetworkPolicy ([deployment](/architecture/deployment.md)). |
 | T15 | Remote code execution through Erlang distribution | Distribution is off. No EPMD, no cookie, no remote shell ([deployment](/architecture/deployment.md)). |
 | T16 | Pod compromise is used to move in the cluster | Non-root, read-only rootfs, no capabilities, no service-account token, egress NetworkPolicy ([deployment](/architecture/deployment.md)). |
 | T17 | Secrets leak in logs or errors | Parameter filtering, no token or payload logging, generic error pages ([observability](/architecture/observability.md)). |
 | T18 | Supply chain (A5) | Few dependencies, `mix_audit`, `mix hex.audit`, `sobelow`, lockfile, pinned tool binaries ([supply chain](/architecture/supply-chain.md)). |
-| T19 | A bug in the app's authorization | Defense in depth: the broker user has a subscribe-only ACL ([broker ingest](/features/broker-ingest.md)). |
+| T19 | A bug in the app's authorization | Defense in depth: the broker user can subscribe and cannot publish. This is a rule for every broker, not only the reference broker ([broker ingest](/features/broker-ingest.md)). |
 | T20 | Display spoofing (bidi overrides, control characters in topic names) | The UI shows control and bidi characters as visible escapes ([web security](/features/web-security.md)). |
 
 ## Residual risks (we accept these)
 
 - A user with a valid role can copy the data that the role allows.
 - The OIDC provider (and the IdP behind it) is trusted. MFA is enforced there, not in this app.
+- A provider with no `end_session_endpoint` gets local logout only. The provider session stays
+  active after logout from mqtt-lens ([OIDC login](/features/oidc-login.md)).
+- A broker that cannot deny publish for one user removes the T19 control. The deployment owner
+  accepts this risk ([broker ingest](/features/broker-ingest.md)).
 - One replica: a pod restart ends all sessions and clears all history.
 - The release start scripts need `/bin/sh`, so the image is not shell-free ([deployment](/architecture/deployment.md)).
 - LiveView's client patches the DOM with HTML from the server. So we cannot use
   Trusted Types `'none'` as a second XSS barrier. Server-side escaping is the main control ([web security](/features/web-security.md)).
+
+## Publish (after the beta)
+
+Publish is not in the MVP or the beta. Before any publish code, publish gets its own
+threat-model pass. That pass covers at least: a forged publish event (A2), publish outside the
+role, retained-message and QoS abuse, payload size and rate, the audit log, and the second
+broker user and its ACL ([decision 0013](/decisions/0013-broker-and-provider-agnostic.md)).
 
 # Citations
 
