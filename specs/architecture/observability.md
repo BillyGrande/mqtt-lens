@@ -6,9 +6,9 @@ status: draft
 tags: [logging, metrics, audit]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T14:20:00Z
+  at: 2026-12-08T22:52:33Z
 x-mqttlens-source: docs/DESIGN.md §9
-x-mqttlens-beads: [ml-mna.1]
+x-mqttlens-beads: [ml-mna.1, ml-mna.7]
 ---
 
 # Logging, audit and metrics
@@ -17,8 +17,13 @@ x-mqttlens-beads: [ml-mna.1]
 - Events: `login_success` (sub, email, roles), `login_denied` (sub, groups, reason),
   `login_failed` (reason), `logout`, `session_expired`, `authz_denied` (sub, event, reason),
   `rate_limited` (ip or sub), `broker_connected`, `broker_disconnected`,
-  `broker_subscribe_denied` (root; a config value, see [broker ingest](/features/broker-ingest.md)), `store_limit`,
+  `broker_subscribe_denied` (root; a config value, see [broker ingest](/features/broker-ingest.md)), `broker_anonymous`, `store_limit`,
   `process_killed` (max heap).
+- `broker_anonymous`: level `:warning`, log metadata `event: :broker_anonymous`. The text starts
+  with `INSECURE:`. The app logs it one time for each application start, only if `[broker]
+  anonymous = true`. It has no secret, no host name, no username and no topic. The source is
+  `MqttLens.Config.Broker.log_startup_warning/1`. See [broker ingest](/features/broker-ingest.md),
+  "Anonymous broker access (opt-in)", and [decision 0014](/decisions/0014-anonymous-broker-opt-in.md).
 - `filter_parameters`: `code`, `state`, `token`, `id_token`, `password`, `secret`, `_csrf_token`.
 - Never logged: tokens, codes, cookies, session tokens, payloads, secrets. Topic names from
   the broker are not logged either ([broker ingest](/features/broker-ingest.md)).
