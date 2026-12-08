@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Check a built container image: not root (uid != 0), entrypoint is the release script,
+# and no native library (*.so) under /app. Fails closed: any problem exits 1.
+# The *.so check of the build itself is scripts/ci/no-native-libs.sh.
+# Usage: scripts/ci/image-check.sh <image>
+set -euo pipefail
+
+image="${1:-}"
+[ -n "$image" ] || { echo "image-check: usage: image-check.sh <image>" >&2; exit 1; }
+docker image inspect "$image" > /dev/null 2>&1 \
+  || { echo "image-check: image $image not found" >&2; exit 1; }
+
+fail=0
+
+# User: empty, root, or uid 0 means root.
+user="$(docker image inspect --format '{{.Config.User}}' "$image")"
+uid="${user%%:*}"
+case "$uid" in
+  "" | 0 | root)
+    echo "image-check: image runs as root (User='$user', uid 0)" >&2
+    fail=1
+    ;;
+  *[!0-9]*)
+    # A user name: resolve its uid inside the image.
+    resolved="$(docker run --rm --pull=never --entrypoint id "$image" -u 2> /dev/null)" || resolved=""
+    if [ -z "$resolved" ] || [ "$resolved" = "0" ]; then
+      echo "image-check: user '$user' is root or has no uid" >&2
+      fail=1
+    fi
+    ;;
+esac
+
+# Entrypoint: exec form, first word is the release script.
+entrypoint="$(docker image inspect --format '{{json .Config.Entrypoint}}' "$image")"
+case "$entrypoint" in
+  '["/app/bin/mqtt_lens"'*) ;;
+  *)
+    echo "image-check: entrypoint is not /app/bin/mqtt_lens: $entrypoint" >&2
+    fail=1
+    ;;
+esac
+
+# Native libraries: search a copy of /app. No process runs in the image.
+# The NIFs and drivers of the OTP apps crypto, asn1 and runtime_tools (and erts) are part of
+# Erlang/OTP, not of a dependency, so they are allowed. Any other *.so fails.
+cid="$(docker create --pull=never --entrypoint /app/bin/mqtt_lens "$image")"
+tmp="$(mktemp -d)"
+trap 'docker rm -f "$cid" > /dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+docker export "$cid" | tar -x -C "$tmp" --wildcards 'app/*' 2> /dev/null || true
+found="$(find "$tmp" \( -name '*.so' -o -name '*.so.*' \) -print | sed "s|^$tmp||" \
+  | grep -Ev '^/app/(lib/(crypto|asn1|runtime_tools)-[0-9.]+|erts-[0-9.]+)/' || true)"
+if [ -n "$found" ]; then
+  echo "image-check: .so files in /app:" >&2
+  echo "$found" >&2
+  fail=1
+fi
+
+[ "$fail" -eq 0 ] || exit 1
+echo "image-check: ok ($image)"
