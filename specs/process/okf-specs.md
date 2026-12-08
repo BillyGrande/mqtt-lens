@@ -6,7 +6,7 @@ status: draft
 tags: [process, okf, specs]
 generated:
   by: claude-sonnet-5-5
-  at: 2026-11-24T10:25:00Z
+  at: 2026-12-08T22:52:33Z
 x-mqttlens-source: docs/DEVELOPMENT.md §5
 ---
 
@@ -60,7 +60,7 @@ specs/
                  0007-beads-okf-orchestrator-process, 0008-beads-server-mode-private-remote,
                  0009-toolchain-versions, 0010-oidc-provider-deployment-value,
                  0011-reference-broker-emqx, 0012-merge-on-owner-word,
-                 0013-broker-and-provider-agnostic
+                 0013-broker-and-provider-agnostic, 0014-anonymous-broker-opt-in
   process/       index, overview, roles, orchestrator, beads, okf-specs, guardrails, evals,
                  repo-layout, environments-release-maintain, any-machine
   reviews/       index, spike-s0; security-review-<n>.md (created later)
