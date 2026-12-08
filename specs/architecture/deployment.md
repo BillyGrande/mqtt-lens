@@ -6,9 +6,9 @@ status: draft
 tags: [deployment, kubernetes, security]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T09:10:00Z
+  at: 2026-12-08T20:57:00Z
 x-mqttlens-source: docs/DESIGN.md §8
-x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12]
+x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7]
 ---
 
 # Kubernetes
@@ -47,8 +47,12 @@ x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12]
 - Non-secret config: a ConfigMap with `mqtt-lens.toml` (roles, broker host, limits, public host).
 - Secrets: a Kubernetes Secret (the deployment chooses the source, for example External Secrets), mounted as files:
   OIDC client secret, MQTT password, `secret_key_base`, signing and encryption salts.
+  With `anonymous = true` in `[broker]` the Secret has no MQTT password file. If the file is
+  there, startup stops ([broker ingest](/features/broker-ingest.md), "Anonymous broker access
+  (opt-in)").
 - `config/runtime.exs` reads the files. Startup fails (fail closed) on: a missing secret,
-  an invalid filter, an `http://` issuer, a `check_origin` that is not an exact `https://` origin,
+  an invalid filter, an `http://` issuer, an `mqtt_password` file or a `username` together with
+  `anonymous = true`, a `check_origin` that is not an exact `https://` origin,
   or unknown config keys.
 - The `http://` issuer rule has one exception: `insecure_http_issuer = true` **and** an
   `http://` issuer. This exception is for test and development only. Never use it in
