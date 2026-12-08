@@ -4,3 +4,7 @@ check_origin = ["https://mqtt-lens.test"]
 
 [oidc]
 issuer = "https://idp.test/realms/test"
+
+[broker]
+host = "broker.test"
+username = "mqtt-lens"
