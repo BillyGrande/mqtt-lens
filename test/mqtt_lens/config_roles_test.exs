@@ -22,6 +22,7 @@ defmodule MqttLens.ConfigRolesTest do
 
   @moduletag :tmp_dir
 
+  alias Config.Reader, as: ConfigReader
   alias MqttLens.Authz.Role
   alias MqttLens.Config
 
@@ -109,7 +110,7 @@ defmodule MqttLens.ConfigRolesTest do
       System.delete_env("PHX_SERVER")
       System.put_env("MQTT_LENS_CONFIG", config_path)
       System.put_env("MQTT_LENS_SECRETS_DIR", secrets_dir)
-      Elixir.Config.Reader.read!(@runtime_exs, env: :prod, target: :host)
+      ConfigReader.read!(@runtime_exs, env: :prod, target: :host)
     after
       Enum.each(saved, fn
         {name, nil} -> System.delete_env(name)
