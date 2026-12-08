@@ -18,7 +18,7 @@ x-mqttlens-beads: [ml-6rc.1]
 ```
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self';
   img-src 'self' data:; connect-src 'self' wss://<host>; font-src 'self';
-  base-uri 'none'; form-action 'self' <issuer-scheme>://<issuer-host>; frame-ancestors 'none'
+  base-uri 'none'; form-action 'self' <issuer-origin>; frame-ancestors 'none'
 Strict-Transport-Security: max-age=63072000; includeSubDomains
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
@@ -31,15 +31,18 @@ Cache-Control: public, max-age=31536000, immutable   (digested assets only)
 
 - No inline scripts and no inline `<style>`. Templates do not use the `style` attribute.
   (A browser test checks that the console has no CSP violations.)
-- `<issuer-host>` is the host of the configured OIDC `issuer` ([OIDC login](/features/oidc-login.md)).
-  It is not a fixed provider name. If discovery gives an `authorization_endpoint` or an
-  `end_session_endpoint` on another origin, the app adds that origin to `form-action` too.
+- `<issuer-origin>` is the origin of the configured OIDC `issuer`
+  ([OIDC login](/features/oidc-login.md)): the scheme, the host and the port. The port is in the
+  origin when it is not the default port of the scheme (for example `http://<host>:8080`). It is
+  the same value as `issuer_origin` in `MqttLens.Config`. It is not a fixed provider name. If
+  discovery gives an `authorization_endpoint` or an `end_session_endpoint` on another origin,
+  the app adds that origin (scheme, host and port) to `form-action` too.
   The app makes this list at startup from the checked discovery document.
-- `<issuer-scheme>` is `https`. It is `http` only when `insecure_http_issuer = true`
-  (see "Test and development exception: http issuer" in [OIDC login](/features/oidc-login.md)).
-  The same rule applies to the origins from discovery: the app adds an `http://` origin only
-  when `insecure_http_issuer = true`. When the key is `false`, `form-action` has no `http://`
-  origin.
+- The scheme of `<issuer-origin>` is the scheme of the issuer. It can be `http` only when
+  `insecure_http_issuer = true` (see "Test and development exception: http issuer" in
+  [OIDC login](/features/oidc-login.md)). The same rule applies to the origins from discovery:
+  the app adds an `http://` origin only when `insecure_http_issuer = true`. When the key is
+  `false`, `form-action` has no `http://` origin.
 - `put_secure_browser_headers/2` with these values in the router pipeline.
   `OpsEndpoint` sends no HTML.
 
