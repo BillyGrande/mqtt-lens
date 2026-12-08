@@ -50,13 +50,17 @@ defmodule MqttLens.Authz do
     end
   end
 
+  def visible?(_other, _topic), do: false
+
   @doc """
   Adds a validated filter to the view of the scope. The result never shows a
   topic that the scope did not show before.
   """
-  @spec narrow(Scope.t(), term()) :: {:ok, Scope.t()} | {:error, Topic.reason()}
+  @spec narrow(Scope.t(), term()) ::
+          {:ok, Scope.t()} | {:error, Topic.reason() | :not_a_scope | :bad_view}
   def narrow(%Scope{view: view, checked: checked} = scope, filter) do
-    with :ok <- Topic.validate_filter(filter) do
+    with :ok <- Topic.validate_filter(filter),
+         :ok <- check_view(view) do
       view = if is_list(view), do: view ++ [filter], else: [filter]
 
       if sealed?(checked) do
@@ -69,6 +73,21 @@ defmodule MqttLens.Authz do
       end
     end
   end
+
+  def narrow(_other, _filter), do: {:error, :not_a_scope}
+
+  defp check_view(view) when is_list(view),
+    do: if(proper_list?(view), do: :ok, else: {:error, :bad_view})
+
+  defp check_view(_other), do: :ok
+
+  defp proper_list?([]), do: true
+  defp proper_list?([_ | rest]), do: proper_list?(rest)
+  defp proper_list?(_other), do: false
+
+  defp binaries?([]), do: true
+  defp binaries?([item | rest]) when is_binary(item), do: binaries?(rest)
+  defp binaries?(_other), do: false
 
   # The stored form is a closure. Its levels are in its environment, so code
   # cannot change one part of it. visible?/2 and narrow/2 trust only a closure
@@ -94,7 +113,9 @@ defmodule MqttLens.Authz do
 
   # One source of truth: if any role is invalid, no role applies (fail closed).
   defp checked_applied(roles, user_groups) do
-    if valid_roles?(roles), do: applied(roles, user_groups), else: []
+    if binaries?(user_groups) and valid_roles?(roles),
+      do: applied(roles, user_groups),
+      else: []
   end
 
   defp valid_roles?(roles) do
