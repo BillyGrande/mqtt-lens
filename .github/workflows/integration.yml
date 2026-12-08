@@ -21,5 +21,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+
+      # make integration runs "mix test --only docker": it needs the dependencies.
+      - name: Fetch dependencies
+        run: mix deps.get
+
       - name: make integration (EMQX 6.2.2 and Keycloak in Docker Compose)
         run: make integration
