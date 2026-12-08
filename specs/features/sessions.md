@@ -5,9 +5,10 @@ description: Server-side sessions, cookie settings, timeouts and socket lifetime
 status: draft
 tags: [auth, sessions, security]
 generated:
-  by: claude-sonnet-5-5
-  at: 2026-11-24T10:19:47Z
+  by: claude-opus-5-5
+  at: 2026-12-08T09:10:00Z
 x-mqttlens-source: docs/DESIGN.md §4.3, §4.5
+x-mqttlens-beads: [ml-6rc.2]
 ---
 
 # Sessions
@@ -17,7 +18,7 @@ x-mqttlens-source: docs/DESIGN.md §4.3, §4.5
 - Session token: 256 bit from `:crypto.strong_rand_bytes/1`. The ETS key is SHA-256(token),
   so a heap dump does not give a usable token.
 - Cookie `__Host-mlens`: `Secure; HttpOnly; SameSite=Lax; Path=/`, no `Domain`.
-  - `Lax`, not `Strict`: the first request after the Keycloak redirect is cross-site.
+  - `Lax`, not `Strict`: the first request after the OIDC provider redirect is cross-site.
     CSRF protection comes from [web security](/features/web-security.md).
 - Idle timeout 30 min. Absolute timeout 8 h. Then the user must log in again.
 - Max 5 sessions per `sub`. The oldest session is deleted.
