@@ -18,6 +18,7 @@ defmodule MqttLens.Image.DockerTest do
 
   @root Path.expand("../../..", __DIR__)
   @check Path.join(@root, "scripts/ci/image-check.sh")
+  @fixtures Path.join(@root, "test/support/image")
   @base "alpine:3.20"
 
   defp docker(args), do: System.cmd("docker", args, stderr_to_stdout: true)
@@ -110,6 +111,10 @@ defmodule MqttLens.Image.DockerTest do
           "--read-only",
           "--tmpfs",
           "/tmp",
+          "-v",
+          "#{@fixtures}/mqtt-lens.toml:/etc/mqtt-lens/mqtt-lens.toml:ro",
+          "-v",
+          "#{@fixtures}/secrets:/run/secrets/mqtt-lens:ro",
           "-e",
           "PHX_SERVER=true",
           "-p",
