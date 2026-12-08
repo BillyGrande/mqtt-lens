@@ -6,7 +6,7 @@ status: draft
 tags: [mqtt, broker]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T10:55:00Z
+  at: 2026-12-08T14:20:00Z
 x-mqttlens-source: docs/DESIGN.md §7.1-7.2
 x-mqttlens-beads: [ml-6rc.1, ml-mna.1]
 ---
@@ -40,11 +40,32 @@ broker-specific code. EMQX is the reference and test broker
 - Reconnect with exponential backoff and full jitter (1 s → 60 s). After a connect and a
   subscribe that succeed, the backoff starts at 1 s again. The supervisor restarts the client
   on a crash.
-- Log events `broker_connected` and `broker_disconnected` (with the reason, no password).
-- Maximum packet size: with MQTT 5.0 the CONNECT packet has the property Maximum Packet Size =
-  `max_packet_bytes`. If the emqtt client has a frame size limit, the adapter sets it to
-  `max_packet_bytes` for both protocol versions. The rules and the numbers are in
-  [resource safety](/architecture/resource-safety.md), "Ingest byte bound".
+- Log events `broker_connected` and `broker_disconnected`. `broker_disconnected` logs only a
+  reduced reason (T17): one atom from a fixed list in the code (`:normal`, `:closed`,
+  `:timeout`, `:econnrefused`, `:nxdomain`, `:tls_error`, `:frame_too_large`,
+  `:frame_parse_error`, `:not_authorized`, `:subscribe_denied`, `:other`) and, if the broker
+  sent one, the MQTT reason code (an integer). It never logs the full exit term of the client,
+  because that term can contain packet bytes. No password.
+- No Will message (T19). The CONNECT packet has no Will message: the connect options that the
+  `Broker` gives to the client have no key that starts with `will_` (emqtt options
+  `will_topic`, `will_payload`, `will_retain`, `will_qos`, `will_props`). A Will message makes
+  the broker publish for the app user, and the app never makes the broker publish.
+- Maximum packet size (T6), for both protocol versions: the adapter puts
+  `:"Maximum-Packet-Size" => max_packet_bytes` (an atom key) into the emqtt `properties` option. emqtt uses
+  this value as the `max_size` of its frame parser (`emqtt.erl` `init_parse_state/1`, emqtt
+  1.16.2). emqtt compares this value with the remaining length of each frame (the frame
+  without its fixed header of 2 to 5 bytes). Without it the parser limit is 268 435 455 bytes.
+  - MQTT 5.0: emqtt also sends the value as the CONNECT property Maximum Packet Size, so the
+    broker does not send a bigger packet.
+  - MQTT 3.1.1: emqtt does not send properties, but its parser still uses the value. A frame
+    above `max_packet_bytes` gives the error `frame_too_large`; emqtt closes the connection and
+    the `Broker` reconnects with backoff (see concern 6).
+  The rules and the numbers are in [resource safety](/architecture/resource-safety.md),
+  "Ingest byte bound".
+- emqtt log events can contain packet bytes (for example `frame_parse_error` has the key
+  `data` with the received bytes). The app reduces each log event from an emqtt module before
+  a handler writes it ([observability](/architecture/observability.md), "Crash reports and
+  library log events").
 - The topic validation module is `MqttLens.Authz.Topic` (it exists). The ingest code uses it
   and does not add a second topic module.
 
@@ -122,16 +143,20 @@ fails a check is dropped and counted (telemetry, see
 3. Topic form: a topic that fails `MqttLens.Authz.Topic.validate_topic/1` (for example not UTF-8, NUL, a
    wildcard character, empty) gives reason `:topic_invalid`.
 4. The `Broker` then calls `Store.put/1` and, if the store keeps the message,
-   `Dispatcher.push/2` ([supervision tree](/architecture/supervision-tree.md)). If the call
-   times out or the `Store` is not running, the `Broker` drops the message (reason
-   `:store_timeout` or `:store_down`) and does not crash (supervision tree, "Timeout and
-   restart behavior").
+   `Dispatcher.push/2` ([supervision tree](/architecture/supervision-tree.md)). `push/2` copies
+   the topic, so a batch item never refers to the received packet (supervision tree,
+   "Dispatcher"). If the call times out or the `Store` is not running, the `Broker` drops the
+   message (reason `:store_timeout` or `:store_down`) and does not crash (supervision tree,
+   "Timeout and restart behavior"). The `Broker` never logs or raises again the exit term of
+   `put/1`, because it contains the message.
 
 The app keeps the topic, the payload, the retain flag and the QoS. It does not keep MQTT 5
 properties (user properties, content type, response topic). A retained message with an empty
 payload is stored as a message with an empty payload.
 
-No topic name and no payload goes into a log.
+No topic name and no payload goes into a log. This includes crash reports of `Broker`,
+`Store` and `Dispatcher` (`format_status/1`, [supervision tree](/architecture/supervision-tree.md),
+"Crash reports") and emqtt log events ([observability](/architecture/observability.md)).
 
 # Reference setup: EMQX
 
@@ -154,11 +179,18 @@ EMQX 6.2.2 is the reference and test broker ([decision 0011](/decisions/0011-ref
 5. **Two replicas.** Two pods with the same `client_id` disconnect each other. The deployment
    has one replica ([deployment](/architecture/deployment.md)), and the default `client_id`
    contains the pod name.
-6. **Oversize packet with MQTT 3.1.1.** If the emqtt frame size limit is set, a packet above
-   `max_packet_bytes` gives a parse error and a disconnect. One big retained message can then
-   cause a reconnect loop (with backoff up to 60 s). If the limit is not set, the broker
-   listener max packet size is the only bound. Proposal: the README tells MQTT 3.1.1 users to
-   set the broker listener max packet size to `max_packet_bytes` or lower. Owner confirms.
+6. **Oversize packet with MQTT 3.1.1.** The emqtt parser limit is `max_packet_bytes` (see
+   "Broker connection"). A packet above it gives `frame_too_large` and a disconnect. The
+   message is lost, and the messages in the same TCP read can be lost too. One big retained
+   message can cause a reconnect loop (with backoff up to 60 s), because the broker sends it
+   again after each subscribe. Proposal: the README tells MQTT 3.1.1 users to set the broker
+   listener max packet size to `max_packet_bytes` or lower, so the broker drops the big message
+   and the connection stays up. Owner confirms.
+7. **emqtt log filter.** The log filter for emqtt events ([observability](/architecture/observability.md))
+   removes the details of emqtt errors (for example the reason of a socket error). This makes
+   debugging of connection problems harder. The `Broker` still logs `broker_disconnected` with
+   the reduced reason. Proposal: accept for the beta; keep the filter in all envs, also `:dev`,
+   so the tests see the same behavior. Owner confirms.
 
 # Citations
 

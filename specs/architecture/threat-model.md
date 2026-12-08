@@ -6,9 +6,9 @@ status: draft
 tags: [security, threat-model]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T09:00:00Z
+  at: 2026-12-08T14:20:00Z
 x-mqttlens-source: docs/DESIGN.md §2
-x-mqttlens-beads: [ml-6rc.1]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1]
 ---
 
 # Threat model
@@ -42,7 +42,7 @@ x-mqttlens-beads: [ml-6rc.1]
 | T3 | A2 sees topics outside their role | Server-side filtering of the tree, the counts, the history and the live updates. Deny wins over allow ([authorization](/features/authorization.md)). |
 | T4 | **A2 sends a forged LiveView event** (for example, a forbidden topic name) | Authorization in `mount`, `handle_params` **and every** `handle_event` ([authorization](/features/authorization.md)). |
 | T5 | **A3 stores XSS in a topic name or payload** | HEEx escaping, ban on `raw/1`, strict CSP ([web security](/features/web-security.md)). |
-| T6 | A3 floods unique topics or big payloads (memory DoS) | Hard limits on topics, bytes, history and payload size. Process heap limits ([resource safety](/architecture/resource-safety.md), [resource safety](/architecture/resource-safety.md)). |
+| T6 | A3 floods unique topics or big payloads (memory DoS) | Hard limits on topics, bytes, history and payload size. A maximum packet size in the MQTT client parser for MQTT 3.1.1 and 5.0. Copies of topics and payloads, so no slice keeps a full packet alive. Process heap limits ([resource safety](/architecture/resource-safety.md)). |
 | T7 | **Atom table exhaustion** (crashes the VM) | No conversion of external data to atoms. CI checks ([resource safety](/architecture/resource-safety.md)). |
 | T8 | A slow client makes its process mailbox grow | Batched updates, queue checks, `max_heap_size` ([resource safety](/architecture/resource-safety.md)). |
 | T9 | A4 does CSRF or cross-site WebSocket hijack | CSRF token, `check_origin`, SameSite cookie, read-only events ([web security](/features/web-security.md)). |
@@ -53,9 +53,9 @@ x-mqttlens-beads: [ml-6rc.1]
 | T14 | SSRF into the cluster | No user-supplied hosts. Egress NetworkPolicy ([deployment](/architecture/deployment.md)). |
 | T15 | Remote code execution through Erlang distribution | Distribution is off. No EPMD, no cookie, no remote shell ([deployment](/architecture/deployment.md)). |
 | T16 | Pod compromise is used to move in the cluster | Non-root, read-only rootfs, no capabilities, no service-account token, egress NetworkPolicy ([deployment](/architecture/deployment.md)). |
-| T17 | Secrets leak in logs or errors | Parameter filtering, no token or payload logging, generic error pages ([observability](/architecture/observability.md)). |
+| T17 | Secrets leak in logs or errors | Parameter filtering, no token or payload logging, generic error pages. `format_status/1` in `Broker`, `Store` and `Dispatcher`, reduced disconnect reasons, and a log filter for MQTT client log events ([observability](/architecture/observability.md), [supervision tree](/architecture/supervision-tree.md)). |
 | T18 | Supply chain (A5) | Few dependencies, `mix_audit`, `mix hex.audit`, `sobelow`, lockfile, pinned tool binaries ([supply chain](/architecture/supply-chain.md)). |
-| T19 | A bug in the app's authorization | Defense in depth: the broker user can subscribe and cannot publish. This is a rule for every broker, not only the reference broker ([broker ingest](/features/broker-ingest.md)). |
+| T19 | A bug in the app's authorization | Defense in depth: the broker user can subscribe and cannot publish. The CONNECT has no Will message. This is a rule for every broker, not only the reference broker ([broker ingest](/features/broker-ingest.md)). |
 | T20 | Display spoofing (bidi overrides, control characters in topic names) | The UI shows control and bidi characters as visible escapes ([web security](/features/web-security.md)). |
 
 ## Residual risks (we accept these)
