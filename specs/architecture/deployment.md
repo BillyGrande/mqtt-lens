@@ -6,9 +6,9 @@ status: draft
 tags: [deployment, kubernetes, security]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T21:20:00Z
+  at: 2026-12-08T22:57:41Z
 x-mqttlens-source: docs/DESIGN.md §8
-x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2]
+x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8]
 ---
 
 # Kubernetes
@@ -44,7 +44,8 @@ x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2]
 
 ## Configuration and secrets
 
-- Non-secret config: a ConfigMap with `mqtt-lens.toml` (roles, broker host, limits, public host).
+- Non-secret config: a ConfigMap with `mqtt-lens.toml` (roles, broker host, broker `client_id`,
+  limits, public host). The `client_id` is not a secret.
 - Secrets: a Kubernetes Secret (the deployment chooses the source, for example External Secrets), mounted as files:
   OIDC client secret, MQTT password, `secret_key_base`, signing and encryption salts.
   With `anonymous = true` in `[broker]` the Secret has no MQTT password file. If an entry
@@ -52,9 +53,14 @@ x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2]
   symlink), startup stops ([broker ingest](/features/broker-ingest.md), "Anonymous broker
   access (opt-in)").
 - `config/runtime.exs` reads the files. Startup fails (fail closed) on: a missing secret,
-  an invalid filter, an `http://` issuer, an `mqtt_password` file or a `username` together with
-  `anonymous = true`, a `check_origin` that is not an exact `https://` origin,
-  or unknown config keys.
+  an invalid filter, an `http://` issuer, a `check_origin` that is not an exact `https://`
+  origin, or unknown config keys. For `mqtt_password` the rule is about the entry with that
+  name in the secrets directory ([broker ingest](/features/broker-ingest.md), "The
+  `mqtt_password` entry"):
+  - `anonymous` absent or `false`: a missing entry, an empty or whitespace-only file, a
+    directory, a broken symlink or a file that the app cannot read stops startup.
+  - `anonymous = true`: an `mqtt_password` entry (a file, also an empty file, a directory or a
+    symlink, also a broken symlink) or a `username` stops startup.
 - The `http://` issuer rule has one exception: `insecure_http_issuer = true` **and** an
   `http://` issuer. This exception is for test and development only. Never use it in
   production. A production config never sets the key. With an `https://` issuer, the key does

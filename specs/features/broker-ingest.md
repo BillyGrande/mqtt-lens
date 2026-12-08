@@ -6,9 +6,9 @@ status: draft
 tags: [mqtt, broker]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T21:20:00Z
+  at: 2026-12-08T22:57:41Z
 x-mqttlens-source: docs/DESIGN.md §7.1-7.2
-x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.7.11, ml-mna.8]
 ---
 
 # Broker requirements
@@ -110,7 +110,7 @@ out of range stops startup (fail closed).
 | `port` | integer | `1883`, or `8883` if `tls = true` | 1 to 65535. |
 | `tls` | boolean | `false` | `true`: TLS 1.2 or 1.3, `verify: :verify_peer`, SNI and hostname check against `host`. |
 | `ca_file` | string | (none) | Only with `tls = true`. A PEM file with the CA certificates. If it is not set, the app uses the system CA store (`:public_key.cacerts_get/0`). `ca_file` with `tls = false` stops startup. |
-| `anonymous` | boolean | `false` | `true`: the app connects with no username and no password. With `true`, `username` and the secret file `mqtt_password` must not be set; either one stops startup. A value that is not a boolean stops startup. See "Anonymous broker access (opt-in)". |
+| `anonymous` | boolean | `false` | `true`: the app connects with no username and no password. With `true`, `username` must not be set, and an entry with the name `mqtt_password` (a file, a directory or a symlink, also a broken symlink) must not exist in the secrets directory; either one stops startup (see "The `mqtt_password` entry"). A value that is not a boolean stops startup. See "Anonymous broker access (opt-in)". |
 | `username` | string | (required if `anonymous = false`) | 1 to 256 bytes, valid UTF-8, no control characters. Must not be set if `anonymous = true`. |
 | `protocol_version` | string | `"5.0"` | `"5.0"` or `"3.1.1"` (see "Broker connection"). |
 | `client_id` | string | see below | 1 to 64 bytes, only `A-Z a-z 0-9 _ -`. |
@@ -160,7 +160,11 @@ with an explicit opt-in: `anonymous = true` in the `[broker]` table.
     text does not have to contain it.
   - The text starts with `INSECURE:`. It says that the app connects to the broker with no
     authentication. It also says that the subscribe-only broker user control (T19) is off.
-  - The text contains no secret, no host name, no username and no topic.
+  - The text and the log metadata contain no secret, no host name, no username, no
+    `client_id` and no topic. The text is fixed: it contains no config value. The only
+    metadata key that the app adds is `event`. Thus the log entry has only the level, the
+    `event` metadata and the fixed text (and the metadata that the logger adds to each entry,
+    for example the time).
 - The warning comes from `MqttLens.Config.Broker.log_startup_warning/1`. It takes the broker
   config and logs the warning only if `anonymous` is `true`. The application start calls it one
   time, before the supervision tree starts.
@@ -172,13 +176,24 @@ with an explicit opt-in: `anonymous = true` in the `[broker]` table.
   clients on the broker, if the broker can do this. Examples (not requirements): in Mosquitto,
   `topic read <root>` lines in the `acl_file` before the first `user` line apply to anonymous
   clients; in EMQX, an authorization rule for anonymous clients denies `publish` on `#`. This
-  control does not stop a client ID takeover.
+  control does not stop a client ID takeover. We also recommend that the broker denies
+  subscribe to `$SYS/#` for all anonymous clients (see "Client ID takeover").
 - Client ID takeover (availability): each client that reaches the broker can connect with the
   `client_id` of the app. The broker then disconnects the app (session takeover). An attacker
   (A3) can keep the ingest down with a reconnect loop. With a broker user, the broker ACL can
   bind the `client_id` to the user. With `anonymous = true` it cannot. The default `client_id`
   (`mqtt-lens-` and the pod name) is easy to guess. We recommend that a deployment with
   `anonymous = true` sets `client_id` to a value that is not easy to guess.
+  - Limit of this control: the `client_id` is not a secret. It is in `mqtt-lens.toml`, and
+    this file is in a ConfigMap ([deployment](/architecture/deployment.md)).
+  - Limit of this control: some brokers publish client connect events that contain the client
+    ID (for example EMQX, on `$SYS/brokers/<node>/clients/<clientid>/connected`). With
+    `anonymous = true` each anonymous client can subscribe. A client that subscribes to
+    `$SYS/#` can learn the `client_id` of the app at each reconnect.
+  - Thus a `client_id` that is not easy to guess helps only if the broker does not show client
+    IDs to anonymous clients. We recommend that the broker denies subscribe to `$SYS/#` for
+    all anonymous clients, together with the deny-publish recommendation above. Even then, the
+    control is weak. It does not stop a client that knows the `client_id` from the config.
 - Shipped examples: no example or default config in the repository sets `anonymous = true`.
   This includes the files in `deploy/`, the compose files and the README. The one exception is
   a file that is clearly for local test only (its name or its first comment line says so). The
@@ -270,11 +285,12 @@ EMQX 6.2.2 is the reference and test broker ([decision 0011](/decisions/0011-ref
    client that reaches the broker take over the `client_id` of the app (availability). Controls:
    default `false`, the exclusive rule with `username` and `mqtt_password` (a mix of both modes
    stops startup), the `INSECURE:` warning at each startup, and no shipped example with
-   `anonymous = true`. Recommended: the broker denies publish for all anonymous clients, and the
-   deployment sets a `client_id` that is not easy to guess. Open: does the BETA notice or the
-   README name `anonymous = true` as unsafe for production? Open: the log event
-   `broker_anonymous` is not yet in [observability](/architecture/observability.md) (not in the
-   Files list of ml-mna.7).
+   `anonymous = true`. Recommended: the broker denies publish and denies subscribe to `$SYS/#`
+   for all anonymous clients, and the deployment sets a `client_id` that is not easy to guess.
+   The `client_id` is not a secret, so this is a weak control (see "Client ID takeover"). Open:
+   does the BETA notice or the README name `anonymous = true` as unsafe for production?
+   Closed (ml-mna.7.10): the log event `broker_anonymous` is in
+   [observability](/architecture/observability.md) (PR #61).
 
 # Citations
 

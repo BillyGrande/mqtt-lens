@@ -6,9 +6,9 @@ status: draft
 tags: [logging, metrics, audit]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T22:52:33Z
+  at: 2026-12-08T22:57:41Z
 x-mqttlens-source: docs/DESIGN.md §9
-x-mqttlens-beads: [ml-mna.1, ml-mna.7]
+x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8]
 ---
 
 # Logging, audit and metrics
@@ -21,7 +21,11 @@ x-mqttlens-beads: [ml-mna.1, ml-mna.7]
   `process_killed` (max heap).
 - `broker_anonymous`: level `:warning`, log metadata `event: :broker_anonymous`. The text starts
   with `INSECURE:`. The app logs it one time for each application start, only if `[broker]
-  anonymous = true`. It has no secret, no host name, no username and no topic. The source is
+  anonymous = true`. The text and the log metadata contain no secret, no host name, no
+  username, no `client_id` and no topic. The text is fixed: it contains no config value. The
+  only metadata key that the app adds is `event`. Thus the log entry has only the level, the
+  `event` metadata and the fixed text (and the metadata that the logger adds to each entry,
+  for example the time). The source is
   `MqttLens.Config.Broker.log_startup_warning/1`. See [broker ingest](/features/broker-ingest.md),
   "Anonymous broker access (opt-in)", and [decision 0014](/decisions/0014-anonymous-broker-opt-in.md).
 - `filter_parameters`: `code`, `state`, `token`, `id_token`, `password`, `secret`, `_csrf_token`.
