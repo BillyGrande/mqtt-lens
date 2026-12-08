@@ -6,8 +6,8 @@ status: draft
 tags: [mqtt, broker, security]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T21:20:00Z
-x-mqttlens-beads: [ml-mna.7, ml-mna.7.4]
+  at: 2026-12-08T22:57:41Z
+x-mqttlens-beads: [ml-mna.7, ml-mna.7.4, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.8]
 ---
 
 # Context
@@ -25,9 +25,13 @@ user of its own. Thus the broker cannot give a subscribe-only rule to the app on
 
 1. The `[broker]` table gets the key `anonymous` (boolean, default `false`).
 2. `anonymous = false` (the default): `username` and `mqtt_password` stay required. A missing
-   or empty value stops startup (fail closed). This does not change.
-3. `anonymous = true`: `username` and the `mqtt_password` entry must not be set. Either one
-   stops startup. A value that is not a boolean stops startup.
+   `username` stops startup (fail closed). For `mqtt_password`, a missing entry, an empty or
+   whitespace-only file, a directory, a broken symlink or a file that the app cannot read
+   stops startup (fail closed). This does not change. See [broker ingest](/features/broker-ingest.md),
+   "The `mqtt_password` entry".
+3. `anonymous = true`: `username` must not be set, and an entry with the name `mqtt_password`
+   (a file, also an empty file, a directory or a symlink, also a broken symlink) must not
+   exist. Either one stops startup. A value that is not a boolean stops startup.
 4. `anonymous = true` is an exception to the subscribe-only broker user rule of decision 0013,
    point 2. The app cannot make the broker deny publish for the app only. The rule
    "No Will message" does not change.
@@ -46,6 +50,10 @@ user of its own. Thus the broker cannot give a subscribe-only rule to the app on
   The residual risk includes a client ID takeover by any client that reaches the broker.
 - We recommend that the deployment denies publish for all anonymous clients on the broker, if
   the broker can do this. This is a partial T19 control. It does not stop a client ID takeover.
+- We recommend a `client_id` that is not easy to guess, and that the broker denies subscribe
+  to `$SYS/#` for all anonymous clients. This control is weak: the `client_id` is not a secret
+  (it is in the ConfigMap), and some brokers show client IDs in `$SYS` connect events. See
+  [broker ingest](/features/broker-ingest.md), "Client ID takeover".
 - [Deployment](/architecture/deployment.md): with `anonymous = true` the Secret has no MQTT
   password file.
 - Task ml-mna.2 (config) tests the exclusive rule and the warning. Task ml-mna.5 (Broker)
@@ -56,10 +64,10 @@ user of its own. Thus the broker cannot give a subscribe-only rule to the app on
 
 1. **README and BETA notice.** Open: does the README or the BETA notice name
    `anonymous = true` as unsafe for production?
-2. **Log event list.** Open: the log event `broker_anonymous` is not yet in
-   [observability](/architecture/observability.md). The spec-keeper adds it after the merge.
-3. **Layout list.** The layout list in [OKF specs](/process/okf-specs.md) does not yet name
-   0014 (not in the Files list of ml-mna.7).
+2. **Log event list.** Closed (ml-mna.7.10): the log event `broker_anonymous` is in
+   [observability](/architecture/observability.md) (PR #61).
+3. **Layout list.** Closed (ml-mna.7.10): the layout list in [OKF specs](/process/okf-specs.md)
+   names 0014 (PR #61).
 
 # Citations
 

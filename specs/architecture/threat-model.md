@@ -6,9 +6,9 @@ status: draft
 tags: [security, threat-model]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T21:20:00Z
+  at: 2026-12-08T22:57:41Z
 x-mqttlens-source: docs/DESIGN.md §2
-x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.7.7]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.8]
 ---
 
 # Threat model
@@ -73,13 +73,16 @@ x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.
   broker user of its own, and each anonymous client has the same rights. Each client that
   reaches the broker can also connect with the `client_id` of the app. Then the broker
   disconnects the app (client ID takeover). An A3 can keep the ingest down with a reconnect
-  loop (availability). Controls: default `false`; `username` or `mqtt_password` together with
-  `anonymous = true` stops startup; one `INSECURE:` warning (log event `broker_anonymous`,
+  loop (availability). Controls: default `false`; `username` or an `mqtt_password` entry
+  together with `anonymous = true` stops startup; one `INSECURE:` warning (log event `broker_anonymous`,
   level `:warning`) at each startup; no shipped example sets `anonymous = true`. Recommended:
-  the broker denies publish for all anonymous clients (a partial T19 control), and the
-  deployment sets a `client_id` that is not easy to guess. The deployment owner accepts this
-  risk in writing ([broker ingest](/features/broker-ingest.md), "Anonymous broker access
-  (opt-in)", [decision 0014](/decisions/0014-anonymous-broker-opt-in.md)).
+  the broker denies publish for all anonymous clients (a partial T19 control), the broker
+  denies subscribe to `$SYS/#` for all anonymous clients, and the deployment sets a
+  `client_id` that is not easy to guess. This last control is weak: the `client_id` is not a
+  secret (it is in the ConfigMap), and some brokers show client IDs in `$SYS` connect events.
+  It helps only if the broker does not show client IDs to anonymous clients. The deployment
+  owner accepts this risk in writing ([broker ingest](/features/broker-ingest.md), "Anonymous
+  broker access (opt-in)", [decision 0014](/decisions/0014-anonymous-broker-opt-in.md)).
 - One replica: a pod restart ends all sessions and clears all history.
 - The release start scripts need `/bin/sh`, so the image is not shell-free ([deployment](/architecture/deployment.md)).
 - LiveView's client patches the DOM with HTML from the server. So we cannot use
