@@ -9,6 +9,7 @@ defmodule MqttLens.Config do
   Spec: architecture/deployment.md#configuration-and-secrets.
   """
 
+  alias MqttLens.Authz.Role
   alias MqttLens.Config.Files
 
   defmodule Error do
@@ -19,7 +20,7 @@ defmodule MqttLens.Config do
     def exception(message) when is_binary(message), do: %__MODULE__{message: message}
   end
 
-  @top_keys ~w(public_host check_origin oidc)
+  @top_keys ~w(public_host check_origin oidc roles)
   @oidc_keys ~w(issuer)
   @secret_names ~w(secret_key_base signing_salt encryption_salt)
   @min_secret_key_base_bytes 64
@@ -39,12 +40,15 @@ defmodule MqttLens.Config do
   def load!(settings, secrets_dir) when is_map(settings) do
     {secrets, secret_errors} = read_secrets(secrets_dir)
 
+    {roles, role_errors} = build_roles(settings["roles"])
+
     errors =
       unknown_key_errors(settings, @top_keys, "") ++
         public_host_errors(settings) ++
         check_origin_errors(settings) ++
         issuer_errors(settings) ++
-        secret_errors
+        secret_errors ++
+        role_errors
 
     case errors do
       [] ->
@@ -55,7 +59,8 @@ defmodule MqttLens.Config do
           check_origin: settings["check_origin"],
           public_host: settings["public_host"],
           issuer: issuer,
-          issuer_origin: origin(issuer)
+          issuer_origin: origin(issuer),
+          roles: roles
         })
 
       errors ->
@@ -75,7 +80,7 @@ defmodule MqttLens.Config do
 
   @doc """
   Read a settings file. Only a small TOML subset is supported: `[table]`
-  headers and `key = value` lines where the value is a string, boolean,
+  headers, `[[roles]]` array-of-tables headers (no other `[[x]]`) and `key = value` lines where the value is a string, boolean,
   number or array of these in JSON syntax. Duplicate keys or tables, a table
   header over a value, and other value types raise `Error`. A missing or unreadable file raises.
   """
@@ -106,6 +111,28 @@ defmodule MqttLens.Config do
   defp parse_line("", settings, section, _where), do: {settings, section}
   defp parse_line("#" <> _comment, settings, section, _where), do: {settings, section}
 
+  defp parse_line("[[" <> _ = line, settings, _section, where) do
+    case Regex.run(~r/\A\[\[([A-Za-z0-9_-]+)\]\]\z/, line) do
+      [_, "roles"] ->
+        case settings do
+          %{"roles" => list} when is_list(list) ->
+            {Map.put(settings, "roles", list ++ [%{}]), :roles_array}
+
+          %{"roles" => _} ->
+            raise Error, "#{where}: roles is defined twice"
+
+          _ ->
+            {Map.put(settings, "roles", [%{}]), :roles_array}
+        end
+
+      [_, name] ->
+        raise Error, "#{where}: unsupported table header [[#{name}]] (only [[roles]] is allowed)"
+
+      _ ->
+        raise Error, "#{where}: unsupported table header"
+    end
+  end
+
   defp parse_line("[" <> _ = line, settings, _section, where) do
     case Regex.run(~r/\A\[([A-Za-z0-9_-]+)\]\z/, line) do
       [_, name] ->
@@ -120,13 +147,30 @@ defmodule MqttLens.Config do
 
   defp parse_line(line, settings, section, where) do
     with [_, key, value_text] <- Regex.run(~r/\A([A-Za-z0-9_-]+)\s*=\s*(.+)\z/, line),
-         {:ok, value} <- JSON.decode(value_text),
+         {:ok, value} <- JSON.decode(strip_comment(value_text)),
          true <- simple_value?(value) do
       {put_value(settings, section, key, value, where), section}
     else
       _ -> raise Error, "#{where}: unsupported or invalid syntax"
     end
   end
+
+  # A `#` outside a JSON string starts a comment to the end of the line.
+  defp strip_comment(text), do: strip_comment(text, text, 0, false)
+
+  defp strip_comment(text, "", _n, _in_string), do: text
+
+  defp strip_comment(text, <<"\\", _escaped, rest::binary>>, n, true),
+    do: strip_comment(text, rest, n + 2, true)
+
+  defp strip_comment(text, <<"\"", rest::binary>>, n, in_string),
+    do: strip_comment(text, rest, n + 1, not in_string)
+
+  defp strip_comment(text, <<"#", _::binary>>, n, false),
+    do: text |> binary_part(0, n) |> String.trim_trailing()
+
+  defp strip_comment(text, <<_, rest::binary>>, n, in_string),
+    do: strip_comment(text, rest, n + 1, in_string)
 
   defp simple_value?(value) when is_binary(value) or is_boolean(value) or is_number(value),
     do: true
@@ -142,10 +186,58 @@ defmodule MqttLens.Config do
       else: Map.put(settings, key, value)
   end
 
+  defp put_value(settings, :roles_array, key, value, where) do
+    {role, rest} = List.pop_at(settings["roles"], -1)
+
+    if Map.has_key?(role, key),
+      do: raise(Error, "#{where}: roles.#{key} is defined twice"),
+      else: Map.put(settings, "roles", rest ++ [Map.put(role, key, value)])
+  end
+
   defp put_value(settings, section, key, value, where) do
     if Map.has_key?(settings[section], key),
       do: raise(Error, "#{where}: #{section}.#{key} is defined twice"),
       else: put_in(settings, [section, key], value)
+  end
+
+  defp build_roles(nil), do: {[], []}
+
+  defp build_roles(list) when is_list(list) do
+    results =
+      list
+      |> Enum.with_index(1)
+      |> Enum.map(fn {entry, index} -> build_role(entry, index) end)
+
+    roles = for {:ok, role} <- results, do: role
+    errors = for {:error, message} <- results, do: message
+    {roles, errors ++ duplicate_name_errors(roles)}
+  end
+
+  defp build_roles(_), do: {[], ["roles must be a list of [[roles]] tables"]}
+
+  defp build_role(entry, index) when is_map(entry) do
+    label = role_label(entry, index)
+
+    case Role.new(Map.put_new(entry, "deny", [])) do
+      {:ok, %{groups: []}} -> {:error, "role #{label}: groups must not be empty"}
+      {:ok, %{name: ""}} -> {:error, "role #{label}: name must not be empty"}
+      {:ok, role} -> {:ok, role}
+      {:error, reason} -> {:error, "role #{label}: #{inspect(reason)}"}
+    end
+  end
+
+  defp build_role(_entry, index), do: {:error, "role ##{index}: must be a table"}
+
+  defp role_label(%{"name" => name}, index) when is_binary(name) and name != "",
+    do: inspect(name) <> " (##{index})"
+
+  defp role_label(_entry, index), do: "##{index}"
+
+  defp duplicate_name_errors(roles) do
+    roles
+    |> Enum.frequencies_by(& &1.name)
+    |> Enum.filter(fn {_name, count} -> count > 1 end)
+    |> Enum.map(fn {name, _count} -> "role #{inspect(name)}: duplicate role name" end)
   end
 
   defp unknown_key_errors(map, allowed, prefix) do
