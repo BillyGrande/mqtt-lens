@@ -6,9 +6,9 @@ status: draft
 tags: [mqtt, broker]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T20:57:00Z
+  at: 2026-12-08T21:20:00Z
 x-mqttlens-source: docs/DESIGN.md §7.1-7.2
-x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7]
 ---
 
 # Broker requirements
@@ -22,7 +22,9 @@ broker-specific code. EMQX is the reference and test broker
   With `anonymous = true` the CONNECT has no username and no password (see "Anonymous broker
   access (opt-in)").
 - The broker can give one user a permission to subscribe and no permission to publish
-  (see "Subscribe-only broker user").
+  (see "Subscribe-only broker user"). Exception: with `anonymous = true` the app has no broker
+  user, and this requirement does not apply (see "Anonymous broker access (opt-in)" and
+  [decision 0014](/decisions/0014-anonymous-broker-opt-in.md)).
 - The app does not use the broker's HTTP API or admin API.
 - The app does not need `$SYS` content. If `$SYS/#` is subscribed, the app shows these topics
   as normal topics. It does not read or parse their payloads.
@@ -77,7 +79,9 @@ broker-specific code. EMQX is the reference and test broker
 ## Subscribe-only broker user (broker-neutral rule)
 
 **The broker user of mqtt-lens can subscribe, and it cannot publish.** This is a rule for
-every broker, not only for EMQX.
+every broker, not only for EMQX. The one exception is the opt-in `anonymous = true`: then the
+app has no broker user, and this rule does not apply (see "Anonymous broker access (opt-in)"
+and [decision 0014](/decisions/0014-anonymous-broker-opt-in.md)).
 
 - The broker denies publish to `#` for this user.
 - The broker allows subscribe only to the configured `subscribe_roots`.
@@ -115,8 +119,8 @@ out of range stops startup (fail closed).
 - The MQTT password is the secret file `mqtt_password` in the secrets directory. With
   `anonymous = false` (the default) it has the same rules as the other secret files: required,
   not empty after `String.trim/1`, never in a log or an `inspect/1` output. With
-  `anonymous = true` the file must not exist in the secrets directory. If it exists (also if it
-  is empty), startup stops (fail closed).
+  `anonymous = true` an entry with the name `mqtt_password` must not exist in the secrets
+  directory. See "The `mqtt_password` entry" below.
 - Default `client_id`: `mqtt-lens-` and the host name. The host name comes from the env var
   `HOSTNAME` (Kubernetes sets it to the pod name), else from `:inet.gethostname/0`. Each
   character outside `A-Z a-z 0-9 _ -` becomes `-`. The result is cut to 64 bytes.
@@ -132,18 +136,31 @@ with an explicit opt-in: `anonymous = true` in the `[broker]` table.
 
 - Default `anonymous = false`: `username` and `mqtt_password` are required (fail closed). A
   missing `username` or a missing, empty or whitespace-only `mqtt_password` stops startup.
-- `anonymous = true`: `username` must not be in the `[broker]` table, and the file
-  `mqtt_password` must not be in the secrets directory. If one of them is set, startup stops
-  with a `MqttLens.Config.Error` that names the key or the file. The error text never contains
-  the content of the file.
+- `anonymous = true`: `username` must not be in the `[broker]` table, and an entry with the
+  name `mqtt_password` must not exist in the secrets directory. If one of them is set, startup
+  stops with a `MqttLens.Config.Error` that names the key or the file. The error text never
+  contains the content of the file.
 - `anonymous = true` with no `username` and no `mqtt_password`: the config loads. The CONNECT
   packet has no username and no password.
+- The `mqtt_password` entry. The check uses `File.lstat/1` on the path
+  `<secrets directory>/mqtt_password`. It does not read the content of the entry.
+  - "Exists" means: `File.lstat/1` does not return `{:error, :enoent}`. A regular file, a
+    directory, a symlink (also a broken symlink) and a file that the app cannot read all
+    exist.
+  - `anonymous = true`: an entry that exists stops startup (also an empty file). Any
+    `File.lstat/1` error other than `:enoent` also stops startup (fail closed).
+  - `anonymous = false`: the entry must be a readable regular file, or a symlink to one. A
+    missing entry, a directory, a broken symlink or a file that the app cannot read stops
+    startup.
 - `anonymous` with a value that is not a boolean (for example `"true"` or `1`) stops startup.
-- Startup warning: with `anonymous = true` the app logs one warning at level `:warning` at each
-  startup (one time for each start of the application, not for each reconnect or each `Broker`
-  restart). The log event is `broker_anonymous`. The text starts with `INSECURE:` and says
-  that the app connects to the broker with no authentication and that the subscribe-only broker
-  user control (T19) is off. The text contains no secret, no host name and no topic.
+- Startup warning: with `anonymous = true` the app logs one warning at level `:warning`.
+  - The app logs it one time for each start of the application. It does not log it for each
+    reconnect or for each `Broker` restart.
+  - The log event name is `broker_anonymous`. It is in the log metadata, key `event`. The
+    text does not have to contain it.
+  - The text starts with `INSECURE:`. It says that the app connects to the broker with no
+    authentication. It also says that the subscribe-only broker user control (T19) is off.
+  - The text contains no secret, no host name, no username and no topic.
 - The warning comes from `MqttLens.Config.Broker.log_startup_warning/1`. It takes the broker
   config and logs the warning only if `anonymous` is `true`. The application start calls it one
   time, before the supervision tree starts.
@@ -151,6 +168,21 @@ with an explicit opt-in: `anonymous = true` in the `[broker]` table.
   subscribe-only rule to the app only, so the rule "Subscribe-only broker user" does not apply.
   Each anonymous client of the broker has the same rights as the app. The "No Will message"
   rule does not change. See concern 8.
+- Partial T19 control (recommendation): the deployment denies publish for all anonymous
+  clients on the broker, if the broker can do this. Examples (not requirements): in Mosquitto,
+  `topic read <root>` lines in the `acl_file` before the first `user` line apply to anonymous
+  clients; in EMQX, an authorization rule for anonymous clients denies `publish` on `#`. This
+  control does not stop a client ID takeover.
+- Client ID takeover (availability): each client that reaches the broker can connect with the
+  `client_id` of the app. The broker then disconnects the app (session takeover). An attacker
+  (A3) can keep the ingest down with a reconnect loop. With a broker user, the broker ACL can
+  bind the `client_id` to the user. With `anonymous = true` it cannot. The default `client_id`
+  (`mqtt-lens-` and the pod name) is easy to guess. We recommend that a deployment with
+  `anonymous = true` sets `client_id` to a value that is not easy to guess.
+- Shipped examples: no example or default config in the repository sets `anonymous = true`.
+  This includes the files in `deploy/`, the compose files and the README. The one exception is
+  a file that is clearly for local test only (its name or its first comment line says so). The
+  test fixtures in `test/support/image` keep `anonymous = false`.
 - Use: test and development, and a broker that is only reachable from the cluster network. A
   production deployment that uses it accepts the risk in writing (concern 1).
 
@@ -208,8 +240,9 @@ EMQX 6.2.2 is the reference and test broker ([decision 0011](/decisions/0011-ref
    because it never publishes. The deployment owner must accept this risk in writing. The
    `INSECURE:` startup warning shows the anonymous case in the log. Open: does the beta README
    say this?
-2. **Client certificate authentication.** Only username and password are in scope. Open: is
-   MQTT client certificate (mTLS) authentication necessary after the beta?
+2. **Client certificate authentication.** In scope are username and password, and anonymous
+   access (`anonymous = true`). Open: is MQTT client certificate (mTLS) authentication
+   necessary after the beta?
 3. **MQTT 3.1.1 not tested.** CI tests only the reference broker. Proposal (ml-mna.1): the M5
    integration task connects one time with `protocol_version = "3.1.1"` against the reference
    broker. Owner confirms.
@@ -231,10 +264,14 @@ EMQX 6.2.2 is the reference and test broker ([decision 0011](/decisions/0011-ref
    debugging of connection problems harder. The `Broker` still logs `broker_disconnected` with
    the reduced reason. Proposal: accept for the beta; keep the filter in all envs, also `:dev`,
    so the tests see the same behavior. Owner confirms.
-8. **Anonymous access (owner decision 2026-12-08, ml-mna.7).** `anonymous = true` removes the
-   subscribe-only control (T19), because there is no broker user of the app. Controls: default
-   `false`, the exclusive rule with `username` and `mqtt_password` (a mix of both modes stops
-   startup), and the `INSECURE:` warning at each startup. Open: does the BETA notice or the
+8. **Anonymous access (owner decision 2026-12-08, ml-mna.7,
+   [decision 0014](/decisions/0014-anonymous-broker-opt-in.md)).** `anonymous = true` removes the
+   subscribe-only control (T19), because there is no broker user of the app. It also lets each
+   client that reaches the broker take over the `client_id` of the app (availability). Controls:
+   default `false`, the exclusive rule with `username` and `mqtt_password` (a mix of both modes
+   stops startup), the `INSECURE:` warning at each startup, and no shipped example with
+   `anonymous = true`. Recommended: the broker denies publish for all anonymous clients, and the
+   deployment sets a `client_id` that is not easy to guess. Open: does the BETA notice or the
    README name `anonymous = true` as unsafe for production? Open: the log event
    `broker_anonymous` is not yet in [observability](/architecture/observability.md) (not in the
    Files list of ml-mna.7).
@@ -247,3 +284,4 @@ EMQX 6.2.2 is the reference and test broker ([decision 0011](/decisions/0011-ref
 4. [Broker and provider agnostic, publish-ready roles](/decisions/0013-broker-and-provider-agnostic.md)
 5. [Supervision tree](/architecture/supervision-tree.md)
 6. [Authorization](/features/authorization.md)
+7. [Anonymous broker access as an explicit opt-in](/decisions/0014-anonymous-broker-opt-in.md)

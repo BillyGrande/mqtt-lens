@@ -6,9 +6,9 @@ status: draft
 tags: [security, threat-model]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T20:57:00Z
+  at: 2026-12-08T21:20:00Z
 x-mqttlens-source: docs/DESIGN.md §2
-x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.7.7]
 ---
 
 # Threat model
@@ -55,7 +55,7 @@ x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7]
 | T16 | Pod compromise is used to move in the cluster | Non-root, read-only rootfs, no capabilities, no service-account token, egress NetworkPolicy ([deployment](/architecture/deployment.md)). |
 | T17 | Secrets leak in logs or errors | Parameter filtering, no token or payload logging, generic error pages. `format_status/1` in `Broker`, `Store` and `Dispatcher`, reduced disconnect reasons, and a log filter for MQTT client log events ([observability](/architecture/observability.md), [supervision tree](/architecture/supervision-tree.md)). |
 | T18 | Supply chain (A5) | Few dependencies, `mix_audit`, `mix hex.audit`, `sobelow`, lockfile, pinned tool binaries ([supply chain](/architecture/supply-chain.md)). |
-| T19 | A bug in the app's authorization | Defense in depth: the broker user can subscribe and cannot publish. The CONNECT has no Will message. This is a rule for every broker, not only the reference broker ([broker ingest](/features/broker-ingest.md)). The opt-in `anonymous = true` turns the subscribe-only control off; the app then logs an `INSECURE:` warning at each startup. |
+| T19 | A bug in the app's authorization | Defense in depth: the broker user can subscribe and cannot publish. The CONNECT has no Will message. This is a rule for every broker, not only the reference broker ([broker ingest](/features/broker-ingest.md)). The opt-in `anonymous = true` removes the subscribe-only control ([decision 0014](/decisions/0014-anonymous-broker-opt-in.md)). Then the app logs an `INSECURE:` warning at each startup. |
 | T20 | Display spoofing (bidi overrides, control characters in topic names) | The UI shows control and bidi characters as visible escapes ([web security](/features/web-security.md)). |
 
 ## Residual risks (we accept these)
@@ -70,11 +70,16 @@ x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7]
 - A broker that cannot deny publish for one user removes the T19 control. The deployment owner
   accepts this risk ([broker ingest](/features/broker-ingest.md)).
 - `anonymous = true` in `[broker]` removes the T19 subscribe-only control: the app has no
-  broker user of its own, and each anonymous client has the same rights. Controls: default
-  `false`; `username` or `mqtt_password` together with `anonymous = true` stops startup; one
-  `INSECURE:` warning (log event `broker_anonymous`, level `:warning`) at each startup. The
-  deployment owner accepts this risk in writing ([broker ingest](/features/broker-ingest.md),
-  "Anonymous broker access (opt-in)").
+  broker user of its own, and each anonymous client has the same rights. Each client that
+  reaches the broker can also connect with the `client_id` of the app. Then the broker
+  disconnects the app (client ID takeover). An A3 can keep the ingest down with a reconnect
+  loop (availability). Controls: default `false`; `username` or `mqtt_password` together with
+  `anonymous = true` stops startup; one `INSECURE:` warning (log event `broker_anonymous`,
+  level `:warning`) at each startup; no shipped example sets `anonymous = true`. Recommended:
+  the broker denies publish for all anonymous clients (a partial T19 control), and the
+  deployment sets a `client_id` that is not easy to guess. The deployment owner accepts this
+  risk in writing ([broker ingest](/features/broker-ingest.md), "Anonymous broker access
+  (opt-in)", [decision 0014](/decisions/0014-anonymous-broker-opt-in.md)).
 - One replica: a pod restart ends all sessions and clears all history.
 - The release start scripts need `/bin/sh`, so the image is not shell-free ([deployment](/architecture/deployment.md)).
 - LiveView's client patches the DOM with HTML from the server. So we cannot use
