@@ -23,11 +23,13 @@ The provider must:
 
 1. Publish an OpenID Provider Configuration document at `<issuer>/.well-known/openid-configuration`
    over `https://`. The app gets all endpoints from this document (discovery). The app has no
-   hard-coded endpoint path.
+   hard-coded endpoint path. The only exception is `insecure_http_issuer` (test and development
+   only, see "Test and development exception: http issuer").
 2. Put an `issuer` value in the discovery document that is equal to the configured `issuer`
    (exact string match). If it is not equal, startup fails (fail closed, T13 mix-up).
 3. Support the Authorization Code flow with PKCE `S256`.
-4. Support a confidential client with `client_secret_basic` or `client_secret_post`.
+4. Support a confidential client with `client_secret_basic` or `client_secret_post`. The app
+   selects the method from discovery (see "Token endpoint authentication").
 5. Sign ID tokens with RS256, PS256 or ES256, and publish the keys at `jwks_uri`.
 6. Accept one exact redirect URI: `https://<host>/auth/callback`. No wildcards.
 7. Send the group claim (see `groups_claim`) in the ID token or in the userinfo response.
@@ -47,13 +49,51 @@ An unknown key stops startup (fail closed).
 
 | Key | Default | Rule |
 |---|---|---|
-| `issuer` | (required) | `https://` URL. An `http://` issuer stops startup. |
+| `issuer` | (required) | `https://` URL. An `http://` issuer stops startup, except when `insecure_http_issuer = true`. |
 | `client_id` | (required) | The ID token `aud` must contain this value. `azp`, when present, must be equal to it. |
 | `client_secret_file` | (required) | Path of the mounted secret file. The secret is not in the config file. |
 | `scopes` | `["openid"]` | `openid` must be in the list. Some providers need one more scope to send the group claim (for example `groups` or `profile`). |
 | `groups_claim` | `"groups"` | Name of the top-level claim that holds the groups. Any string, also a namespaced claim name such as `https://example.org/groups`. |
 | `groups_source` | `"id_token"` | `"id_token"` or `"userinfo"`. The place where the app reads `groups_claim`. |
 | `logout` | `"auto"` | `"auto"`: RP-initiated logout if discovery has `end_session_endpoint`, else local logout. `"local"`: always local logout. |
+| `insecure_http_issuer` | `false` | Boolean. **Unsafe for production. Test and development only.** `true` lets the app use an `http://` issuer. See "Test and development exception: http issuer". |
+
+There is no config key for the token endpoint authentication method. The app selects it from
+discovery (see "Token endpoint authentication").
+
+## Test and development exception: http issuer
+
+Owner decision 2026-12-08 (ml-6rc.1.1, option B). The reference setup (`make integration`) and
+the beta Docker Compose file run Keycloak with no TLS. For these setups only, the app has one
+written exception to the `https://` rule.
+
+- The key `insecure_http_issuer` is `false` by default. Only an explicit `true` in the config
+  file turns the exception on. No environment variable, default or build flag turns it on.
+- When the key is `true`, the app accepts an `http://` issuer. It also accepts the `http://`
+  endpoints in the discovery document of this issuer. All other checks do not change (discovery
+  `issuer` match, signature, `alg`, `iss`, `aud`, `azp`, `exp`, `iat`, `nonce`, PKCE, `state`).
+- When the key is `true`, the app logs a warning at each startup, at level `:error`, before it
+  accepts requests. The warning text starts with `INSECURE:` and says that OIDC traffic has no
+  TLS, that an attacker on the network can read or change tokens, and that the setting is unsafe
+  for production. The app logs this warning also when the issuer is `https://`.
+- The README BETA notice names `insecure_http_issuer` and says that it is unsafe for
+  production.
+- The Docker Compose file of the beta and the `make integration` setup are the only files in
+  this repository that set `insecure_http_issuer = true`. Production config examples
+  never set it.
+
+Follow-up ml-627.1 (before M8 passes) replaces this exception: a local CA in Docker Compose and
+a Keycloak certificate that the app trusts. Then the key is removed.
+
+## Token endpoint authentication
+
+The app reads `token_endpoint_auth_methods_supported` from discovery and selects the method:
+
+1. If the list contains `client_secret_basic`, or if the list is not in the document, use
+   `client_secret_basic`. (OpenID Connect Discovery 1.0 gives `client_secret_basic` as the
+   default when the list is not there.)
+2. Else, if the list contains `client_secret_post`, use `client_secret_post`.
+3. Else, startup fails (fail closed). The log names the methods that the provider supports.
 
 ## Group claim values
 
@@ -61,9 +101,9 @@ An unknown key stops startup (fail closed).
 - Any other value (a number, a map, a list with a non-string item) gives no groups. The result
   is no role, then a 403 page (fail closed).
 - If the claim is missing, the user has no groups. The result is a 403 page.
-- The app compares group values with the `groups` of each role: exact, byte-for-byte and
-  case-sensitive ([authorization](/features/authorization.md)). The app does not change the
-  values. Thus the role config must use the same format as the provider. Examples:
+- The app compares group values with the `groups` of each role: exact and case-sensitive
+  ([authorization](/features/authorization.md)). The app does not change the values. Because
+  of this, the role config must use the same format as the provider. Examples:
   - Keycloak with "full group path" on: `/mqtt-lens/dev`.
   - Entra ID: group object IDs (GUIDs), for example `00000000-0000-0000-0000-000000000001`.
   - Other providers: plain group names, for example `mqtt-lens-dev`.
@@ -72,8 +112,8 @@ An unknown key stops startup (fail closed).
 
 When an Entra ID user is in too many groups, Entra ID does not put the `groups` claim in the
 token. It puts an overage reference (`_claim_names`, `_claim_sources`) in its place. The app
-does not follow this reference and does not call Microsoft Graph. Thus this user has no groups
-and gets a 403 page (fail closed).
+does not follow this reference and does not call Microsoft Graph. Because of this, this user
+has no groups and gets a 403 page (fail closed).
 
 Ways to prevent this (deployment choice):
 
@@ -105,6 +145,10 @@ Ways to prevent this (deployment choice):
        (back channel, TLS with certificate checks, 10 s timeout). The userinfo `sub` must be
        equal to the ID token `sub`. If not, or if the call fails, return the 403 page and log
        `login_failed`. Read `groups_claim` from the userinfo response.
+     - The app accepts only a JSON userinfo response (`Content-Type: application/json`). A
+       signed or encrypted userinfo response (`application/jwt`) or any other content type
+       gives the 403 page and the log event `login_failed` (fail closed). The provider must
+       send JSON userinfo when `groups_source = "userinfo"`.
    - Map the groups to roles ([authorization](/features/authorization.md)). **No role → 403 page, no session.**
    - Make a new session ([sessions](/features/sessions.md)) and redirect to `/`.
    - Keep only `sub`, `email`, `name`, roles and the `id_token` (for logout).
@@ -142,6 +186,17 @@ The client settings:
    passes. Owner decision is necessary.
 4. **Other providers not tested.** Only Keycloak runs in CI. The provider requirements are the
    contract for other providers. The beta README says "Tested with EMQX and Keycloak".
+5. **The http issuer exception is temporary (concern).** `insecure_http_issuer` lets OIDC
+   traffic go with no TLS. An operator can set it in production by mistake. The controls are the
+   default `false`, the `INSECURE:` warning at each startup and the BETA notice. Follow-up
+   ml-627.1 removes the exception before the M8 security review passes. It adds a local CA to the
+   Docker Compose file, a Keycloak certificate and a config key for the trusted CA.
+6. **Redirect URI and cookie on the local beta (open question).** The exception covers only the
+   issuer. Rule 6 (`https://<host>/auth/callback`) and the `__Host-` cookies (Secure) do not
+   change. Most browsers treat `http://localhost` as a secure context, but not all browsers
+   accept a Secure cookie on it. Open: does the beta Compose file serve the app over `https://`,
+   or does it use `http://localhost`? Owner decision is necessary. ml-627.1 can solve this with
+   the same local CA.
 
 # Citations
 

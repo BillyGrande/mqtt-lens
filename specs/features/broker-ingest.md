@@ -31,8 +31,9 @@ broker-specific code. EMQX is the reference and test broker
 
 - One `emqtt` client under the supervisor. Client ID `mqtt-lens-<pod-name>`. Clean session
   (MQTT 3.1.1) or clean start (MQTT 5.0).
-- `protocol_version` in the config: `5` (default) or `"3.1.1"`.
-- The broker has authentication on for this user. A dedicated listener is recommended.
+- `protocol_version` in the config is a string: `"5.0"` (default) or `"3.1.1"`. Any other
+  value (also the integer `5`) stops startup (fail closed).
+- The broker has authentication on for this user. We recommend a dedicated listener.
 - TLS to the broker is optional inside the cluster. It is required for a broker outside the
   cluster, with `verify: :verify_peer` and hostname checks.
 - The password is read from a file (a mounted Kubernetes Secret). It is not in an env var or a log.
