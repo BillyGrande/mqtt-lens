@@ -5,9 +5,10 @@ description: Goals, non-goals, request path and technology stack of mqtt-lens.
 status: draft
 tags: [architecture, overview]
 generated:
-  by: claude-sonnet-5-5
-  at: 2026-11-24T10:25:00Z
+  by: claude-opus-5-5
+  at: 2026-12-08T09:00:00Z
 x-mqttlens-source: docs/DESIGN.md §1, §3
+x-mqttlens-beads: [ml-6rc.1]
 ---
 
 # Overview
@@ -17,30 +18,37 @@ Status: DRAFT v3 for review (2026-11-24). Elixir + Phoenix LiveView. No implemen
 How we build it: [development process](/process/overview.md).
 
 mqtt-lens is a web UI to look at MQTT topics and messages, like AKHQ for Kafka.
-It runs in Kubernetes. Users log in with OIDC. The reference setup is Keycloak, which
-brokers a corporate IdP (for example Entra ID).
+It runs in Kubernetes (the v0.1 beta runs with Docker Compose). Users log in with OIDC.
+**mqtt-lens is broker-agnostic and OIDC-provider-agnostic.** It needs only standard MQTT 3.1.1
+or 5.0 ([broker ingest](/features/broker-ingest.md)) and a standard OIDC provider
+([OIDC login](/features/oidc-login.md), "Provider requirements").
+The reference and test setup is EMQX and Keycloak. Keycloak can broker a corporate IdP
+(for example Entra ID) ([decision 0013](/decisions/0013-broker-and-provider-agnostic.md)).
 **It is exposed to the public internet with no IP allow-list. Security is the first design goal.**
 
 **This is a personal, generic open project.** The repository contains no employer names,
 hostnames, IP addresses, realm names or other deployment details. A deployment keeps its
-own values (OIDC issuer, realm, groups, broker host) in its own deployment repository.
+own values (OIDC issuer, client, groups, broker host) in its own deployment repository.
 
 # Goals and non-goals
 
 ## MVP goals
 
-1. OIDC login (Authorization Code + PKCE) against Keycloak.
+1. OIDC login (Authorization Code + PKCE) against any OIDC provider that meets the provider requirements.
 2. Role-based visibility: a user sees only the topics that their groups allow.
 3. Topic tree with message counts, last message, and a short history per topic.
 4. Live updates of new messages for the selected subtree.
 5. Payload view as text, pretty JSON, or hex.
-6. One broker for each deployment.
-7. **Read-only.** The MVP has no publish feature. There is no publish code in the release.
+6. One broker for each deployment. Any MQTT 3.1.1 or 5.0 broker that meets the broker requirements.
+7. **Read-only.** The MVP and the v0.1 beta have no publish feature. There is no publish code in the release.
+   The role format is ready for publish later ([authorization](/features/authorization.md)).
 8. Container image (amd64 + arm64), Kubernetes manifests, health and metrics endpoints.
 
 ## Not in the MVP (later stages)
 
-- Publish (stage 2: role check, audit log, broker ACL).
+- Publish (stage 2, after the beta): `publish` role key, a second MQTT connection with a second
+  broker user and a narrow publish ACL, an audit log, and its own threat-model pass
+  ([decision 0013](/decisions/0013-broker-and-provider-agnostic.md)).
 - More than one broker (stage 3).
 - Search in history, export, payload decoders.
 - High availability (more than one replica, Erlang clustering).
@@ -48,8 +56,11 @@ own values (OIDC issuer, realm, groups, broker host) in its own deployment repos
 
 ## Non-goals
 
-- Broker administration (clients, listeners, rules). Use the EMQX dashboard for this.
+- Broker administration (clients, listeners, rules). Use the admin tool of the broker for this
+  (for example the EMQX dashboard).
 - Long-term message storage. Use Kafka or a database for this.
+- Broker-specific or provider-specific features: no broker HTTP API, no `$SYS` parsing, no
+  provider admin API, no Microsoft Graph call.
 - User-defined broker connections. **The operator configures brokers. Users cannot
   enter a host.** (MQTT Explorer lets users enter a host. On a public service, that
   gives an attacker an SSRF path into the cluster network.)
@@ -94,3 +105,4 @@ The process tree below the pod is in [supervision tree](/architecture/supervisio
 1. [Threat model](/architecture/threat-model.md)
 2. [Supervision tree](/architecture/supervision-tree.md)
 3. [Development process](/process/overview.md)
+4. [Broker and provider agnostic, publish-ready roles](/decisions/0013-broker-and-provider-agnostic.md)

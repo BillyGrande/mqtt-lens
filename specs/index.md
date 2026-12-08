@@ -23,8 +23,8 @@ license: Apache-2.0
 ## Features
 
 - [Authorization](/features/authorization.md): Role model, server-side checks and the LiveView event rule.
-- [Broker ingest](/features/broker-ingest.md): Broker connection and subscriptions.
-- [OIDC login](/features/oidc-login.md): Keycloak client settings and the Authorization Code + PKCE login flow.
+- [Broker ingest](/features/broker-ingest.md): Broker-neutral MQTT connection, the subscribe-only broker user, and subscriptions.
+- [OIDC login](/features/oidc-login.md): Provider requirements, OIDC config values and the Authorization Code + PKCE login flow for any OIDC provider.
 - [Routes and LiveViews](/features/routes.md): Route table, authentication per route, and the live_session rule.
 - [Sessions and socket lifetime](/features/sessions.md): Server-side sessions, cookie settings, timeouts and socket lifetime.
 - [Web security](/features/web-security.md): Response headers, rendering of untrusted content, cross-site protection, request limits and errors.
@@ -40,9 +40,10 @@ license: Apache-2.0
 - [beads, OKF and orchestrator process](/decisions/0007-beads-okf-orchestrator-process.md): Agents work through beads issues, OKF specs and an orchestrator that never writes code.
 - [beads server mode and private remote](/decisions/0008-beads-server-mode-private-remote.md): beads runs in server mode with telemetry off, and syncs to a separate private repository.
 - [Toolchain versions](/decisions/0009-toolchain-versions.md): The toolchain versions come from Spike S0.
-- [OIDC provider is a deployment value](/decisions/0010-oidc-provider-deployment-value.md): The first OIDC provider is a Keycloak realm that brokers Entra ID. Realm, groups and host are deployment values.
-- [Reference broker EMQX 6.2.2](/decisions/0011-reference-broker-emqx.md): EMQX 6.2.2 is the first and reference broker.
+- [OIDC provider is a deployment value](/decisions/0010-oidc-provider-deployment-value.md): The OIDC provider, its issuer, client, group claim and groups are deployment values. Keycloak is the reference provider.
+- [Reference broker EMQX 6.2.2](/decisions/0011-reference-broker-emqx.md): EMQX 6.2.2 is the reference and test broker. It is not a requirement.
 - [Merge on the owner's word](/decisions/0012-merge-on-owner-word.md): The main session or the orchestrator runs the rebase merge only on the owner's word for each PR or batch. Role agents never merge.
+- [Broker and provider agnostic, publish-ready roles](/decisions/0013-broker-and-provider-agnostic.md): The app needs only standard MQTT and standard OIDC. EMQX and Keycloak stay the reference and test setup. The role format is ready for publish after the beta.
 
 ## Development process
 
