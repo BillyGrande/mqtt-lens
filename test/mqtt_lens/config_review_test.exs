@@ -50,6 +50,14 @@ defmodule MqttLens.ConfigReviewTest do
   issuer = "https://id.example.org/realms/lens"
   """
 
+  # A valid [broker] table (same values as test/support/image/mqtt-lens.toml).
+  # Prod config/runtime.exs requires it (ml-mna.2, Round 4: test data only).
+  @broker_toml """
+  [broker]
+  host = "broker.test"
+  username = "mqtt-lens"
+  """
+
   defp valid_settings do
     %{
       "public_host" => "lens.example.org",
@@ -65,7 +73,8 @@ defmodule MqttLens.ConfigReviewTest do
     %{
       "secret_key_base" => @secret_key_base,
       "signing_salt" => @signing_salt,
-      "encryption_salt" => @encryption_salt
+      "encryption_salt" => @encryption_salt,
+      "mqtt_password" => "mqtt-password-example"
     }
     |> Map.merge(overrides)
     |> Enum.each(fn {name, content} -> File.write!(Path.join(secrets_dir, name), content) end)
@@ -169,7 +178,7 @@ defmodule MqttLens.ConfigReviewTest do
           ~s(issuer = "https://kc.example;script-src *")
         )
 
-      config_path = write_toml(dir, toml)
+      config_path = write_toml(dir, toml <> "\n" <> @broker_toml)
 
       assert_raise MqttLens.Config.Error, fn ->
         read_prod_runtime(config_path, write_secrets(dir))
@@ -273,7 +282,11 @@ defmodule MqttLens.ConfigReviewTest do
 
     test "prod runtime.exs with a duplicate key stops with MqttLens.Config.Error",
          %{tmp_dir: dir} do
-      config_path = write_toml(dir, @valid_toml <> ~s(issuer = "https://b.example/realms/x"\n))
+      config_path =
+        write_toml(
+          dir,
+          @valid_toml <> ~s(issuer = "https://b.example/realms/x"\n) <> "\n" <> @broker_toml
+        )
 
       assert_raise MqttLens.Config.Error, fn ->
         read_prod_runtime(config_path, write_secrets(dir))
@@ -283,7 +296,12 @@ defmodule MqttLens.ConfigReviewTest do
 
   describe "ml-1a7.2.4: prod runtime.exs uses the checked config" do
     test "the Endpoint gets the exact check_origin list and the secrets", %{tmp_dir: dir} do
-      config = read_prod_runtime(write_toml(dir, @valid_toml), write_secrets(dir))
+      config =
+        read_prod_runtime(
+          write_toml(dir, @valid_toml <> "\n" <> @broker_toml),
+          write_secrets(dir)
+        )
+
       endpoint = endpoint_config(config)
 
       assert endpoint[:check_origin] == [
@@ -319,7 +337,7 @@ defmodule MqttLens.ConfigReviewTest do
     test "differs from the session signing and encryption salts", %{tmp_dir: dir} do
       endpoint =
         dir
-        |> write_toml(@valid_toml)
+        |> write_toml(@valid_toml <> "\n" <> @broker_toml)
         |> read_prod_runtime(write_secrets(dir))
         |> endpoint_config()
 
@@ -332,7 +350,7 @@ defmodule MqttLens.ConfigReviewTest do
     end
 
     test "comes from the secret files, not from a literal", %{tmp_dir: dir} do
-      config_path = write_toml(dir, @valid_toml)
+      config_path = write_toml(dir, @valid_toml <> "\n" <> @broker_toml)
 
       salt_for = fn signing_salt ->
         sub = Path.join(dir, signing_salt)
