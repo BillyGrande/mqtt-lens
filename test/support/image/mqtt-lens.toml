@@ -1,0 +1,6 @@
+# Test fixture for the real-image test. Not a real config.
+public_host = "mqtt-lens.test"
+check_origin = ["https://mqtt-lens.test"]
+
+[oidc]
+issuer = "https://idp.test/realms/test"
