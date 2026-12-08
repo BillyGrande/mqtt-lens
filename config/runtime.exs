@@ -54,6 +54,7 @@ if config_env() == :prod do
     |> then(&MqttLens.Config.load!(settings, &1))
 
   config :mqtt_lens, :oidc_origin, app_config.issuer_origin
+  config :mqtt_lens, :roles, app_config.roles
 
   config :mqtt_lens, MqttLensWeb.Endpoint,
     url: [host: app_config.public_host, port: 443, scheme: "https"],
