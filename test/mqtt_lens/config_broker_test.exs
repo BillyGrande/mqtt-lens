@@ -11,18 +11,28 @@ defmodule MqttLens.ConfigBrokerTest do
     * `MqttLens.Config.Broker.load!(settings, secrets_dir)` takes the full
       parsed settings (string keys, the `"broker"` key holds the table) and the
       secrets directory. It returns a map or struct with the atom keys `host`,
-      `port`, `tls`, `ca_file`, `username`, `password`, `protocol_version`,
-      `client_id` and `subscribe_roots`.
+      `port`, `tls`, `ca_file`, `anonymous`, `username`, `password`,
+      `protocol_version`, `client_id` and `subscribe_roots`.
     * `password` is a 0-arity function that returns the trimmed content of the
       file `mqtt_password` (emqtt accepts a function for `password`). Thus
       neither `inspect/1` nor the Erlang `~p` format shows the password.
     * Defaults: `port` 1883 (8883 with `tls = true`), `tls` false, `ca_file`
-      nil, `protocol_version` "5.0", `subscribe_roots` ["#"], `client_id`
-      "mqtt-lens-" + HOSTNAME (other characters become "-", cut to 64 bytes).
+      nil, `anonymous` false, `protocol_version` "5.0", `subscribe_roots`
+      ["#"], `client_id` "mqtt-lens-" + HOSTNAME (other characters become "-",
+      cut to 64 bytes).
+    * `anonymous = true` (opt-in, ml-mna.7, decision 0014): `username` must not
+      be in the table, and no entry named `mqtt_password` may exist in the
+      secrets directory (`File.lstat/1` does not return `{:error, :enoent}`).
+      Then `username` and `password` are nil. With `anonymous` absent or false,
+      the entry must be a readable regular file (or a symlink to one).
+    * `MqttLens.Config.Broker.log_startup_warning/1` logs one fixed
+      `INSECURE:` warning with the metadata `event: :broker_anonymous` when
+      `anonymous` is true, and nothing when it is false.
     * On any problem it raises `MqttLens.Config.Error` with all errors in one
       message. The message names the bad key. It never contains the password.
     * `MqttLens.Config.load!/2` accepts `broker` and `limits` as top keys.
-    * Prod `config/runtime.exs` puts the result in `:mqtt_lens, :broker`.
+    * Prod `config/runtime.exs` puts the result in `:mqtt_lens, :broker`. It
+      stays fail closed (criterion 6a).
 
   Not async: some tests set the HOSTNAME env var and the prod runtime env vars.
   """
@@ -34,7 +44,18 @@ defmodule MqttLens.ConfigBrokerTest do
   alias MqttLens.Config
   alias MqttLens.Config.Broker
 
+  import ExUnit.CaptureLog
+
   @password "Pw-known-7f3a9c-broker-secret"
+
+  # Known config values for criterion 9f. None of them may be in the warning.
+  @log_host "anon-host-x7k2.example.org"
+  @log_username "anon-user-q9w3"
+  @log_client_id "anon-client-z5v8"
+  @log_root "anon-root-m4n6"
+
+  # Metadata that the Logger adds to each entry (not log_startup_warning/1).
+  @logger_meta_keys [:time, :pid, :gl, :mfa, :file, :line, :domain, :application]
 
   @project_root Path.expand("../..", __DIR__)
   @runtime_exs Path.join(@project_root, "config/runtime.exs")
@@ -54,6 +75,12 @@ defmodule MqttLens.ConfigBrokerTest do
   [broker]
   host = "broker.example.org"
   username = "mqtt-lens"
+  """
+
+  @anon_broker_toml """
+  [broker]
+  host = "broker.example.org"
+  anonymous = true
   """
 
   setup do
@@ -100,11 +127,21 @@ defmodule MqttLens.ConfigBrokerTest do
       assert config.port == 1883
       assert config.tls == false
       assert config.ca_file == nil
+      assert config.anonymous == false
       assert config.username == "mqtt-lens"
       assert config.protocol_version == "5.0"
       assert config.client_id == "mqtt-lens-lens-pod-0"
       assert config.subscribe_roots == ["#"]
       assert is_function(config.password, 0)
+      assert config.password.() == @password
+    end
+
+    test "anonymous = false is returned as false with username and password",
+         %{tmp_dir: dir} do
+      config = load(broker(%{"anonymous" => false}), dir)
+
+      assert config.anonymous == false
+      assert config.username == "mqtt-lens"
       assert config.password.() == @password
     end
 
@@ -390,7 +427,10 @@ defmodule MqttLens.ConfigBrokerTest do
             broker(%{"tls" => "yes", "ca_file" => "/x.pem"}),
             broker(%{"client_id" => "a.b", "subscribe_roots" => ["a/#/b"]}),
             broker(%{"password" => @password}),
-            broker(%{"username" => ""})
+            broker(%{"username" => ""}),
+            broker(%{"anonymous" => "yes"}),
+            anon_broker(),
+            anon_broker(%{"username" => "mqtt-lens"})
           ] do
         load_error(settings, dir)
       end
@@ -503,6 +543,7 @@ defmodule MqttLens.ConfigBrokerTest do
 
       assert broker.host == "broker.example.org"
       assert broker.port == 1883
+      assert broker.anonymous == false
       assert broker.username == "mqtt-lens"
       assert broker.password.() == @password
       refute inspect(config) =~ @password
@@ -524,5 +565,357 @@ defmodule MqttLens.ConfigBrokerTest do
       error = assert_raise Config.Error, fn -> read_prod_runtime(path, dir) end
       assert Exception.message(error) =~ "mqtt_password"
     end
+
+    # Criterion 6a: prod runtime.exs stays fail closed (anonymous absent or false).
+    for {label, extra} <- [
+          {"no anonymous key", ""},
+          {"anonymous = false", "anonymous = false\n"}
+        ],
+        {what, content} <- [
+          {"a missing", nil},
+          {"an empty", ""},
+          {"a whitespace-only", " \n\t \r\n"}
+        ] do
+      @extra extra
+      @content content
+
+      test "#{label}: #{what} mqtt_password stops prod startup with Config.Error",
+           %{tmp_dir: dir} do
+        path = write_prod_files(dir, @base_toml <> "\n" <> @broker_toml <> @extra)
+        if @content, do: write_password(dir, @content)
+
+        error = assert_raise Config.Error, fn -> read_prod_runtime(path, dir) end
+        assert Exception.message(error) =~ "mqtt_password"
+      end
+    end
+
+    test "anonymous = false with no username stops prod startup", %{tmp_dir: dir} do
+      toml = @base_toml <> "\n[broker]\nhost = \"broker.example.org\"\nanonymous = false\n"
+      path = write_prod_files(dir, toml)
+
+      error =
+        assert_raise Config.Error, fn -> read_prod_runtime(path, write_password(dir)) end
+
+      assert Exception.message(error) =~ "username"
+    end
+
+    # Criterion 9a: the opt-in starts with no username and no mqtt_password.
+    test "anonymous = true with no username and no mqtt_password starts", %{tmp_dir: dir} do
+      path = write_prod_files(dir, @base_toml <> "\n" <> @anon_broker_toml)
+      refute File.exists?(Path.join(dir, "mqtt_password"))
+
+      broker = path |> read_prod_runtime(dir) |> prod_broker()
+
+      assert broker.anonymous == true
+      assert broker.username == nil
+      assert broker.password == nil
+      assert broker.host == "broker.example.org"
+      assert broker.port == 1883
+    end
+
+    test "anonymous = true with an mqtt_password file stops prod startup", %{tmp_dir: dir} do
+      path = write_prod_files(dir, @base_toml <> "\n" <> @anon_broker_toml)
+
+      error =
+        assert_raise Config.Error, fn -> read_prod_runtime(path, write_password(dir)) end
+
+      message = Exception.message(error)
+      assert message =~ "mqtt_password"
+      refute message =~ @password
+    end
   end
+
+  describe "criterion 9a: anonymous = true with no username and no mqtt_password loads" do
+    test "anonymous true, username nil, password nil, other keys at their defaults",
+         %{tmp_dir: dir} do
+      config = Broker.load!(anon_broker(), dir)
+
+      assert config.anonymous == true
+      assert config.username == nil
+      assert config.password == nil
+      assert config.host == "broker.example.org"
+      assert config.port == 1883
+      assert config.tls == false
+      assert config.ca_file == nil
+      assert config.protocol_version == "5.0"
+      assert config.client_id == "mqtt-lens-lens-pod-0"
+      assert config.subscribe_roots == ["#"]
+    end
+
+    test "a missing secrets directory has no mqtt_password entry", %{tmp_dir: dir} do
+      config = Broker.load!(anon_broker(), Path.join(dir, "no-such-dir"))
+      assert config.anonymous == true
+      assert config.password == nil
+    end
+
+    test "the other keys are validated and returned as usual", %{tmp_dir: dir} do
+      config =
+        Broker.load!(
+          anon_broker(%{
+            "tls" => true,
+            "protocol_version" => "3.1.1",
+            "client_id" => "anon-Client_01",
+            "subscribe_roots" => ["telemetry/#"]
+          }),
+          dir
+        )
+
+      assert config.port == 8883
+      assert config.tls == true
+      assert config.protocol_version == "3.1.1"
+      assert config.client_id == "anon-Client_01"
+      assert config.subscribe_roots == ["telemetry/#"]
+    end
+
+    test "a bad other key still stops", %{tmp_dir: dir} do
+      assert load_error(anon_broker(%{"port" => 0}), dir) =~ "port"
+    end
+  end
+
+  describe "criterion 9b: anonymous = true with username stops" do
+    test "the error names username", %{tmp_dir: dir} do
+      assert load_error(anon_broker(%{"username" => "mqtt-lens"}), dir) =~ "username"
+    end
+
+    test "username and an mqtt_password file are both named in one message",
+         %{tmp_dir: dir} do
+      message = load_error(anon_broker(%{"username" => "mqtt-lens"}), write_password(dir))
+      assert message =~ "username"
+      assert message =~ "mqtt_password"
+    end
+  end
+
+  describe "criterion 9c: anonymous = true with an mqtt_password entry stops" do
+    test "a non-empty file; the message does not contain the content", %{tmp_dir: dir} do
+      message = load_error(anon_broker(), write_password(dir))
+      assert message =~ "mqtt_password"
+      refute message =~ @password
+    end
+
+    test "an empty file", %{tmp_dir: dir} do
+      assert load_error(anon_broker(), write_password(dir, "")) =~ "mqtt_password"
+    end
+
+    test "a whitespace-only file", %{tmp_dir: dir} do
+      assert load_error(anon_broker(), write_password(dir, " \n")) =~ "mqtt_password"
+    end
+
+    test "a directory", %{tmp_dir: dir} do
+      File.mkdir!(Path.join(dir, "mqtt_password"))
+      assert load_error(anon_broker(), dir) =~ "mqtt_password"
+    end
+
+    test "a broken symlink", %{tmp_dir: dir} do
+      File.ln_s!(Path.join(dir, "no-such-target"), Path.join(dir, "mqtt_password"))
+      assert load_error(anon_broker(), dir) =~ "mqtt_password"
+    end
+
+    test "a file that the app cannot read; the message does not contain the content",
+         %{tmp_dir: dir} do
+      unreadable_password(dir)
+      message = load_error(anon_broker(), dir)
+      assert message =~ "mqtt_password"
+      refute message =~ @password
+    end
+  end
+
+  describe "criterion 9d: anonymous that is not a boolean stops" do
+    for value <- ["true", 1, "yes"] do
+      @value value
+
+      test "anonymous = #{inspect(value)} names anonymous", %{tmp_dir: dir} do
+        assert error(broker(%{"anonymous" => @value}), dir) =~ "anonymous"
+      end
+    end
+
+    test "a non-boolean anonymous does not become an atom", %{tmp_dir: dir} do
+      value = "anon_#{System.unique_integer([:positive])}"
+      error(broker(%{"anonymous" => value}), dir)
+      assert_raise ArgumentError, fn -> String.to_existing_atom(value) end
+    end
+  end
+
+  # Criteria 2, 9e and 9g: with anonymous absent or false, username and a
+  # readable regular mqtt_password file are required (fail closed).
+  for {mode, extra} <- [
+        {"no anonymous key", %{}},
+        {"anonymous = false", %{"anonymous" => false}}
+      ] do
+    describe "criteria 2, 9e and 9g (#{mode}): fail closed" do
+      @extra extra
+
+      test "missing username stops", %{tmp_dir: dir} do
+        settings = %{"broker" => Map.merge(%{"host" => "broker.example.org"}, @extra)}
+        assert error(settings, dir) =~ "username"
+      end
+
+      test "a missing mqtt_password stops", %{tmp_dir: dir} do
+        assert load_error(broker(@extra), dir) =~ "mqtt_password"
+      end
+
+      test "an empty mqtt_password stops", %{tmp_dir: dir} do
+        assert load_error(broker(@extra), write_password(dir, "")) =~ "mqtt_password"
+      end
+
+      test "a whitespace-only mqtt_password stops", %{tmp_dir: dir} do
+        assert load_error(broker(@extra), write_password(dir, " \n\t \r\n")) =~
+                 "mqtt_password"
+      end
+
+      test "an mqtt_password that is a directory stops", %{tmp_dir: dir} do
+        File.mkdir!(Path.join(dir, "mqtt_password"))
+        assert load_error(broker(@extra), dir) =~ "mqtt_password"
+      end
+
+      test "an mqtt_password that is a broken symlink stops", %{tmp_dir: dir} do
+        File.ln_s!(Path.join(dir, "no-such-target"), Path.join(dir, "mqtt_password"))
+        assert load_error(broker(@extra), dir) =~ "mqtt_password"
+      end
+
+      test "an mqtt_password file that the app cannot read stops", %{tmp_dir: dir} do
+        unreadable_password(dir)
+        assert load_error(broker(@extra), dir) =~ "mqtt_password"
+      end
+
+      test "an mqtt_password symlink to a readable regular file is accepted",
+           %{tmp_dir: dir} do
+        target = Path.join(dir, "real_password")
+        File.write!(target, @password <> "\n")
+        File.ln_s!(target, Path.join(dir, "mqtt_password"))
+
+        config = Broker.load!(broker(@extra), dir)
+        assert config.anonymous == false
+        assert config.password.() == @password
+      end
+    end
+  end
+
+  describe "criterion 9f: log_startup_warning/1" do
+    setup :attach_log_probe
+
+    test "anonymous true logs one fixed :warning with no config value in text or metadata",
+         %{tmp_dir: dir} do
+      config =
+        anon_broker(%{
+          "host" => @log_host,
+          "client_id" => @log_client_id,
+          "subscribe_roots" => [@log_root <> "/#"]
+        })
+        |> Broker.load!(dir)
+        |> Map.put(:username, @log_username)
+        |> Map.put(:password, fn -> @password end)
+
+      log = capture_log(fn -> Broker.log_startup_warning(config) end)
+
+      assert [event] = probe_events()
+      assert event.level == :warning
+
+      text = event_text(event)
+      assert String.starts_with?(text, "INSECURE:")
+      assert text =~ "T19"
+      assert log =~ "INSECURE:"
+
+      assert event.meta[:event] == :broker_anonymous
+
+      added = event.meta |> Map.keys() |> Kernel.--(@logger_meta_keys) |> Enum.sort()
+      assert added == [:event]
+
+      values = Enum.map(event.meta, fn {_key, value} -> inspect(value, limit: :infinity) end)
+
+      for forbidden <- [@password, @log_host, @log_username, @log_client_id, @log_root] do
+        refute text =~ forbidden
+        refute log =~ forbidden
+        for value <- values, do: refute(value =~ forbidden)
+      end
+    end
+
+    test "the text is fixed: two configs give the same text", %{tmp_dir: dir} do
+      first = Broker.load!(anon_broker(%{"host" => "a.example.org"}), dir)
+
+      second =
+        Broker.load!(
+          anon_broker(%{"host" => "10.1.2.3", "client_id" => "other-id", "port" => 1884}),
+          dir
+        )
+
+      capture_log(fn ->
+        Broker.log_startup_warning(first)
+        Broker.log_startup_warning(second)
+      end)
+
+      assert [one, two] = probe_events()
+      assert event_text(one) == event_text(two)
+    end
+
+    test "anonymous false logs nothing", %{tmp_dir: dir} do
+      config = load(broker(), dir)
+      capture_log(fn -> Broker.log_startup_warning(config) end)
+      assert probe_events() == []
+    end
+
+    test "load!/2 logs nothing (anonymous true and false)", %{tmp_dir: dir} do
+      anon_dir = Path.join(dir, "anon")
+      File.mkdir!(anon_dir)
+
+      capture_log(fn ->
+        Broker.load!(anon_broker(), anon_dir)
+        load(broker(), dir)
+      end)
+
+      assert probe_events() == []
+    end
+  end
+
+  # Helpers for the anonymous opt-in and the log probe.
+
+  defp anon_broker(overrides \\ %{}) do
+    %{
+      "broker" => Map.merge(%{"host" => "broker.example.org", "anonymous" => true}, overrides)
+    }
+  end
+
+  defp unreadable_password(dir) do
+    path = Path.join(dir, "mqtt_password")
+    File.write!(path, @password <> "\n")
+    File.chmod!(path, 0o000)
+    # The test is only valid when the file is really unreadable (not root).
+    assert {:error, :eacces} = File.read(path)
+    path
+  end
+
+  defp prod_broker(config), do: config |> Keyword.fetch!(:mqtt_lens) |> Keyword.fetch!(:broker)
+
+  defp attach_log_probe(_context) do
+    # A fixed handler id: the module is not async, so one probe at a time.
+    id = :mqtt_lens_broker_log_probe
+    :logger.remove_handler(id)
+    :ok = :logger.add_handler(id, __MODULE__.LogProbe, %{config: %{pid: self()}})
+    on_exit(fn -> :logger.remove_handler(id) end)
+    :ok
+  end
+
+  # The log events of this test process only.
+  defp probe_events(acc \\ []) do
+    me = self()
+
+    receive do
+      {:log_probe, %{meta: %{pid: ^me}} = event} -> probe_events([event | acc])
+      {:log_probe, _other} -> probe_events(acc)
+    after
+      100 -> Enum.reverse(acc)
+    end
+  end
+
+  defp event_text(%{msg: {:string, chardata}}), do: IO.chardata_to_string(chardata)
+
+  defp event_text(%{msg: {:report, report}}), do: inspect(report, limit: :infinity)
+
+  defp event_text(%{msg: {format, args}}),
+    do: format |> :io_lib.format(args) |> IO.chardata_to_string()
+end
+
+defmodule MqttLens.ConfigBrokerTest.LogProbe do
+  @moduledoc false
+  # A :logger handler for the tests. It sends each log event to the test process.
+  def log(event, %{config: %{pid: pid}}), do: send(pid, {:log_probe, event})
 end
