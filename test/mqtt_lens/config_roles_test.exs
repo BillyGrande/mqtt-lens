@@ -37,6 +37,17 @@ defmodule MqttLens.ConfigRolesTest do
   issuer = "https://id.example.org/realms/lens"
   """
 
+  # A valid [broker] table (same values as test/support/image/mqtt-lens.toml),
+  # only for the prod runtime.exs tests (ml-mna.2, Round 4: test data only).
+  # [oidc] stays the last table of @base_toml.
+  @broker_toml """
+  [broker]
+  host = "broker.test"
+  username = "mqtt-lens"
+  """
+
+  @prod_base_toml @base_toml <> "\n" <> @broker_toml
+
   @two_roles """
   [[roles]]
   name   = "dev-read"
@@ -57,6 +68,7 @@ defmodule MqttLens.ConfigRolesTest do
     File.write!(Path.join(secrets_dir, "secret_key_base"), String.duplicate("k", 70))
     File.write!(Path.join(secrets_dir, "signing_salt"), "signing-salt-from-file")
     File.write!(Path.join(secrets_dir, "encryption_salt"), "encryption-salt-from-file")
+    File.write!(Path.join(secrets_dir, "mqtt_password"), "mqtt-password-example")
     secrets_dir
   end
 
@@ -390,25 +402,25 @@ defmodule MqttLens.ConfigRolesTest do
 
   describe "prod runtime.exs" do
     test "puts the role list in :mqtt_lens, :roles", %{tmp_dir: dir} do
-      path = write_toml(dir, @base_toml <> "\n" <> @two_roles)
+      path = write_toml(dir, @prod_base_toml <> "\n" <> @two_roles)
       config = read_prod_runtime(path, write_secrets(dir))
       roles = config |> Keyword.fetch!(:mqtt_lens) |> Keyword.fetch!(:roles)
       assert [%Role{name: "dev-read"}, %Role{name: "ops-read-all"}] = roles
     end
 
     test "with no roles the list is empty", %{tmp_dir: dir} do
-      path = write_toml(dir, @base_toml)
+      path = write_toml(dir, @prod_base_toml)
       config = read_prod_runtime(path, write_secrets(dir))
       assert config |> Keyword.fetch!(:mqtt_lens) |> Keyword.fetch!(:roles) == []
     end
 
     test "a bad role stops startup with Config.Error", %{tmp_dir: dir} do
-      path = write_toml(dir, @base_toml <> "\n" <> role_toml(%{"deny" => ~s(["a/#/b"])}))
+      path = write_toml(dir, @prod_base_toml <> "\n" <> role_toml(%{"deny" => ~s(["a/#/b"])}))
       assert_raise Config.Error, fn -> read_prod_runtime(path, write_secrets(dir)) end
     end
 
     test "a publish key stops startup with Config.Error", %{tmp_dir: dir} do
-      path = write_toml(dir, @base_toml <> "\n" <> role_toml(%{"publish" => ~s(["x/y"])}))
+      path = write_toml(dir, @prod_base_toml <> "\n" <> role_toml(%{"publish" => ~s(["x/y"])}))
       assert_raise Config.Error, fn -> read_prod_runtime(path, write_secrets(dir)) end
     end
   end
