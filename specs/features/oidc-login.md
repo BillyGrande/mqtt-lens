@@ -76,6 +76,11 @@ written exception to the `https://` rule.
   accepts requests. The warning text starts with `INSECURE:` and says that OIDC traffic has no
   TLS, that an attacker on the network can read or change tokens, and that the setting is unsafe
   for production. The app logs this warning also when the issuer is `https://`.
+- When the key is `true`, the CSP `form-action` has the `http://` origin of the issuer, and the
+  `http://` origins of `authorization_endpoint` and `end_session_endpoint` from discovery
+  ([Web security](/features/web-security.md)). Then the browser does not block the redirect to
+  the provider at login or at RP-initiated logout. When the key is `false`, `form-action` has
+  only `https://` origins.
 - The README BETA notice names `insecure_http_issuer` and says that it is unsafe for
   production.
 - The Docker Compose file of the beta and the `make integration` setup are the only files in

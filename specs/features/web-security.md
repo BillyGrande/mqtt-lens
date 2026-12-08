@@ -18,7 +18,7 @@ x-mqttlens-beads: [ml-6rc.1]
 ```
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self';
   img-src 'self' data:; connect-src 'self' wss://<host>; font-src 'self';
-  base-uri 'none'; form-action 'self' https://<issuer-host>; frame-ancestors 'none'
+  base-uri 'none'; form-action 'self' <issuer-scheme>://<issuer-host>; frame-ancestors 'none'
 Strict-Transport-Security: max-age=63072000; includeSubDomains
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
@@ -33,8 +33,13 @@ Cache-Control: public, max-age=31536000, immutable   (digested assets only)
   (A browser test checks that the console has no CSP violations.)
 - `<issuer-host>` is the host of the configured OIDC `issuer` ([OIDC login](/features/oidc-login.md)).
   It is not a fixed provider name. If discovery gives an `authorization_endpoint` or an
-  `end_session_endpoint` on another host, the app adds that `https://` origin to
-  `form-action` too. The app makes this list at startup from the checked discovery document.
+  `end_session_endpoint` on another origin, the app adds that origin to `form-action` too.
+  The app makes this list at startup from the checked discovery document.
+- `<issuer-scheme>` is `https`. It is `http` only when `insecure_http_issuer = true`
+  (see "Test and development exception: http issuer" in [OIDC login](/features/oidc-login.md)).
+  The same rule applies to the origins from discovery: the app adds an `http://` origin only
+  when `insecure_http_issuer = true`. When the key is `false`, `form-action` has no `http://`
+  origin.
 - `put_secure_browser_headers/2` with these values in the router pipeline.
   `OpsEndpoint` sends no HTML.
 
