@@ -6,7 +6,7 @@ status: draft
 tags: [mqtt, broker]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T11:30:00Z
+  at: 2026-12-08T10:55:00Z
 x-mqttlens-source: docs/DESIGN.md §7.1-7.2
 x-mqttlens-beads: [ml-6rc.1, ml-mna.1]
 ---
@@ -41,6 +41,12 @@ broker-specific code. EMQX is the reference and test broker
   subscribe that succeed, the backoff starts at 1 s again. The supervisor restarts the client
   on a crash.
 - Log events `broker_connected` and `broker_disconnected` (with the reason, no password).
+- Maximum packet size: with MQTT 5.0 the CONNECT packet has the property Maximum Packet Size =
+  `max_packet_bytes`. If the emqtt client has a frame size limit, the adapter sets it to
+  `max_packet_bytes` for both protocol versions. The rules and the numbers are in
+  [resource safety](/architecture/resource-safety.md), "Ingest byte bound".
+- The topic validation module is `MqttLens.Authz.Topic` (it exists). The ingest code uses it
+  and does not add a second topic module.
 
 ## Subscribe-only broker user (broker-neutral rule)
 
@@ -77,7 +83,7 @@ out of range stops startup (fail closed).
 | `username` | string | (required) | 1 to 256 bytes, valid UTF-8, no control characters. |
 | `protocol_version` | string | `"5.0"` | `"5.0"` or `"3.1.1"` (see "Broker connection"). |
 | `client_id` | string | see below | 1 to 64 bytes, only `A-Z a-z 0-9 _ -`. |
-| `subscribe_roots` | array of strings | `["#"]` | 1 to 32 entries. Each entry passes `Topic.validate_filter/1`. No duplicates. |
+| `subscribe_roots` | array of strings | `["#"]` | 1 to 32 entries. Each entry passes `MqttLens.Authz.Topic.validate_filter/1`. No duplicates. |
 
 - The MQTT password is the secret file `mqtt_password` in the secrets directory. It has the
   same rules as the other secret files: required, not empty after `String.trim/1`, never in a
@@ -109,12 +115,17 @@ fails a check is dropped and counted (telemetry, see
 
 1. Mailbox: if the `Broker` message queue is longer than `ingest_queue_max`, the `Broker`
    drops PUBLISH messages (reason `:queue_full`) until the queue is shorter than half of the
-   limit. It does not call the store for a dropped message.
+   limit. It does not call the store for a dropped message. The memory bound of the mailbox in
+   bytes is `ingest_queue_max × max_packet_bytes` ([resource safety](/architecture/resource-safety.md),
+   "Ingest byte bound").
 2. Topic length: more than `max_topic_bytes` gives reason `:topic_too_long`.
-3. Topic form: a topic that fails `Topic.validate_topic/1` (for example not UTF-8, NUL, a
+3. Topic form: a topic that fails `MqttLens.Authz.Topic.validate_topic/1` (for example not UTF-8, NUL, a
    wildcard character, empty) gives reason `:topic_invalid`.
 4. The `Broker` then calls `Store.put/1` and, if the store keeps the message,
-   `Dispatcher.push/2` ([supervision tree](/architecture/supervision-tree.md)).
+   `Dispatcher.push/2` ([supervision tree](/architecture/supervision-tree.md)). If the call
+   times out or the `Store` is not running, the `Broker` drops the message (reason
+   `:store_timeout` or `:store_down`) and does not crash (supervision tree, "Timeout and
+   restart behavior").
 
 The app keeps the topic, the payload, the retain flag and the QoS. It does not keep MQTT 5
 properties (user properties, content type, response topic). A retained message with an empty
@@ -143,6 +154,11 @@ EMQX 6.2.2 is the reference and test broker ([decision 0011](/decisions/0011-ref
 5. **Two replicas.** Two pods with the same `client_id` disconnect each other. The deployment
    has one replica ([deployment](/architecture/deployment.md)), and the default `client_id`
    contains the pod name.
+6. **Oversize packet with MQTT 3.1.1.** If the emqtt frame size limit is set, a packet above
+   `max_packet_bytes` gives a parse error and a disconnect. One big retained message can then
+   cause a reconnect loop (with backoff up to 60 s). If the limit is not set, the broker
+   listener max packet size is the only bound. Proposal: the README tells MQTT 3.1.1 users to
+   set the broker listener max packet size to `max_packet_bytes` or lower. Owner confirms.
 
 # Citations
 
