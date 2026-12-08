@@ -66,6 +66,8 @@ defmodule MqttLens.Authz.Role do
     end
   end
 
+  defp check_fields(_other), do: {:error, :not_a_role}
+
   defp check_keys(map) do
     if map |> Map.keys() |> Enum.sort() == @keys, do: :ok, else: {:error, :bad_keys}
   end
