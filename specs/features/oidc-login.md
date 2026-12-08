@@ -23,8 +23,15 @@ The provider must:
 
 1. Publish an OpenID Provider Configuration document at `<issuer>/.well-known/openid-configuration`
    over `https://`. The app gets all endpoints from this document (discovery). The app has no
-   hard-coded endpoint path. The only exception is `insecure_http_issuer` (test and development
-   only, see "Test and development exception: http issuer").
+   hard-coded endpoint path. Each endpoint URL in the document (`authorization_endpoint`,
+   `token_endpoint`, `userinfo_endpoint`, `jwks_uri`, `end_session_endpoint`) must start with
+   `https://`. If one endpoint URL does not start with `https://`, startup fails (fail closed,
+   T13). The only exception: `insecure_http_issuer = true` **and** the issuer is `http://` (test
+   and development only, see "Test and development exception: http issuer"). With an `https://`
+   issuer, an `http://` endpoint URL always stops startup, also when the key is `true`.
+   The app sends each request to the provider (discovery, JWKS from `jwks_uri`, token, userinfo)
+   over TLS with a certificate check and a host name check. The exception above is the only case
+   with no TLS.
 2. Put an `issuer` value in the discovery document that is equal to the configured `issuer`
    (exact string match). If it is not equal, startup fails (fail closed, T13 mix-up).
 3. Support the Authorization Code flow with PKCE `S256`.
@@ -33,6 +40,8 @@ The provider must:
 5. Sign ID tokens with RS256, PS256 or ES256, and publish the keys at `jwks_uri`.
 6. Accept one exact redirect URI: `https://<host>/auth/callback`. No wildcards.
 7. Send the group claim (see `groups_claim`) in the ID token or in the userinfo response.
+   Only the provider administrator can set the values of this claim (deployment requirement,
+   T13). The user cannot edit them.
 
 The provider can also:
 
@@ -53,7 +62,7 @@ An unknown key stops startup (fail closed).
 | `client_id` | (required) | The ID token `aud` must contain this value. `azp`, when present, must be equal to it. |
 | `client_secret_file` | (required) | Path of the mounted secret file. The secret is not in the config file. |
 | `scopes` | `["openid"]` | `openid` must be in the list. Some providers need one more scope to send the group claim (for example `groups` or `profile`). |
-| `groups_claim` | `"groups"` | Name of the top-level claim that holds the groups. Any string, also a namespaced claim name such as `https://example.org/groups`. |
+| `groups_claim` | `"groups"` | Name of the top-level claim that holds the groups. Any string, also a namespaced claim name such as `https://example.org/groups`. **Deployment requirement (T13):** the claim must be one that only the provider administrator can set, for example group membership or app roles. Never use a claim that the user can edit, for example a user profile attribute, `email`, `name` or `preferred_username`. With such a claim, a user can give a role to themself. |
 | `groups_source` | `"id_token"` | `"id_token"` or `"userinfo"`. The place where the app reads `groups_claim`. |
 | `logout` | `"auto"` | `"auto"`: RP-initiated logout if discovery has `end_session_endpoint`, else local logout. `"local"`: always local logout. |
 | `insecure_http_issuer` | `false` | Boolean. **Unsafe for production. Test and development only.** `true` lets the app use an `http://` issuer. See "Test and development exception: http issuer". |
@@ -69,9 +78,13 @@ written exception to the `https://` rule.
 
 - The key `insecure_http_issuer` is `false` by default. Only an explicit `true` in the config
   file turns the exception on. No environment variable, default or build flag turns it on.
-- When the key is `true`, the app accepts an `http://` issuer. It also accepts the `http://`
-  endpoints in the discovery document of this issuer. All other checks do not change (discovery
-  `issuer` match, signature, `alg`, `iss`, `aud`, `azp`, `exp`, `iat`, `nonce`, PKCE, `state`).
+- When the key is `true` and the issuer is `http://`, the app accepts the `http://` issuer. It
+  also accepts `http://` endpoint URLs in the discovery document of this issuer. All other checks
+  do not change (discovery `issuer` match, signature, `alg`, `iss`, `aud`, `azp`, `exp`, `iat`,
+  `nonce`, PKCE, `state`).
+- When the key is `true` and the issuer is `https://`, the key does not change the `https://`
+  rule. Each endpoint URL in the discovery document must be `https://`, else startup fails. All
+  provider requests use TLS with certificate and host name checks (Provider requirements, rule 1).
 - When the key is `true`, the app logs a warning at each startup, at level `:error`, before it
   accepts requests. The warning text starts with `INSECURE:` and says that OIDC traffic has no
   TLS, that an attacker on the network can read or change tokens, and that the setting is unsafe
@@ -137,9 +150,9 @@ Ways to prevent this (deployment choice):
 2. `GET /auth/callback?code&state`
    - Get the flow by cookie, then delete it (one use only).
    - Compare `state` with `Plug.Crypto.secure_compare/2`. If it does not match, return 400 and log `login_failed`.
-   - Exchange the code at the `token_endpoint` with `oidcc` (back channel, TLS with certificate checks, 10 s timeout).
+   - Exchange the code at the `token_endpoint` with `oidcc` (back channel, TLS with certificate and host name checks, 10 s timeout).
    - Check the ID token:
-     - signature with JWKS (cached by the oidcc provider worker; refreshed on an unknown `kid`, max 1 refresh per minute)
+     - signature with JWKS from `jwks_uri` (TLS with certificate and host name checks; cached by the oidcc provider worker; refreshed on an unknown `kid`, max 1 refresh per minute)
      - `alg` in {RS256, PS256, ES256}; never `none`, never HS*
      - `iss` = the configured issuer (exact match)
      - `aud` contains `client_id`; `azp` = `client_id` when present
@@ -148,7 +161,7 @@ Ways to prevent this (deployment choice):
    - Get the groups:
      - `groups_source = "id_token"`: read `groups_claim` from the checked ID token.
      - `groups_source = "userinfo"`: call `userinfo_endpoint` one time with the access token
-       (back channel, TLS with certificate checks, 10 s timeout). The userinfo `sub` must be
+       (back channel, TLS with certificate and host name checks, 10 s timeout). The userinfo `sub` must be
        equal to the ID token `sub`. If not, or if the call fails, return the 403 page and log
        `login_failed`. Read `groups_claim` from the userinfo response.
      - The app accepts only a JSON userinfo response (`Content-Type: application/json`). A
