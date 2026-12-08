@@ -5,9 +5,10 @@ description: Pod and release security, network policy, configuration and secrets
 status: draft
 tags: [deployment, kubernetes, security]
 generated:
-  by: claude-sonnet-5-5
-  at: 2026-11-24T10:19:47Z
+  by: claude-opus-5-5
+  at: 2026-12-08T09:10:00Z
 x-mqttlens-source: docs/DESIGN.md §8
+x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12]
 ---
 
 # Kubernetes
@@ -29,7 +30,12 @@ x-mqttlens-source: docs/DESIGN.md §8
 ## Network
 
 - Ingress NetworkPolicy: port 4000 from the Traefik namespace only; port 9090 from the monitoring namespace only.
-- Egress NetworkPolicy: DNS, the EMQX listener port, Keycloak. Nothing else (T14, T16).
+- Egress NetworkPolicy: DNS, the broker host and its MQTT listener port (from the config),
+  and the OIDC provider. Nothing else (T14, T16).
+  - The OIDC provider egress is the issuer origin: the scheme, the host and the port, as in
+    [web security](/features/web-security.md). It is not a fixed provider name.
+  - If discovery gives a back-channel endpoint (`token_endpoint`, `userinfo_endpoint`,
+    `jwks_uri`) on another origin, the egress also allows that origin (host and port).
 - HTTPRoute on the Traefik Gateway (HTTP and WebSocket). TLS certificate from cert-manager.
 - No IP allow-list (decision [D2](/decisions/0005-no-ip-allow-list.md)): the app is public from the first deployment. A Traefik
   rate-limit middleware is still recommended in front of `/auth/*`.
@@ -44,8 +50,22 @@ x-mqttlens-source: docs/DESIGN.md §8
 - `config/runtime.exs` reads the files. Startup fails (fail closed) on: a missing secret,
   an invalid filter, an `http://` issuer, a `check_origin` that is not an exact `https://` origin,
   or unknown config keys.
+- The `http://` issuer rule has one exception: `insecure_http_issuer = true` **and** an
+  `http://` issuer. This exception is for test and development only. Never use it in
+  production. A production config never sets the key. With an `https://` issuer, the key does
+  not change the `https://` rule. Details: "Test and development exception: http issuer" in
+  [OIDC login](/features/oidc-login.md).
+
+# Concerns and open questions
+
+1. **Egress to a host name.** A Kubernetes NetworkPolicy allows IP blocks, not host names. The
+   issuer host of a hosted OIDC provider can change its IP addresses. Open: does the deployment
+   use a CNI with DNS-based egress rules, or an egress proxy? This is a deployment choice.
 
 # Citations
 
 1. [Threat model](/architecture/threat-model.md)
 2. [No IP allow-list](/decisions/0005-no-ip-allow-list.md)
+3. [OIDC login](/features/oidc-login.md)
+4. [Web security](/features/web-security.md)
+5. [Broker and provider agnostic, publish-ready roles](/decisions/0013-broker-and-provider-agnostic.md)
