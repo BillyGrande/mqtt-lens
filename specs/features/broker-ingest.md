@@ -6,9 +6,9 @@ status: draft
 tags: [mqtt, broker]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T09:00:00Z
+  at: 2026-12-08T11:30:00Z
 x-mqttlens-source: docs/DESIGN.md §7.1-7.2
-x-mqttlens-beads: [ml-6rc.1]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1]
 ---
 
 # Broker requirements
@@ -29,7 +29,7 @@ broker-specific code. EMQX is the reference and test broker
 
 # Broker connection (T19)
 
-- One `emqtt` client under the supervisor. Client ID `mqtt-lens-<pod-name>`. Clean session
+- One `emqtt` client under the supervisor. Client ID from `client_id` (default `mqtt-lens-<host name>`, see "Configuration"). Clean session
   (MQTT 3.1.1) or clean start (MQTT 5.0).
 - `protocol_version` in the config is a string: `"5.0"` (default) or `"3.1.1"`. Any other
   value (also the integer `5`) stops startup (fail closed).
@@ -37,7 +37,10 @@ broker-specific code. EMQX is the reference and test broker
 - TLS to the broker is optional inside the cluster. It is required for a broker outside the
   cluster, with `verify: :verify_peer` and hostname checks.
 - The password is read from a file (a mounted Kubernetes Secret). It is not in an env var or a log.
-- Reconnect with exponential backoff and jitter (1 s → 60 s). The supervisor restarts the client on a crash.
+- Reconnect with exponential backoff and full jitter (1 s → 60 s). After a connect and a
+  subscribe that succeed, the backoff starts at 1 s again. The supervisor restarts the client
+  on a crash.
+- Log events `broker_connected` and `broker_disconnected` (with the reason, no password).
 
 ## Subscribe-only broker user (broker-neutral rule)
 
@@ -60,11 +63,64 @@ Publish after the beta does not change this rule. Publish uses a second connecti
 second broker user ([decision 0013](/decisions/0013-broker-and-provider-agnostic.md)). The read
 connection stays subscribe-only.
 
+# Configuration (`[broker]` table)
+
+The `[broker]` table of `mqtt-lens.toml` is required. An unknown key, a wrong type or a value
+out of range stops startup (fail closed).
+
+| Key | Type | Default | Rule |
+|---|---|---|---|
+| `host` | string | (required) | A host name or an IPv4 address (same pattern as `public_host`). |
+| `port` | integer | `1883`, or `8883` if `tls = true` | 1 to 65535. |
+| `tls` | boolean | `false` | `true`: TLS 1.2 or 1.3, `verify: :verify_peer`, SNI and hostname check against `host`. |
+| `ca_file` | string | (none) | Only with `tls = true`. A PEM file with the CA certificates. If it is not set, the app uses the system CA store (`:public_key.cacerts_get/0`). `ca_file` with `tls = false` stops startup. |
+| `username` | string | (required) | 1 to 256 bytes, valid UTF-8, no control characters. |
+| `protocol_version` | string | `"5.0"` | `"5.0"` or `"3.1.1"` (see "Broker connection"). |
+| `client_id` | string | see below | 1 to 64 bytes, only `A-Z a-z 0-9 _ -`. |
+| `subscribe_roots` | array of strings | `["#"]` | 1 to 32 entries. Each entry passes `Topic.validate_filter/1`. No duplicates. |
+
+- The MQTT password is the secret file `mqtt_password` in the secrets directory. It has the
+  same rules as the other secret files: required, not empty after `String.trim/1`, never in a
+  log or an `inspect/1` output.
+- Default `client_id`: `mqtt-lens-` and the host name. The host name comes from the env var
+  `HOSTNAME` (Kubernetes sets it to the pod name), else from `:inet.gethostname/0`. Each
+  character outside `A-Z a-z 0-9 _ -` becomes `-`. The result is cut to 64 bytes.
+- The broker config is validated in a module of its own (`MqttLens.Config.Broker`), not in
+  `MqttLens.Config.load!/2`. `MqttLens.Config` only accepts `broker` and `limits` as known top
+  keys. Thus the existing config tests do not change.
+
 # Subscriptions
 
 - `subscribe_roots` in the config (default `["#"]`), QoS 0.
-- `$SYS/#` only if the config asks for it. The `#` root does not get `$SYS` topics (MQTT rule).
+- `$SYS/#` only if the config asks for it: an entry `"$SYS/#"` in `subscribe_roots`. The `#`
+  root does not get `$SYS` topics (MQTT rule).
 - At startup, retained messages arrive with the subscription and fill the tree.
+- After each reconnect the app subscribes again (clean session). Retained messages arrive again.
+  The store keeps its data over a reconnect.
+- If the broker refuses one root (SUBACK reason code 0x80 or higher), the app logs
+  `broker_subscribe_denied` with the root (a config value) and keeps the other roots. If the
+  broker refuses all roots, the app disconnects and reconnects with backoff.
+
+# Ingest checks
+
+`MqttLens.Broker` does these checks for each PUBLISH, before the store sees it. A message that
+fails a check is dropped and counted (telemetry, see
+[resource safety](/architecture/resource-safety.md)). No check makes an atom from the data.
+
+1. Mailbox: if the `Broker` message queue is longer than `ingest_queue_max`, the `Broker`
+   drops PUBLISH messages (reason `:queue_full`) until the queue is shorter than half of the
+   limit. It does not call the store for a dropped message.
+2. Topic length: more than `max_topic_bytes` gives reason `:topic_too_long`.
+3. Topic form: a topic that fails `Topic.validate_topic/1` (for example not UTF-8, NUL, a
+   wildcard character, empty) gives reason `:topic_invalid`.
+4. The `Broker` then calls `Store.put/1` and, if the store keeps the message,
+   `Dispatcher.push/2` ([supervision tree](/architecture/supervision-tree.md)).
+
+The app keeps the topic, the payload, the retain flag and the QoS. It does not keep MQTT 5
+properties (user properties, content type, response topic). A retained message with an empty
+payload is stored as a message with an empty payload.
+
+No topic name and no payload goes into a log.
 
 # Reference setup: EMQX
 
@@ -78,8 +134,15 @@ EMQX 6.2.2 is the reference and test broker ([decision 0011](/decisions/0011-ref
    deployment owner must accept this risk in writing. Open: does the beta README say this?
 2. **Client certificate authentication.** Only username and password are in scope. Open: is
    MQTT client certificate (mTLS) authentication necessary after the beta?
-3. **MQTT 3.1.1 not tested.** CI tests only the reference broker. Open: does `make integration`
-   also test `protocol_version = "3.1.1"`?
+3. **MQTT 3.1.1 not tested.** CI tests only the reference broker. Proposal (ml-mna.1): the M5
+   integration task connects one time with `protocol_version = "3.1.1"` against the reference
+   broker. Owner confirms.
+4. **Client ID length.** MQTT 3.1.1 says that a broker must accept client IDs of 1 to 23
+   bytes. It can refuse longer IDs. The default `client_id` can be longer than 23 bytes.
+   Proposal: keep 64 bytes; a deployment with a strict broker sets `client_id`. Owner confirms.
+5. **Two replicas.** Two pods with the same `client_id` disconnect each other. The deployment
+   has one replica ([deployment](/architecture/deployment.md)), and the default `client_id`
+   contains the pod name.
 
 # Citations
 
@@ -87,3 +150,5 @@ EMQX 6.2.2 is the reference and test broker ([decision 0011](/decisions/0011-ref
 2. [emqtt without QUIC](/decisions/0004-emqtt-without-quic.md)
 3. [Reference broker EMQX](/decisions/0011-reference-broker-emqx.md)
 4. [Broker and provider agnostic, publish-ready roles](/decisions/0013-broker-and-provider-agnostic.md)
+5. [Supervision tree](/architecture/supervision-tree.md)
+6. [Authorization](/features/authorization.md)
