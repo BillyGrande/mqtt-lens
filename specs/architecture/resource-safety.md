@@ -6,7 +6,7 @@ status: draft
 tags: [resource-safety, beam, dos]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T10:55:00Z
+  at: 2026-12-08T14:20:00Z
 x-mqttlens-source: docs/DESIGN.md §7.3-7.5
 x-mqttlens-beads: [ml-mna.1]
 ---
@@ -89,9 +89,14 @@ is bounded in bytes as follows:
   broker does not send a bigger packet to the app (MQTT 5.0, 3.1.2.11.4). It drops the message
   for this client. Thus a message with a payload above about `max_payload_bytes` does not
   arrive. It is not stored and not cut.
-- MQTT 3.1.1 has no such property. If the emqtt client has a frame size limit, the adapter sets
-  it to `max_packet_bytes` for both versions. ml-mna.5 checks the emqtt option. Else the bound
-  for MQTT 3.1.1 is the max packet size of the broker listener, which the deployment sets.
+- MQTT 3.1.1 has no such property. The emqtt frame parser is the hard limit: the adapter puts
+  `:"Maximum-Packet-Size" => max_packet_bytes` (an atom key) into the emqtt `properties` option for both
+  versions. emqtt 1.16.2 sets the parser `max_size` from this value (`init_parse_state/1`) and
+  does not send properties with MQTT 3.1.1. A frame above `max_packet_bytes` gives
+  `frame_too_large` and a disconnect ([broker ingest](/features/broker-ingest.md), concern 6).
+  Thus no single packet in the `Broker` mailbox is bigger than `max_packet_bytes` plus its
+  fixed header (at most 5 bytes; emqtt compares the remaining length), for both versions. Without the option the parser limit is 268 435 455 bytes, and check 2 does not
+  hold.
 - The `Broker` drops PUBLISH messages when its queue is longer than `ingest_queue_max`
   ([broker ingest](/features/broker-ingest.md), "Ingest checks"). Thus the mailbox holds at most
   about `ingest_queue_max × max_packet_bytes` bytes. Startup check 2 keeps this at or below
@@ -141,6 +146,13 @@ The log event `store_limit` is rate-limited: at most one line per minute for eac
 
 - `:binary.copy/1` on every payload and topic that the store keeps. A slice of a large binary
   must not keep the full binary in memory.
+- `Dispatcher.push/2` copies the topic with `:binary.copy/1` in the caller process, before the
+  cast. The topic from emqtt is a sub-binary of the received packet (`emqtt_frame`
+  `parse_utf8_string/1`), and PubSub shares binaries with each subscriber, it does not copy
+  them. Without the copy each batch item keeps its full packet (up to `max_packet_bytes`) alive
+  in the `Dispatcher` and in each LiveView mailbox (for example 500 × 264 192 bytes, about
+  132 MB, for one batch). With the copy a batch holds only the topic bytes, and the memory of
+  the batches is not in `byte_budget`.
 - LiveView processes set `Process.flag(:max_heap_size, %{size: <~64 MiB>, kill: true, error_logger: true})`.
   A runaway process dies; the browser reconnects.
 - LiveView processes check `Process.info(self(), :message_queue_len)` when a batch arrives.
@@ -175,10 +187,17 @@ The log event `store_limit` is rate-limited: at most one line per minute for eac
    with 20 000 topics. Options for the owner: a larger `byte_budget` with a larger
    `ingest_queue_max`, or a smaller default `max_payload_bytes` (for example 64 KiB gives
    `max_packet_bytes = 67 584` and allows `ingest_queue_max` up to 3 971).
-5. **Big messages are not visible with MQTT 5.** A message with a packet above
-   `max_packet_bytes` does not arrive, so its topic does not show it. Proposal: accept for the
-   beta; the payload cut still applies to MQTT 3.1.1 and to packets near the limit. Owner
-   confirms.
+5. **Big messages are not visible.** With MQTT 5 a message with a packet above
+   `max_packet_bytes` does not arrive, so its topic does not show it. With MQTT 3.1.1 it gives a
+   disconnect ([broker ingest](/features/broker-ingest.md), concern 6). Proposal: accept for the
+   beta; the payload cut applies to packets near the limit. Owner confirms.
+
+# Memory tests
+
+The Broker tests (ml-mna.5) measure the full ingest path with a `Dispatcher` subscriber that
+does not read: after a flood of 256 KiB payloads, `:erlang.memory(:binary)` after garbage
+collection stays in the store budget plus the ingest bound, and each topic in the batches has
+`:binary.referenced_byte_size(t) == byte_size(t)`.
 
 # Store tests
 

@@ -6,7 +6,7 @@ status: draft
 tags: [architecture, otp]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T10:55:00Z
+  at: 2026-12-08T14:20:00Z
 x-mqttlens-source: docs/DESIGN.md §3
 x-mqttlens-beads: [ml-mna.1]
 ---
@@ -38,7 +38,8 @@ The request path above the supervisor is in [architecture overview](/architectur
    [broker ingest](/features/broker-ingest.md)).
 2. `Store` copies the binaries (`:binary.copy/1`, [resource safety](/architecture/resource-safety.md)),
    cuts the payload, writes the last value and the history entry, and applies the limits.
-3. `Dispatcher` adds `{topic, seq}` to the current batch. Every 250 ms it broadcasts the batch
+3. `Dispatcher.push/2` copies the topic (`:binary.copy/1`) and adds `{topic, seq}` to the
+   current batch. Every 250 ms it broadcasts the batch
    (max 500 messages; if more, it sends `:resync` instead).
 4. Each LiveView filters the batch with its compiled role matcher and its view filter.
    It updates the page with a LiveView stream (`phx-update="stream"`, with a `limit`).
@@ -83,6 +84,11 @@ start options, so tests can use small limits.
 ## Dispatcher
 
 - `MqttLens.Dispatcher` is a GenServer. `Dispatcher.push(topic, seq)` is a `GenServer.cast`.
+- `push/2` copies the topic with `:binary.copy/1` in the caller process, before the cast. This
+  is the one rule for the topic in a batch: the caller can give any binary (for example the
+  sub-binary from emqtt), and the cast message, the `Dispatcher` state and each broadcast batch
+  hold only a copy of the topic bytes ([resource safety](/architecture/resource-safety.md),
+  "Process limits"). `put/1` does not change: it returns `{:ok, seq}`.
 - It keeps the items of the current batch in order. Every `batch_interval_ms` it broadcasts on
   the `Phoenix.PubSub` topic `"mqtt_lens:messages"`:
   - `{:mqtt_lens, :batch, [{topic, seq}]}` with at most `batch_max` items, oldest first, or
@@ -110,7 +116,10 @@ M6 depends on these three rules.
 1. **`put/1` timeout.** The `Broker` catches the exit of `Store.put/1`. On `{:timeout, _}` it
    drops the message with reason `:store_timeout`. On `:noproc` (or another exit of the
    `Store`) it drops the message with reason `:store_down`. In both cases the `Broker` does not
-   crash and does not reconnect. A late reply does not stay in the `Broker` mailbox
+   crash and does not reconnect. The exit term contains the call message with the topic and
+   the payload (`{:timeout, {GenServer, :call, [pid, {:put, msg}, 1000]}}`). The `Broker` never
+   logs it, never puts it into telemetry and never raises or exits with it again. Only the
+   reason atom leaves the `catch`. A late reply does not stay in the `Broker` mailbox
    (`GenServer.call` uses a process alias, OTP 24 and later).
 2. **`Store` restart.** The ETS tables belong to the `Store` process, so a crash deletes all
    data. The ingest supervisor is `rest_for_one`: a `Store` crash restarts the `Dispatcher` and
@@ -119,6 +128,34 @@ M6 depends on these three rules.
 3. **Reads during a restart.** Reads never raise when a table is missing (see "Store"). `seq`
    stays unique over the restart, so a LiveView never mixes an old and a new entry with the
    same `seq`.
+
+## Crash reports (T17)
+
+A default GenServer crash report logs the last message, the state and the reason. For these
+processes they can contain topics, payloads and the broker password. Thus:
+
+- `Broker`, `Store` and `Dispatcher` implement `format_status/1` (OTP 25 and later). It returns
+  the status map with these changes:
+  - `state`: only counters and sizes (for example the number of topics, entries, bytes, batch
+    items, the connection state, the reconnect attempt). No topic, no payload, no password, no
+    broker config.
+  - `message`: the last message in a reduced form with no topic and no payload, for example
+    `{:put, %{topic_bytes: 12, payload_bytes: 2048}}` or `{:publish, %{topic_bytes: 12,
+    payload_bytes: 2048}}`. A message of an unknown shape becomes `:redacted`.
+  - `reason`: the exception module or the exit atom, and the stack trace with the arity in
+    place of the arguments (a `function_clause` error has the arguments in its top frame).
+    Other reason terms become `:redacted`.
+  - `log` (the `:sys` debug log): `[]`.
+  - `format_status/1` works for each state shape (also a state that is not the normal struct)
+    and never raises.
+- Elixir `Logger` keeps `handle_sasl_reports: false` (the default) in all envs. Thus the
+  supervisor reports (with the child start arguments, which contain the broker config) and the
+  `proc_lib` crash reports (with the mailbox) are not logged.
+- The password in the broker config is in a form that neither `inspect/1` nor the Erlang `~p`
+  format shows (for example a 0-arity function that returns it; emqtt accepts a function for
+  `password`).
+- The emqtt client process is not ours. Its log events and crash reports go through the log
+  filter in [observability](/architecture/observability.md).
 
 ## Start order
 

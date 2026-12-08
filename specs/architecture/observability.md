@@ -6,7 +6,7 @@ status: draft
 tags: [logging, metrics, audit]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T10:55:00Z
+  at: 2026-12-08T14:20:00Z
 x-mqttlens-source: docs/DESIGN.md §9
 x-mqttlens-beads: [ml-mna.1]
 ---
@@ -20,8 +20,30 @@ x-mqttlens-beads: [ml-mna.1]
   `broker_subscribe_denied` (root; a config value, see [broker ingest](/features/broker-ingest.md)), `store_limit`,
   `process_killed` (max heap).
 - `filter_parameters`: `code`, `state`, `token`, `id_token`, `password`, `secret`, `_csrf_token`.
-- Never logged: tokens, codes, cookies, session tokens, payloads, secrets.
+- Never logged: tokens, codes, cookies, session tokens, payloads, secrets. Topic names from
+  the broker are not logged either ([broker ingest](/features/broker-ingest.md)).
+- `broker_disconnected` logs only a reduced reason: a fixed atom and, if the broker sent one,
+  the MQTT reason code ([broker ingest](/features/broker-ingest.md), "Broker connection").
 - Prometheus metrics on :9090: messages received/dropped, topics, store bytes, LiveView sockets,
   logins by result, rate-limit hits, broker connection state, atom count, process count,
   VM memory. The ingest `:telemetry` event names are in
   [resource safety](/architecture/resource-safety.md), "Telemetry events".
+
+## Crash reports and library log events (T17)
+
+- `Broker`, `Store` and `Dispatcher` implement `format_status/1`, so their crash reports have
+  no topic, no payload and no password ([supervision tree](/architecture/supervision-tree.md),
+  "Crash reports").
+- `handle_sasl_reports` stays `false`, so supervisor reports and `proc_lib` crash reports are
+  not logged.
+- The MQTT client (emqtt) logs some events with packet bytes (for example `frame_parse_error`
+  with the key `data`, at level `error`). It has no `format_status`. Thus the application adds
+  a primary logger filter `MqttLens.LogFilter` when it starts (before the ingest supervisor).
+  For each log event with an `mfa` module whose name starts with `emqtt`, and for each OTP
+  error report (`gen_statem` terminate, `proc_lib` crash) of a process whose callback module
+  or initial call is such a module, the filter keeps only the level, the
+  event name (`msg`, a fixed string from the library code) and the `mfa`. It removes all other
+  keys (`data`, `reason`, `stacktrace`, `event`, the state, the last message). The filter
+  never raises; on an error it drops the event.
+- The filter never changes other log events. Its tests send events with a known topic, payload
+  and password and check the output.
