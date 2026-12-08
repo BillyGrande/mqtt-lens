@@ -20,7 +20,7 @@ defmodule MqttLens.Config do
     def exception(message) when is_binary(message), do: %__MODULE__{message: message}
   end
 
-  @top_keys ~w(public_host check_origin oidc roles)
+  @top_keys ~w(public_host check_origin oidc roles broker limits)
   @oidc_keys ~w(issuer)
   @secret_names ~w(secret_key_base signing_salt encryption_salt)
   @min_secret_key_base_bytes 64
