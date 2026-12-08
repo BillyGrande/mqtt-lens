@@ -35,8 +35,8 @@ deny   = []
 ```
 
 - `groups` holds the values of the provider's group claim, in the format that the provider
-  sends ([OIDC login](/features/oidc-login.md), "Group claim values"). Match is exact,
-  byte-for-byte and case-sensitive. The app does not know the provider.
+  sends ([OIDC login](/features/oidc-login.md), "Group claim values"). Match is exact
+  and case-sensitive. The app does not know the provider.
 
 - Deny by default. A topic is visible if at least one role allows it **and** no role of
   the user denies it.
@@ -58,7 +58,8 @@ Rules for the format, now and later:
 1. `allow` and `deny` mean **read** (subscribe-side visibility). Their meaning never changes.
    No key is renamed.
 2. `publish` is a reserved key. In the beta, `Role.new/1` rejects it with `{:error, :bad_keys}`
-   (the exact-keys rule), so startup fails. Thus an operator cannot think that publish works.
+   (the exact-keys rule), so startup fails. Because of this, an operator cannot think that
+   publish works.
 3. After the beta, `publish` becomes an optional key: a list of topic filters, default `[]`.
    A role file without `publish` stays valid and keeps its meaning. This is the reason that
    the change does not break.

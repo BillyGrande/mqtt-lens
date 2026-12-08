@@ -64,6 +64,9 @@ x-mqttlens-beads: [ml-6rc.1]
 - The OIDC provider (and the IdP behind it) is trusted. MFA is enforced there, not in this app.
 - A provider with no `end_session_endpoint` gets local logout only. The provider session stays
   active after logout from mqtt-lens ([OIDC login](/features/oidc-login.md)).
+- `insecure_http_issuer = true` (test and development only) removes TLS from OIDC traffic (T13).
+  Controls: default `false`, an `INSECURE:` warning at each startup, the BETA notice. Follow-up
+  ml-627.1 removes the exception before M8 passes ([OIDC login](/features/oidc-login.md)).
 - A broker that cannot deny publish for one user removes the T19 control. The deployment owner
   accepts this risk ([broker ingest](/features/broker-ingest.md)).
 - One replica: a pod restart ends all sessions and clears all history.

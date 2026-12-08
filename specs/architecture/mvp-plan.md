@@ -46,7 +46,11 @@ Rules for the beta:
 - The beta is broker-agnostic and OIDC-provider-agnostic, and its role format is ready for
   publish ([decision 0013](/decisions/0013-broker-and-provider-agnostic.md)). It has no publish code.
 - Tests run only against EMQX and Keycloak. The README says "Tested with EMQX and Keycloak".
-- The README has a BETA notice.
+- The README has a BETA notice. The notice names the config key `insecure_http_issuer` and says
+  that it is unsafe for production ([OIDC login](/features/oidc-login.md), "Test and development
+  exception: http issuer").
+- The beta Docker Compose file sets `insecure_http_issuer = true`, because its Keycloak has no
+  TLS. Follow-up ml-627.1 (before M8 passes) adds a local CA and removes the exception.
 - Review findings P2, P3 and nit go to M10. They do not block the beta.
 - The owner makes the tag (H5).
 - The beta is not a public deployment. Step 7 stays the hard gate before the first public route
