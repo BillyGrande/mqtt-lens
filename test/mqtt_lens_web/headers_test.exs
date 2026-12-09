@@ -247,3 +247,121 @@ defmodule MqttLensWeb.HeadersTest do
     |> post("/", body)
   end
 end
+
+defmodule MqttLensWeb.HeadersInsecureIssuerTest do
+  @moduledoc """
+  CSP form-action with the `insecure_http_issuer` key (ml-afc.1, criterion 6).
+
+  Specs: features/web-security.md (`<issuer-origin>`), features/oidc-login.md
+  "Test and development exception: http issuer".
+
+  The tests build the config with `MqttLens.Config.load!/2` and put the
+  checked values into the app env as prod `config/runtime.exs` does
+  (`:oidc_origin` and `:oidc_insecure_http_issuer`). Not async: the tests
+  change the app env, so no async test runs at the same time.
+  """
+  use MqttLensWeb.ConnCase, async: false
+
+  @moduletag :tmp_dir
+
+  alias MqttLens.Config
+
+  setup do
+    saved =
+      for key <- [:oidc_origin, :oidc_insecure_http_issuer], into: %{} do
+        {key, Application.fetch_env(:mqtt_lens, key)}
+      end
+
+    on_exit(fn ->
+      Enum.each(saved, fn
+        {key, {:ok, value}} -> Application.put_env(:mqtt_lens, key, value)
+        {key, :error} -> Application.delete_env(:mqtt_lens, key)
+      end)
+    end)
+
+    :ok
+  end
+
+  defp write_secrets(dir) do
+    File.write!(Path.join(dir, "secret_key_base"), String.duplicate("k", 64) <> "-headers")
+    File.write!(Path.join(dir, "signing_salt"), "signing-salt-headers")
+    File.write!(Path.join(dir, "encryption_salt"), "encryption-salt-headers")
+    dir
+  end
+
+  defp load(oidc, dir) do
+    Config.load!(
+      %{
+        "public_host" => "lens.example.org",
+        "check_origin" => ["https://lens.example.org"],
+        "oidc" => oidc
+      },
+      write_secrets(dir)
+    )
+  end
+
+  # Puts the checked config into the app env, as prod runtime.exs does.
+  defp apply_config(config) do
+    Application.put_env(:mqtt_lens, :oidc_origin, config.issuer_origin)
+    Application.put_env(:mqtt_lens, :oidc_insecure_http_issuer, config.insecure_http_issuer)
+  end
+
+  defp form_action(conn) do
+    conn = conn |> put_req_header("accept", "text/html") |> get(~p"/")
+    assert html_response(conn, 200)
+    assert [csp] = get_resp_header(conn, "content-security-policy")
+
+    csp
+    |> String.split(";")
+    |> Enum.map(&String.trim/1)
+    |> Enum.find_value(fn directive ->
+      case String.split(directive, ~r/\s+/) do
+        ["form-action" | sources] -> sources
+        _ -> nil
+      end
+    end)
+  end
+
+  test "the key true and an http issuer: form-action has the http origin with its port",
+       %{conn: conn, tmp_dir: dir} do
+    %{"issuer" => "http://localhost:8080/realms/example", "insecure_http_issuer" => true}
+    |> load(dir)
+    |> apply_config()
+
+    assert form_action(conn) == ["'self'", "http://localhost:8080"]
+  end
+
+  test "the key true and an http issuer on port 80: form-action has the origin with no port",
+       %{conn: conn, tmp_dir: dir} do
+    %{"issuer" => "http://idp.test:80/realms/example", "insecure_http_issuer" => true}
+    |> load(dir)
+    |> apply_config()
+
+    assert form_action(conn) == ["'self'", "http://idp.test"]
+  end
+
+  test "the key false: form-action has no http:// origin", %{conn: conn, tmp_dir: dir} do
+    %{"issuer" => "https://kc.example:8443/realms/example", "insecure_http_issuer" => false}
+    |> load(dir)
+    |> apply_config()
+
+    sources = form_action(conn)
+    assert sources == ["'self'", "https://kc.example:8443"]
+    refute Enum.any?(sources, &String.starts_with?(&1, "http://"))
+  end
+
+  test "the key absent (test config): form-action has no http:// origin", %{conn: conn} do
+    sources = form_action(conn)
+    assert ["'self'" | _] = sources
+    refute Enum.any?(sources, &String.starts_with?(&1, "http://"))
+  end
+
+  test "the key true and an https issuer: form-action has only the https origin",
+       %{conn: conn, tmp_dir: dir} do
+    %{"issuer" => "https://kc.example/realms/example", "insecure_http_issuer" => true}
+    |> load(dir)
+    |> apply_config()
+
+    assert form_action(conn) == ["'self'", "https://kc.example"]
+  end
+end
