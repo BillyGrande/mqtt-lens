@@ -52,6 +52,7 @@ if config_env() == :prod do
   app_config = MqttLens.Config.load!(settings, secrets_dir)
 
   config :mqtt_lens, :oidc_origin, app_config.issuer_origin
+  config :mqtt_lens, :oidc_insecure_http_issuer, app_config.insecure_http_issuer
   config :mqtt_lens, :roles, app_config.roles
   config :mqtt_lens, :broker, MqttLens.Config.Broker.load!(settings, secrets_dir)
   config :mqtt_lens, :limits, MqttLens.Config.Limits.load!(settings)
