@@ -6,9 +6,9 @@ status: draft
 tags: [web-security, csp, xss]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-09T13:34:00Z
+  at: 2026-12-09T16:01:10Z
 x-mqttlens-source: docs/DESIGN.md §6
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12]
 ---
 
 # Web security
@@ -74,13 +74,21 @@ that is not on our origin.
 - `protect_from_forgery` on all browser routes. `DELETE /auth/logout` needs the CSRF token.
 - LiveView socket: `check_origin: ["https://<host>"]` (exact). The CSRF token is in the
   connect parameters (Phoenix default). The session comes only from `connect_info`.
-- Test exception for `check_origin` (owner decision 2026-12-09, ml-afc.2.1). The same rule as
-  the redirect URI exception in [OIDC login](/features/oidc-login.md) ("Test exception:
-  http://localhost redirect URI") applies:
-  - The list also has `http://localhost:<port>` and `http://127.0.0.1:<port>` only when
-    `insecure_http_issuer = true`. `<port>` is the port of the app redirect URI. When the key
-    is `false`, the list has only `https://<host>`.
-  - The hosts are exact. No other loopback form (for example `[::1]` or `127.0.0.2`), no
+- Test exception for `check_origin` (owner decisions 2026-12-09, ml-afc.2.1, narrowed by D2 in
+  ml-afc.12). The same rule as the redirect URI exception in
+  [OIDC login](/features/oidc-login.md) ("Test exception: http://localhost redirect URI")
+  applies:
+  - The `check_origin` list in the config file stays `https://` only. A value that is not an
+    exact `https://` origin stops startup ([deployment](/architecture/deployment.md)).
+  - The app adds one `http://` origin only when `insecure_http_issuer = true` **and** the app
+    redirect URI is `http://localhost:<port>/auth/callback` or
+    `http://127.0.0.1:<port>/auth/callback`. The added origin is the exact origin (scheme,
+    host and port) of this redirect URI, for example `http://localhost:4000`. The app does not
+    add the other loopback host: the `__Host-` cookie is host-only, so the other host cannot
+    have a session.
+  - When the key is `false`, or the redirect URI is `https://`, the list is only the checked
+    list from the config file.
+  - The host is exact. No other loopback form (for example `[::1]` or `127.0.0.2`), no
     wildcards, no other `http://` origin. The socket refuses each other origin (fail closed).
   - Follow-up ml-627.1 removes this exception together with `insecure_http_issuer`, before the
     M8 security review passes.
@@ -99,13 +107,31 @@ that is not on our origin.
 | Request body | 16 KiB (`Plug.Parsers` `length`) |
 | Event parameter length | 1 024 bytes |
 
+The `/auth/*` rate limit is part of M4 (owner decision 2026-12-09, D9, task ml-afc.11).
+
 The client IP comes from `X-Forwarded-For` **only** when the TCP peer is in the configured
 trusted proxy CIDRs (Traefik), using `remote_ip`. Otherwise the TCP peer address is used.
+
+The trusted proxy CIDRs come from the top-level config key `trusted_proxies` (owner decision
+2026-12-09, D9):
+
+- The value is a list of CIDR strings, for example `["10.0.0.0/8"]`. IPv4 and IPv6 CIDRs are
+  allowed.
+- The default is `[]`: the app trusts no proxy and always uses the TCP peer address.
+- A bad value (not a list, an item that is not a string, a string that is not a valid CIDR)
+  stops startup (fail closed).
 
 ## Errors
 
 - Users see generic error pages with a request ID. `debug_errors: false` in prod.
 - Details go to the log with the same request ID.
+
+# Concerns and open questions
+
+1. **Scope of the `/auth/*` limit.** The table says `/auth/*`. The rate limit task ml-afc.11
+   names `GET /auth/login`, `GET /auth/callback` and `DELETE /auth/logout`. Open: does the limit
+   also apply to the static page `GET /auth/logged-out`? A limit on this page gives no security
+   value, but it is a simple prefix rule.
 
 # Citations
 
