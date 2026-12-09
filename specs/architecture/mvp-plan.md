@@ -26,7 +26,7 @@ Feature milestones in the MVP:
 | M3 | `Authz`: topic matcher, `Role`, `Scope`. Per-role topic visibility stays in the MVP. |
 | M4 | OIDC login, sessions, socket lifetime. The login stays OIDC as specified. Keycloak is the reference provider. |
 | M5 | Broker ingest, `Store`, `Dispatcher`, limits. |
-| M6 | `TopicsLive`: topic tree, message count, last message, live updates, payload views (text, JSON, hex). **No topic history view.** |
+| M6 | `TopicsLive`: topic tree, topic detail, message count, last message, live updates, payload views (text, JSON, hex). **No topic history view.** |
 
 Delivery steps M7 (image, manifests, NetworkPolicies), M8 (security review) and M9 (first
 deployment) stay in the MVP with no change. M8 stays the hard gate before the first public route.
