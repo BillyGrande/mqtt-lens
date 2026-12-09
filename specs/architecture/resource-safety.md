@@ -6,7 +6,7 @@ status: draft
 tags: [resource-safety, beam, dos]
 generated:
   by: claude-sonnet-5-5
-  at: 2026-12-09T00:31:36Z
+  at: 2026-12-09T00:38:19Z
 x-mqttlens-source: docs/DESIGN.md §7.3-7.5
 x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10]
 ---
@@ -27,11 +27,13 @@ the store and at most one `byte_budget` for the `Broker` mailbox (see "Ingest by
 
 ## Byte budget rules
 
-- `overhead_bytes` is a fixed constant in the code: **384 bytes**. It is the ETS and term
-  overhead of one ETS row (the row tuple, the key, the `Entry` struct, the binary references).
-  It is not a `[limits]` key. An `Entry` with 9 fields in an ETS row is about 30 to 45 words
-  (240 to 360 bytes on a 64-bit VM) before its binaries. The resource test of the store
-  measures it (see "Store tests").
+- `overhead_bytes` is a fixed constant in the code: **640 bytes** (owner decision 2026-12-09,
+  concern 6). It is the ETS and term overhead of one ETS row (the row tuple, the key, the
+  `Entry` struct, the binary references) plus the off-heap header of its refc binaries. It is
+  not a `[limits]` key. An `Entry` with 9 fields in an ETS row is about 30 to 45 words (240 to
+  360 bytes on a 64-bit VM) before its binaries. A topic or a payload above 64 bytes is a refc
+  binary with about 60 bytes of header and allocator rounding outside ETS. The resource test of
+  the store measures it (see "Store tests").
 - The cost of one history entry is `overhead_bytes + byte_size(topic) + byte_size(stored payload)`.
   After budget step 2 the stored payload is `nil` and its size is 0.
 - The cost of one topic row is `overhead_bytes + byte_size(topic)`. This cost also covers the
@@ -93,20 +95,20 @@ the two values, if one of these checks fails:
 `packet_margin_bytes` is a fixed constant in the code: **1 024 bytes**. It is for the fixed
 header, the topic length, the packet identifier and the MQTT 5 properties.
 
-Numbers for the defaults (recomputed for ml-mna.1 round 2):
+Numbers for the defaults (recomputed for `overhead_bytes` 640, owner decision 2026-12-09):
 
 | Value | Computation | Result |
 |---|---|---|
-| Store floor | 50 000 × (2 × 384 + 2 × 1 024) = 50 000 × 2 816 | 140 800 000 bytes |
-| One new message | 384 + 1 024 + 262 144 | 263 552 bytes |
-| Check 1: left side total | 140 800 000 + 263 552 | 141 063 552 bytes (about 134.5 MiB) |
-| Check 1 result | 141 063 552 <= 268 435 456 | pass (127 371 904 bytes, about 121.5 MiB, stay for history) |
+| Store floor | 50 000 × (2 × 640 + 2 × 1 024) = 50 000 × 3 328 | 166 400 000 bytes |
+| One new message | 640 + 1 024 + 262 144 | 263 808 bytes |
+| Check 1: left side total | 166 400 000 + 263 808 | 166 663 808 bytes (about 158.9 MiB) |
+| Check 1 result | 166 663 808 <= 268 435 456 | pass (101 771 648 bytes, about 97.1 MiB, stay for history) |
 | `max_packet_bytes` | 262 144 + 1 024 + 1 024 | 264 192 bytes |
 | Check 2 | 1 000 × 264 192 = 264 192 000 <= 268 435 456 | pass (margin 4 243 456 bytes) |
 | Pod memory | 2 × 256 MiB + VM baseline | 512 MiB + VM baseline |
 
 Example of a config that fails check 1: `max_topics = 1 000 000`, `max_topic_bytes = 1 024`,
-`byte_budget = 268 435 456` (floor 2 816 000 000 bytes).
+`byte_budget = 268 435 456` (floor 3 328 000 000 bytes).
 
 **Store floor check in `init/1` (decision for ml-mna.1.9).** The `Store` also does check 1 in
 `init/1`, with its own `@overhead_bytes` and the limits of its start options. If the check
@@ -164,7 +166,8 @@ validates the table and runs both startup checks.
 - All errors of the range and key rules are in one `MqttLens.Config.Error` message. The two
   startup checks run only when all values are valid. Their message names the keys and the two
   numbers, and says what to raise or lower.
-- `overhead_bytes/0` (384) and `packet_margin_bytes/0` (1 024) are public functions of the
+- `overhead_bytes/0` (640, owner decision 2026-12-09; ml-mna.12 changes the code from 384)
+  and `packet_margin_bytes/0` (1 024) are public functions of the
   module. The `Store` does not call `Config.Limits.overhead_bytes/0`. It has its own
   `@overhead_bytes` and a public `MqttLens.Store.overhead_bytes/0`. A test of ml-mna.6 checks
   that the two values are equal.
@@ -252,20 +255,21 @@ The log event `store_limit` is rate-limited: at most one line per minute for eac
    `max_packet_bytes` does not arrive, so its topic does not show it. With MQTT 3.1.1 it gives a
    disconnect ([broker ingest](/features/broker-ingest.md), concern 6). Proposal: accept for the
    beta; the payload cut applies to packets near the limit. Owner confirms.
-6. **`overhead_bytes` is too small for off-heap binaries (ml-mna.1.10, owner decides).** A topic
+6. **Closed (owner decision 2026-12-09, option (a)): `overhead_bytes` is 640 in `Store` and
+   `Config.Limits`.** Background (ml-mna.1.10): 384 was too small for off-heap binaries. A topic
    or a payload above 64 bytes is a refc binary. ETS holds only a reference to it. The binary
    data and its header (about 60 bytes for each binary, with allocator rounding) are in
    `:erlang.memory(:binary)`, not in the ETS memory. The architect measured one possible
    layout on OTP 28 (64-bit; history `:ordered_set` keyed by `{topic, seq}` with the `Entry`
    struct as value, one topic row, one index row; 5 000 topics × 20 entries):
 
-   | Topic / payload bytes | ETS bytes per entry | Off-heap bytes per entry | Real per entry | Counted per entry (`overhead_bytes` 384) |
-   |---|---|---|---|---|
-   | 8 / 1 (heap binaries) | 352 | 0 | 352 | 393 |
-   | 65 / 65, topic copy for each put | 472 | 256 | 728 | 514 |
-   | 65 / 65, one topic copy for each topic | 472 | 134 | 606 | 514 |
-   | 100 / 100, topic copy for each put | 472 | 320 | 792 | 584 |
-   | 1 024 / 1 024, topic copy for each put | 472 | 2 160 | 2 632 | 2 432 |
+   | Topic / payload bytes | ETS bytes per entry | Off-heap bytes per entry | Real per entry | Counted per entry (`overhead_bytes` 384) | Counted per entry (`overhead_bytes` 640) |
+   |---|---|---|---|---|---|
+   | 8 / 1 (heap binaries) | 352 | 0 | 352 | 393 | 649 |
+   | 65 / 65, topic copy for each put | 472 | 256 | 728 | 514 | 770 |
+   | 65 / 65, one topic copy for each topic | 472 | 134 | 606 | 514 | 770 |
+   | 100 / 100, topic copy for each put | 472 | 320 | 792 | 584 | 840 |
+   | 1 024 / 1 024, topic copy for each put | 472 | 2 160 | 2 632 | 2 432 | 2 688 |
 
    A topic row with its index row was 194 to 274 bytes (counted: 384 + topic bytes), so the
    topic rows have spare bytes, but the entries do not. With the defaults and 65-byte topics and
@@ -275,8 +279,14 @@ The log event `store_limit` is rate-limited: at most one line per minute for eac
    floor becomes 50 000 × (2 × 640 + 2 × 1 024) + 640 + 1 024 + 262 144 = 166 663 808 bytes,
    check 1 still passes); (b) add a fixed binary overhead (for example 64 bytes) to the cost of
    each binary above 64 bytes; (c) also keep one topic copy for each topic and use it in all
-   entries of the topic. The new criterion of ml-mna.3 (refc measurement in "Store tests")
-   fails with 384 in this layout. The constant does not change without an owner decision.
+   entries of the topic. The refc measurement in "Store tests" fails with 384 in this layout.
+   Decision: option (a). `overhead_bytes` is 640 in `MqttLens.Store` and in
+   `MqttLens.Config.Limits` (ml-mna.12 changes `Config.Limits`; ml-mna.6 checks that both are
+   equal). With 640 the counted cost of a 100 / 100 entry is 840 bytes (measured real: 792), and
+   of a 65 / 65 entry 770 bytes (measured real: 728). The default floor is 166 663 808 bytes
+   (see "Startup checks of the limits"). The margin is small (about 6 % for 100 / 100 with a
+   topic copy for each put). Thus the `Store` must not keep more than one topic copy and one
+   payload copy for each entry.
 7. **The `Store` does not check the topic length.** The store floor holds only for topics of
    at most `max_topic_bytes` bytes. The `Broker` checks this before `put/1`. Open: must
    `put/1` also drop a longer topic (a new return value)? Proposal: no for the beta, the `Broker`
