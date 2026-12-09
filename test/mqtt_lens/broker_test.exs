@@ -1,6 +1,6 @@
 defmodule MqttLens.BrokerTest do
   @moduledoc """
-  Tests of `MqttLens.Broker` (ml-mna.5, criteria 1-8 and ml-mna.5.1).
+  Tests of `MqttLens.Broker` (ml-mna.5, criteria 1-8, 11 and ml-mna.5.1).
 
   Specs: features/broker-ingest.md ("Broker connection", "Subscriptions",
   "Ingest checks"), architecture/supervision-tree.md ("Timeout and restart
@@ -21,6 +21,12 @@ defmodule MqttLens.BrokerTest do
       `MqttLens.Broker.Client.Emqtt`.
     * The connect options are a keyword list. The `Broker` gives them to
       `client.connect/1`.
+    * TLS (criterion 11) uses the emqtt option names: with `tls = true` the
+      connect options have `ssl: true` and `ssl_opts` (a keyword list with
+      `versions`, `verify`, `server_name_indication`,
+      `customize_hostname_check` and `cacerts` or `cacertfile`). With
+      `tls = false` they have no `:ssl_opts` key and `:ssl` is absent or
+      `false`.
     * The `Broker` gets the emqtt messages `{:publish, msg}` and
       `{:disconnected, reason_code, properties}`, and the exit of the linked
       client process.
@@ -1103,6 +1109,104 @@ defmodule MqttLens.BrokerTest do
 
       assert Store.stats().topics >= 5_000
       assert :erlang.system_info(:atom_count) == before
+    end
+  end
+
+  # --- criterion 11: TLS connect options ------------------------------------------------
+
+  # The connect options use the emqtt 1.16.2 option names: `ssl: true` and
+  # `ssl_opts: [ssl:tls_client_option()]`. The fake client records the options,
+  # so no network connection is necessary.
+
+  defp tls_opts(opts) do
+    assert Keyword.fetch!(opts, :ssl) == true
+    ssl_opts = Keyword.fetch!(opts, :ssl_opts)
+    assert Keyword.keyword?(ssl_opts)
+    ssl_opts
+  end
+
+  defp write_ca_file(dir) do
+    %{cert: der} = :public_key.pkix_test_root_cert(~c"Lens Test CA", [])
+    path = Path.join(dir, "ca.pem")
+    File.write!(path, :public_key.pem_encode([{:Certificate, der, :not_encrypted}]))
+    {path, der}
+  end
+
+  defp assert_cacerts_from_file(ssl_opts, path, der) do
+    case Keyword.fetch(ssl_opts, :cacerts) do
+      {:ok, cacerts} ->
+        assert cacerts == [der]
+        refute Keyword.has_key?(ssl_opts, :cacertfile)
+
+      :error ->
+        assert ssl_opts |> Keyword.fetch!(:cacertfile) |> to_string() == path
+    end
+  end
+
+  describe "criterion 11: TLS connect options" do
+    for version <- ["5.0", "3.1.1"] do
+      test "tls = true gives TLS 1.2/1.3, verify_peer, SNI and hostname check (#{version})" do
+        start_stack()
+
+        %{opts: opts} =
+          start_connected(
+            broker: broker_config(tls: true, port: 8883, protocol_version: unquote(version))
+          )
+
+        ssl_opts = tls_opts(opts)
+
+        assert ssl_opts |> Keyword.fetch!(:versions) |> Enum.sort() == [:"tlsv1.2", :"tlsv1.3"]
+        assert Keyword.fetch!(ssl_opts, :verify) == :verify_peer
+        assert Keyword.fetch!(ssl_opts, :server_name_indication) == String.to_charlist(@host)
+
+        # No verify_fun that could accept a certificate that does not verify.
+        refute Keyword.has_key?(ssl_opts, :verify_fun)
+
+        # Hostname check against host with the HTTPS rules (wildcard names).
+        check = Keyword.fetch!(ssl_opts, :customize_hostname_check)
+        match_fun = Keyword.fetch!(check, :match_fun)
+        assert is_function(match_fun, 2)
+
+        assert match_fun == :public_key.pkix_verify_hostname_match_fun(:https) or
+                 match_fun.({:dns_id, String.to_charlist(@host)}, {:dNSName, ~c"*.example.org"}) ==
+                   true
+      end
+    end
+
+    test "tls = true and no ca_file gives the system CA store" do
+      start_stack()
+      %{opts: opts} = start_connected(broker: broker_config(tls: true, port: 8883))
+
+      ssl_opts = tls_opts(opts)
+
+      assert Keyword.fetch!(ssl_opts, :cacerts) == :public_key.cacerts_get()
+      refute Keyword.has_key?(ssl_opts, :cacertfile)
+    end
+
+    @tag :tmp_dir
+    test "tls = true and ca_file gives the CA certificates of the file", %{tmp_dir: dir} do
+      {path, der} = write_ca_file(dir)
+      start_stack()
+
+      %{opts: opts} =
+        start_connected(broker: broker_config(tls: true, port: 8883, ca_file: path))
+
+      ssl_opts = tls_opts(opts)
+
+      assert Keyword.fetch!(ssl_opts, :verify) == :verify_peer
+      assert_cacerts_from_file(ssl_opts, path, der)
+    end
+
+    for version <- ["5.0", "3.1.1"] do
+      test "tls = false gives no ssl options (#{version})" do
+        start_stack()
+
+        %{opts: opts} =
+          start_connected(broker: broker_config(tls: false, protocol_version: unquote(version)))
+
+        assert Keyword.get(opts, :ssl, false) == false
+        refute Keyword.has_key?(opts, :ssl_opts)
+      end
     end
   end
 end
