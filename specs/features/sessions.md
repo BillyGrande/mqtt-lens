@@ -6,9 +6,9 @@ status: draft
 tags: [auth, sessions, security]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-09T13:15:00Z
+  at: 2026-12-09T16:30:00Z
 x-mqttlens-source: docs/DESIGN.md §4.3, §4.5
-x-mqttlens-beads: [ml-6rc.2, ml-afc.2]
+x-mqttlens-beads: [ml-6rc.2, ml-afc.2, ml-afc.12.1]
 ---
 
 # Sessions
@@ -34,7 +34,7 @@ x-mqttlens-beads: [ml-6rc.2, ml-afc.2]
 - At logout or session deletion, the app broadcasts `"disconnect"` on that ID. Phoenix closes
   every LiveView socket of that session.
 - Each LiveView checks its session every 60 s (`:timer` message). If the session is gone or
-  expired, it redirects to `/auth/login`.
+  expired, it redirects to `/login`.
 - The idle timeout counts user events, not server pushes. An open tab without user activity
   expires after 30 min.
 
