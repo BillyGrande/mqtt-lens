@@ -262,7 +262,9 @@ defmodule MqttLens.StoreTest do
   describe "criterion 5: binary copy" do
     test "sub-binaries of a 10 MiB binary are stored as copies" do
       start_store()
-      prefix = "sensors/room1/temp"
+      # 100 bytes: a slice of 64 bytes or less is a heap binary (a copy) at once.
+      prefix = "sensors/room1/" <> String.duplicate("t", 86)
+      assert byte_size(prefix) == 100
       big = prefix <> :crypto.strong_rand_bytes(10 * 1_024 * 1_024)
       topic = binary_part(big, 0, byte_size(prefix))
       payload = binary_part(big, 1_000, 100_000)
