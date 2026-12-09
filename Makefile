@@ -15,7 +15,11 @@ check:
 	scripts/ci/tool-sums.sh
 	bash scripts/ci/test/sobelow-skips_test.sh
 	mix sobelow --exit --threshold low --strict
-	mix deps.audit
+	# Ignore GHSA-w4f7-4cxr-rv3c: mirego advisory DB data error. The gun range
+	# '< 2.16.0' is the cowboy fix version. The real bug is cowlib < 2.22.0.
+	# Our lock has cowlib >= 2.23.0. https://github.com/advisories/GHSA-w4f7-4cxr-rv3c
+	# Remove when the DB is fixed.
+	mix deps.audit --ignore-advisory-ids GHSA-w4f7-4cxr-rv3c
 	mix hex.audit
 	mix deps.unlock --check-unused
 	mix test --warnings-as-errors
