@@ -6,9 +6,9 @@ status: draft
 tags: [web-security, csp, xss]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T09:00:00Z
+  at: 2026-12-09T13:34:00Z
 x-mqttlens-source: docs/DESIGN.md §6
-x-mqttlens-beads: [ml-6rc.1]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1]
 ---
 
 # Web security
@@ -74,6 +74,16 @@ that is not on our origin.
 - `protect_from_forgery` on all browser routes. `DELETE /auth/logout` needs the CSRF token.
 - LiveView socket: `check_origin: ["https://<host>"]` (exact). The CSRF token is in the
   connect parameters (Phoenix default). The session comes only from `connect_info`.
+- Test exception for `check_origin` (owner decision 2026-12-09, ml-afc.2.1). The same rule as
+  the redirect URI exception in [OIDC login](/features/oidc-login.md) ("Test exception:
+  http://localhost redirect URI") applies:
+  - The list also has `http://localhost:<port>` and `http://127.0.0.1:<port>` only when
+    `insecure_http_issuer = true`. `<port>` is the port of the app redirect URI. When the key
+    is `false`, the list has only `https://<host>`.
+  - The hosts are exact. No other loopback form (for example `[::1]` or `127.0.0.2`), no
+    wildcards, no other `http://` origin. The socket refuses each other origin (fail closed).
+  - Follow-up ml-627.1 removes this exception together with `insecure_http_issuer`, before the
+    M8 security review passes.
 - The session cookie is SameSite=Lax.
 - No CORS headers.
 
