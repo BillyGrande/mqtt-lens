@@ -5,10 +5,10 @@ description: Broker-neutral MQTT connection, the subscribe-only broker user, and
 status: draft
 tags: [mqtt, broker]
 generated:
-  by: claude-opus-5-5
-  at: 2026-12-08T22:57:41Z
+  by: claude-sonnet-5-5
+  at: 2026-12-09T00:06:30Z
 x-mqttlens-source: docs/DESIGN.md §7.1-7.2
-x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.7.11, ml-mna.8]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-mna.10, ml-mna.6]
 ---
 
 # Broker requirements
@@ -129,6 +129,51 @@ out of range stops startup (fail closed).
   keys. The existing config tests change only in their test data: the tests that run prod
   `config/runtime.exs` get a valid `[broker]` table and the `mqtt_password` file (ml-mna.2).
 
+## As built (ml-mna.2, PR #63)
+
+`MqttLens.Config.Broker` (`lib/mqtt_lens/config/broker.ex`) is built. `MqttLens.Config` accepts
+`broker` and `limits` as known top keys; `config/runtime.exs` (prod only) calls
+`MqttLens.Config.Broker.load!/2` and puts the result in the app env key `:broker`.
+
+- `load!(settings, secrets_dir)` returns a plain map with the atom keys `host`, `port`, `tls`,
+  `ca_file`, `anonymous`, `username`, `password`, `protocol_version` (a string), `client_id`
+  and `subscribe_roots`. It is not a struct. The defaults are as in the table above.
+- `password` is a 0-arity function that returns the trimmed file text, so `inspect/1` and the
+  Erlang `~p` show only a function. It is `nil` with `anonymous = true`, and `username` is
+  then `nil` too. The function is in the app env, so the release reboot concern is open
+  (ml-mna.2.1).
+- The module reports all errors of the `[broker]` table in one `MqttLens.Config.Error`
+  message. Each error names the key (`broker.<key>`) or the file (`mqtt_password`). No message
+  has the content of the password file. An unknown key is reported as a string, with no atom.
+- The `[broker]` table is required: a missing table, or a table that is not a table, stops
+  startup. A non-map `settings` argument also gives `Config.Error`.
+- `anonymous`: a non-boolean value stops startup. With `anonymous = true` the `username` key
+  and an `mqtt_password` entry stop startup. The entry check uses `File.lstat/1` only and does
+  not read the content.
+- `anonymous` absent or `false`: `username` is required (1 to 256 bytes, valid UTF-8, no
+  control characters). `mqtt_password` is read with `MqttLens.Config.Files.read/1`. A missing,
+  empty or whitespace-only file stops startup, and so does a directory, a broken symlink or a
+  file that the app cannot read. A symlink to a readable regular file loads.
+- `host` must match a host name or IPv4 pattern. `ca_file` needs `tls = true`. `subscribe_roots`
+  entries pass `MqttLens.Authz.Topic.validate_filter/1`.
+- `log_startup_warning/1` logs one `Logger.warning` with the fixed text that starts with
+  `INSECURE:` and names T19, and the metadata `event: :broker_anonymous`, only if `anonymous`
+  is `true`. `load!/2` logs nothing. A `credo:disable-for-next-line` for
+  `MissedMetadataKeyInLoggerConfig` sits on this call; the proper fix is `:event` in the
+  default formatter metadata of `config/config.exs` (ml-mna.2.2).
+
+Known gaps (not fixed in this change):
+
+- `application.ex` does not call `log_startup_warning/1` yet (ml-mna.6). The emqtt connect
+  options for `anonymous = true` (no username, no password) are not built yet (ml-mna.5).
+- The default `client_id` replaces each byte outside `A-Z a-z 0-9 _ -` with `-`, not each
+  character. A non-ASCII host name gives more than one `-` for one character
+  (ml-mna.2.3, ml-mna.10).
+- A FIFO or a device as `mqtt_password` is not rejected, and `load!/2` can block. No secret
+  file read has a file type or size check yet (ml-mna.2.6, ml-mna.10).
+- Prod `config/runtime.exs` reports the errors of `MqttLens.Config`, `Broker` and `Limits` one
+  module at a time, not together (ml-mna.2.5, ml-mna.10).
+
 ## Anonymous broker access (opt-in)
 
 Some brokers allow a connection with no username and no password. The app supports this only
@@ -167,7 +212,7 @@ with an explicit opt-in: `anonymous = true` in the `[broker]` table.
     for example the time).
 - The warning comes from `MqttLens.Config.Broker.log_startup_warning/1`. It takes the broker
   config and logs the warning only if `anonymous` is `true`. The application start calls it one
-  time, before the supervision tree starts.
+  time, before the supervision tree starts (not built yet: ml-mna.6).
 - Effect on T19: the app has no broker user of its own. The broker cannot give a
   subscribe-only rule to the app only, so the rule "Subscribe-only broker user" does not apply.
   Each anonymous client of the broker has the same rights as the app. The "No Will message"

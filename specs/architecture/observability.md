@@ -5,10 +5,10 @@ description: Log events, filtered parameters and Prometheus metrics.
 status: draft
 tags: [logging, metrics, audit]
 generated:
-  by: claude-opus-5-5
-  at: 2026-12-08T22:57:41Z
+  by: claude-sonnet-5-5
+  at: 2026-12-09T00:06:30Z
 x-mqttlens-source: docs/DESIGN.md §9
-x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8]
+x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2]
 ---
 
 # Logging, audit and metrics
@@ -26,7 +26,7 @@ x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8]
   only metadata key that the app adds is `event`. Thus the log entry has only the level, the
   `event` metadata and the fixed text (and the metadata that the logger adds to each entry,
   for example the time). The source is
-  `MqttLens.Config.Broker.log_startup_warning/1`. See [broker ingest](/features/broker-ingest.md),
+  `MqttLens.Config.Broker.log_startup_warning/1` (built in ml-mna.2; `application.ex` does not call it yet, ml-mna.6; the console format does not print the `event` key yet, ml-mna.2.2). See [broker ingest](/features/broker-ingest.md),
   "Anonymous broker access (opt-in)", and [decision 0014](/decisions/0014-anonymous-broker-opt-in.md).
 - `filter_parameters`: `code`, `state`, `token`, `id_token`, `password`, `secret`, `_csrf_token`.
 - Never logged: tokens, codes, cookies, session tokens, payloads, secrets. Topic names from

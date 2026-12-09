@@ -5,10 +5,10 @@ description: Pod and release security, network policy, configuration and secrets
 status: draft
 tags: [deployment, kubernetes, security]
 generated:
-  by: claude-opus-5-5
-  at: 2026-12-08T22:57:41Z
+  by: claude-sonnet-5-5
+  at: 2026-12-09T00:06:30Z
 x-mqttlens-source: docs/DESIGN.md §8
-x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8]
+x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10]
 ---
 
 # Kubernetes
@@ -61,6 +61,15 @@ x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-m
     directory, a broken symlink or a file that the app cannot read stops startup.
   - `anonymous = true`: an `mqtt_password` entry (a file, also an empty file, a directory or a
     symlink, also a broken symlink) or a `username` stops startup.
+- As built (ml-mna.2): `config/runtime.exs` (prod only) reads the settings, then calls
+  `MqttLens.Config.load!/2`, `MqttLens.Config.Broker.load!/2` and `MqttLens.Config.Limits.load!/1`.
+  The results go to the app env keys `:roles`, `:oidc_origin`, `:broker` and `:limits`. The
+  `[broker]` table is required, and there is no prod default or skip for it. The modules raise
+  `MqttLens.Config.Error` one after the other, so a start with two faulty parts shows only
+  the first error (ml-mna.2.5). The `:broker` value holds the password as a 0-arity function;
+  the release reboot concern is open (ml-mna.2.1). A FIFO as secret file is not rejected
+  (ml-mna.2.6). The fixture `test/support/image/mqtt-lens.toml` has a `[broker]` table with
+  `anonymous` not set, and `test/support/image/secrets/mqtt_password` has an example value.
 - The `http://` issuer rule has one exception: `insecure_http_issuer = true` **and** an
   `http://` issuer. This exception is for test and development only. Never use it in
   production. A production config never sets the key. With an `https://` issuer, the key does
