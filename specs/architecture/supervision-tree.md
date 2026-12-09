@@ -6,9 +6,9 @@ status: draft
 tags: [architecture, otp]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T14:20:00Z
+  at: 2026-12-09T00:31:36Z
 x-mqttlens-source: docs/DESIGN.md §3
-x-mqttlens-beads: [ml-mna.1]
+x-mqttlens-beads: [ml-mna.1, ml-mna.3]
 ---
 
 # Supervision tree
@@ -54,6 +54,10 @@ start options, so tests can use small limits.
 
 - `MqttLens.Store` is a GenServer. It owns its ETS tables (`:protected`,
   `read_concurrency: true`). It is the only writer, so the byte budget stays consistent.
+- `init/1` does startup check 1 (store floor) with its own `@overhead_bytes` and the limits of
+  its start options. If the check fails, `start_link/1` returns
+  `{:error, {:store_floor, floor, byte_budget}}` ([resource safety](/architecture/resource-safety.md),
+  "Startup checks of the limits").
 - `Store.put(%{topic: binary, payload: binary, retain: boolean, qos: 0..2})` is a
   `GenServer.call` with the timeout `store_call_timeout_ms`, a fixed constant of **1 000 ms**.
   It returns `{:ok, seq}` or `{:dropped, :max_topics}`. The call gives back pressure to the
@@ -63,6 +67,9 @@ start options, so tests can use small limits.
   a `Store` restart.
 - `put/1` copies the topic and the payload with `:binary.copy/1`, cuts the payload to
   `max_payload_bytes`, writes the entry, applies `history_per_topic` and the byte budget.
+  It finds the topics to evict with the two eviction indexes (`:ordered_set` keyed by
+  `{last_update_seq, topic}`), so each evicted item costs O(log n) and `put/1` never scans all
+  topics ([resource safety](/architecture/resource-safety.md), "Eviction index").
 - Reads run in the caller process and read ETS directly. They do not call the GenServer:
   - `Store.topics()`: the list of all topic names (binaries), sorted.
   - `Store.last(topic)`: the newest entry, or `nil`.

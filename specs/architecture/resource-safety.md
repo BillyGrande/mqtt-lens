@@ -6,9 +6,9 @@ status: draft
 tags: [resource-safety, beam, dos]
 generated:
   by: claude-sonnet-5-5
-  at: 2026-12-09T00:06:30Z
+  at: 2026-12-09T00:31:36Z
 x-mqttlens-source: docs/DESIGN.md §7.3-7.5
-x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.10]
+x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10]
 ---
 
 # Store limits (T6)
@@ -34,7 +34,8 @@ the store and at most one `byte_budget` for the `Broker` mailbox (see "Ingest by
   measures it (see "Store tests").
 - The cost of one history entry is `overhead_bytes + byte_size(topic) + byte_size(stored payload)`.
   After budget step 2 the stored payload is `nil` and its size is 0.
-- The cost of one topic row is `overhead_bytes + byte_size(topic)`.
+- The cost of one topic row is `overhead_bytes + byte_size(topic)`. This cost also covers the
+  rows of the topic in the eviction indexes (see "Eviction index").
 - The store total is the sum of the cost of all topic rows and all history entries. Thus a
   flood of many small messages is in the budget too, not only big payloads.
 - When a new message makes the total cost higher than `byte_budget`, the store evicts in two
@@ -44,12 +45,39 @@ the store and at most one `byte_budget` for the `Broker` mailbox (see "Ingest by
      recently updated topics. The entry stays with its topic, size and time, and has
      `evicted: true` and `payload: nil`. The topic stays in the tree.
 - The store never evicts the message that it writes now.
+- The eviction stops when no candidate is left in the two eviction indexes. It never loops
+  without end. With limits that pass startup check 1 this does not occur before the total is in
+  the budget. If it occurs, `put/1` still returns `{:ok, seq}`.
 - Step 2 always ends with the total in the budget, because of the startup check below. After
   step 2 the cost that cannot be evicted is the topic rows and the last entries with no payload:
   at most `max_topics × (2 × overhead_bytes + 2 × max_topic_bytes)`.
 - Step 2 is necessary because `max_topics × max_payload_bytes` (50 000 × 256 KiB = 12.5 GiB)
   is much more than the budget. Without step 2 the last messages alone can break the budget.
 - A topic is never removed. When `max_topics` is reached, new topics are dropped until restart.
+
+## Eviction index
+
+The store finds the least recently updated topics with two ETS tables of type `:ordered_set`
+(ml-mna.1.18). It never scans all topics or all entries in `put/1`.
+
+- **History index.** One row for each topic that has history entries other than its last
+  message. The key is `{last_update_seq, topic}`. `last_update_seq` is the `seq` of the last
+  message of the topic.
+- **Payload index.** One row for each topic whose last message still has a payload (`payload`
+  is not `nil` and its size is above 0). The key is `{last_update_seq, topic}`.
+- A topic is in an index only while it is a candidate for that step. When a step removes the
+  last candidate item of a topic, the store deletes the topic from that index.
+- `put/1` deletes the old key of the topic and inserts the new key in each index where the
+  topic is a candidate. Each of these is O(log n) (n = number of topics).
+- Step 1 takes the first key of the history index (`:ets.first/1`) and drops the oldest history
+  entry of that topic. Step 2 takes the first key of the payload index and drops that payload.
+  The history entries of a topic are in an `:ordered_set` keyed by `{topic, seq}`, so the oldest
+  entry of a topic is found in O(log n) too.
+- Thus each evicted item costs O(log n), and one `put/1` costs O((1 + k) × log n), where k is the
+  number of items that it evicts. Each put adds at most one history entry and one payload, and
+  each item is evicted at most once, so k is 2 or less on average over many puts.
+- The exact table layout is free, but these bounds are not. The resource test of the store
+  checks them (see "Store tests").
 
 ## Startup checks of the limits
 
@@ -79,6 +107,19 @@ Numbers for the defaults (recomputed for ml-mna.1 round 2):
 
 Example of a config that fails check 1: `max_topics = 1 000 000`, `max_topic_bytes = 1 024`,
 `byte_budget = 268 435 456` (floor 2 816 000 000 bytes).
+
+**Store floor check in `init/1` (decision for ml-mna.1.9).** The `Store` also does check 1 in
+`init/1`, with its own `@overhead_bytes` and the limits of its start options. If the check
+fails, `init/1` returns `{:stop, {:store_floor, floor, byte_budget}}` (two integers, no
+external data), so `start_link/1` returns `{:error, {:store_floor, floor, byte_budget}}`. This
+is defense in depth: in prod `Config.Limits` stops startup first, and the check in the `Store`
+also stops a start with limits that a test or a later caller gives directly. Thus each test of
+the store uses limits that pass check 1. The `Store` does not do check 2 (the `Store` does not
+use `ingest_queue_max`).
+
+The floor holds only if each stored topic has at most `max_topic_bytes` bytes. The `Broker`
+drops a longer topic (`:topic_too_long`) before `put/1`. The `Store` does not check the topic
+length again (concern 7).
 
 ## Ingest byte bound
 
@@ -124,7 +165,9 @@ validates the table and runs both startup checks.
   startup checks run only when all values are valid. Their message names the keys and the two
   numbers, and says what to raise or lower.
 - `overhead_bytes/0` (384) and `packet_margin_bytes/0` (1 024) are public functions of the
-  module, so the `Store` and the tests use the same constants.
+  module. The `Store` does not call `Config.Limits.overhead_bytes/0`. It has its own
+  `@overhead_bytes` and a public `MqttLens.Store.overhead_bytes/0`. A test of ml-mna.6 checks
+  that the two values are equal.
 - Known gap: `load!/1` has no clause for a `settings` argument that is not a map; it raises
   `FunctionClauseError`, not `Config.Error` (ml-mna.2.4, ml-mna.10). In prod the caller always
   gives a map.
@@ -209,6 +252,35 @@ The log event `store_limit` is rate-limited: at most one line per minute for eac
    `max_packet_bytes` does not arrive, so its topic does not show it. With MQTT 3.1.1 it gives a
    disconnect ([broker ingest](/features/broker-ingest.md), concern 6). Proposal: accept for the
    beta; the payload cut applies to packets near the limit. Owner confirms.
+6. **`overhead_bytes` is too small for off-heap binaries (ml-mna.1.10, owner decides).** A topic
+   or a payload above 64 bytes is a refc binary. ETS holds only a reference to it. The binary
+   data and its header (about 60 bytes for each binary, with allocator rounding) are in
+   `:erlang.memory(:binary)`, not in the ETS memory. The architect measured one possible
+   layout on OTP 28 (64-bit; history `:ordered_set` keyed by `{topic, seq}` with the `Entry`
+   struct as value, one topic row, one index row; 5 000 topics × 20 entries):
+
+   | Topic / payload bytes | ETS bytes per entry | Off-heap bytes per entry | Real per entry | Counted per entry (`overhead_bytes` 384) |
+   |---|---|---|---|---|
+   | 8 / 1 (heap binaries) | 352 | 0 | 352 | 393 |
+   | 65 / 65, topic copy for each put | 472 | 256 | 728 | 514 |
+   | 65 / 65, one topic copy for each topic | 472 | 134 | 606 | 514 |
+   | 100 / 100, topic copy for each put | 472 | 320 | 792 | 584 |
+   | 1 024 / 1 024, topic copy for each put | 472 | 2 160 | 2 632 | 2 432 |
+
+   A topic row with its index row was 194 to 274 bytes (counted: 384 + topic bytes), so the
+   topic rows have spare bytes, but the entries do not. With the defaults and 65-byte topics and
+   payloads, the budget holds about 522 000 entries, and the real memory is about 380 MB in
+   place of 256 MiB. The real per-entry overhead in this layout is about 600 bytes. Options for
+   the owner: (a) raise `overhead_bytes` to 640 in `Store` and `Config.Limits` (the default
+   floor becomes 50 000 × (2 × 640 + 2 × 1 024) + 640 + 1 024 + 262 144 = 166 663 808 bytes,
+   check 1 still passes); (b) add a fixed binary overhead (for example 64 bytes) to the cost of
+   each binary above 64 bytes; (c) also keep one topic copy for each topic and use it in all
+   entries of the topic. The new criterion of ml-mna.3 (refc measurement in "Store tests")
+   fails with 384 in this layout. The constant does not change without an owner decision.
+7. **The `Store` does not check the topic length.** The store floor holds only for topics of
+   at most `max_topic_bytes` bytes. The `Broker` checks this before `put/1`. Open: must
+   `put/1` also drop a longer topic (a new return value)? Proposal: no for the beta, the `Broker`
+   is the only caller of `put/1`.
 
 # Memory tests
 
@@ -219,10 +291,22 @@ collection stays in the store budget plus the ingest bound, and each topic in th
 
 # Store tests
 
-The store resource tests (ml-mna.3) measure `overhead_bytes`: after a flood of small messages
-(empty or 1-byte payloads, short topics), the ETS memory of the store tables
-(`:ets.info(table, :memory)` × word size) is at most the counted total of the store. If the
-measured value is bigger, the constant is wrong and the spec changes, not the test.
+The store resource tests (ml-mna.3) measure `overhead_bytes` two times. If a measured value
+is bigger than the counted total, the constant or the cost rule is wrong and the spec changes
+(owner decision), not the test.
+
+1. Heap binaries: after a flood of small messages (1-byte payloads, 8-byte topics), the ETS
+   memory of the store tables (`:ets.info(table, :memory)` × word size) is at most the counted
+   total (`stats().bytes`).
+2. Refc binaries (ml-mna.1.10): after a flood of messages with 100-byte topics and 100-byte
+   payloads, the ETS memory of the store tables plus the growth of `:erlang.memory(:binary)`
+   (after garbage collection of the test process and the `Store`) is at most the counted total.
+   See concern 6.
+
+The tests also check the eviction cost (ml-mna.1.18) with a count that does not depend on the
+time: the reductions of the `Store` process for the same number of puts at the budget, with
+`max_topics` 50 000 and with `max_topics` 1 000. A scan of all topics makes the first count
+about 50 times bigger. O(log n) eviction keeps the two counts near each other.
 
 # Citations
 
