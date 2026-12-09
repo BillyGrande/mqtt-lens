@@ -6,9 +6,9 @@ status: draft
 tags: [architecture, overview]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T09:00:00Z
+  at: 2026-12-09T10:50:24Z
 x-mqttlens-source: docs/DESIGN.md §1, §3
-x-mqttlens-beads: [ml-6rc.1]
+x-mqttlens-beads: [ml-6rc.1, ml-gc6]
 ---
 
 # Overview
@@ -34,9 +34,11 @@ own values (OIDC issuer, client, groups, broker host) in its own deployment repo
 
 ## MVP goals
 
+The MVP scope is frozen (owner decision 2026-12-09, [MVP plan](/architecture/mvp-plan.md), "Frozen MVP scope").
+
 1. OIDC login (Authorization Code + PKCE) against any OIDC provider that meets the provider requirements.
 2. Role-based visibility: a user sees only the topics that their groups allow.
-3. Topic tree with message counts, last message, and a short history per topic.
+3. Topic tree with message counts and the last message.
 4. Live updates of new messages for the selected subtree.
 5. Payload view as text, pretty JSON, or hex.
 6. One broker for each deployment. Any MQTT 3.1.1 or 5.0 broker that meets the broker requirements.
@@ -49,6 +51,8 @@ own values (OIDC issuer, client, groups, broker host) in its own deployment repo
 - Publish (stage 2, after the beta): `publish` role key, a second MQTT connection with a second
   broker user and a narrow publish ACL, an audit log, and its own threat-model pass
   ([decision 0013](/decisions/0013-broker-and-provider-agnostic.md)).
+- Short history per topic (view). The `Store` keeps `history_per_topic` as specified, but the UI does not show it in the MVP.
+- Docker Compose beta (M7-lite, ml-6rc.3).
 - More than one broker (stage 3).
 - Search in history, export, payload decoders.
 - High availability (more than one replica, Erlang clustering).
