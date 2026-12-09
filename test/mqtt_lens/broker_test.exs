@@ -389,20 +389,28 @@ defmodule MqttLens.BrokerTest do
 
   defp flood_topic(i), do: "flood/" <> String.duplicate("t", 80) <> "/" <> Integer.to_string(i)
 
-  # Fill the Broker mailbox with `total` PUBLISH messages while the Store is
-  # suspended and the Broker waits in its first put/1 call. Then resume the
-  # Store and wait for the drain.
+  # Fill the Broker mailbox with `total` PUBLISH messages while the Broker
+  # waits in its first put/1 call. Then let the put continue and wait for the
+  # drain.
+  #
+  # `store` is the Store pid or `:gate`:
+  #
+  #   * Store pid: the Store is suspended, so the first put/1 waits for the
+  #     Store. The put timeout (1 s) limits this wait, so use it only for
+  #     small payloads that the fake client sends fast.
+  #   * `:gate`: the Broker must use `GatedStore`. Its first put/1 blocks with
+  #     no timeout until the test opens the gate, so the result does not
+  #     depend on the host speed (the fake client can need more than 1 s to
+  #     send 999 packets of 256 KiB).
   defp flood(%{broker: broker, client: client}, store, total, payload) do
-    :sys.suspend(store)
-
-    # The first message makes the Broker wait in Store.put/1.
-    :ok = FakeMqttClient.publish(client, flood_topic(0), payload)
-    assert wait_until(fn -> queue_len(store) >= 1 end, 500, 1)
+    hold_first_put(store, broker, fn ->
+      :ok = FakeMqttClient.publish(client, flood_topic(0), payload)
+    end)
 
     :ok = FakeMqttClient.publish_many(client, total - 1, fn i -> {flood_topic(i), payload} end)
     assert queue_len(broker) >= total - 101, "the PUBLISH messages are not in the mailbox"
 
-    :sys.resume(store)
+    release_first_put(store, broker)
 
     assert wait_until(fn -> queue_len(broker) < 100 end, 3_000, 1),
            "the mailbox did not go below 100 after the Store resumed"
@@ -428,6 +436,21 @@ defmodule MqttLens.BrokerTest do
            "stored #{stored} + dropped #{inspect(counts)} is not #{total}"
   end
 
+  # The first message makes the Broker wait in put/1.
+  defp hold_first_put(:gate, broker, publish_first) do
+    publish_first.()
+    assert_receive {:gated_put, ^broker}, 2_000
+  end
+
+  defp hold_first_put(store, _broker, publish_first) do
+    :sys.suspend(store)
+    publish_first.()
+    assert wait_until(fn -> queue_len(store) >= 1 end, 500, 1)
+  end
+
+  defp release_first_put(:gate, broker), do: send(broker, {__MODULE__.GatedStore, :open})
+  defp release_first_put(store, _broker), do: :sys.resume(store)
+
   describe "criterion 3: queue limit" do
     test "1 000 small PUBLISH messages with ingest_queue_max 100 are dropped with :queue_full" do
       lim = limits(ingest_queue_max: 100)
@@ -440,12 +463,12 @@ defmodule MqttLens.BrokerTest do
 
     test "1 000 PUBLISH messages with 256 KiB payloads stay in the ingest byte bound" do
       lim = limits(ingest_queue_max: 100)
-      {store, _} = start_stack(lim)
+      {_store, _} = start_stack(lim)
       attach_telemetry([@dropped])
-      ctx = start_connected(limits: lim)
+      ctx = start_connected(limits: lim, store: __MODULE__.GatedStore)
 
       before = binary_memory()
-      flood(ctx, store, 1_000, 262_144)
+      flood(ctx, :gate, 1_000, 262_144)
       flush_mailbox()
       after_drain = binary_memory()
 
@@ -457,9 +480,9 @@ defmodule MqttLens.BrokerTest do
 
     test "256 KiB payloads with a Dispatcher subscriber that does not read: topics are copies" do
       lim = limits(ingest_queue_max: 100)
-      {store, _} = start_stack(lim)
+      {_store, _} = start_stack(lim)
       attach_telemetry([@dropped])
-      ctx = start_connected(limits: lim)
+      ctx = start_connected(limits: lim, store: __MODULE__.GatedStore)
 
       test_pid = self()
 
@@ -484,7 +507,7 @@ defmodule MqttLens.BrokerTest do
       assert_receive {:subscribed, ^subscriber}, 1_000
 
       before = binary_memory()
-      flood(ctx, store, 1_000, 262_144)
+      flood(ctx, :gate, 1_000, 262_144)
       flush_mailbox()
       after_drain = binary_memory()
 
@@ -1218,6 +1241,25 @@ defmodule MqttLens.BrokerTest.RecordingStore do
     case Process.whereis(MqttLens.BrokerTest.Probe) do
       nil -> :ok
       pid -> send(pid, {:store_put, topic})
+    end
+
+    MqttLens.Store.put(msg)
+  end
+end
+
+defmodule MqttLens.BrokerTest.GatedStore do
+  @moduledoc false
+  # A Store stub for the flood tests. The first put/1 runs in the Broker
+  # process: it tells the test process, then blocks with no timeout until the
+  # Broker process gets {GatedStore, :open}. Then it and all later put/1 calls
+  # call the real Store.
+  def put(msg) do
+    unless Process.get({__MODULE__, :opened}) do
+      send(MqttLens.BrokerTest.Probe, {:gated_put, self()})
+
+      receive do
+        {__MODULE__, :open} -> Process.put({__MODULE__, :opened}, true)
+      end
     end
 
     MqttLens.Store.put(msg)
