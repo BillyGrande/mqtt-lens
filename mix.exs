@@ -1,6 +1,10 @@
 defmodule MqttLens.MixProject do
   use Mix.Project
 
+  # Decision 0004: emqtt is built without QUIC. The env var is for the rebar3 build of emqtt;
+  # the quicer override in deps/0 keeps the native quicer library out of the build.
+  System.put_env("BUILD_WITHOUT_QUIC", "1")
+
   def project do
     [
       app: :mqtt_lens,
@@ -60,6 +64,8 @@ defmodule MqttLens.MixProject do
       {:telemetry_poller, "~> 1.0"},
       {:jason, "~> 1.2"},
       {:bandit, "~> 1.5"},
+      {:emqtt, "~> 1.16.2"},
+      {:quicer, ">= 0.0.0", only: :never_env, override: true},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:sobelow, "~> 0.13", only: [:dev, :test], runtime: false},
       {:mix_audit, "~> 2.1", only: [:dev, :test], runtime: false}
