@@ -11,11 +11,11 @@ defmodule MqttLens.ConfigLimitsTest do
       (string keys, the optional `"limits"` key holds the table). It returns a
       map or struct with the 8 limit keys as atoms and the derived
       `max_packet_bytes` (= max_payload_bytes + max_topic_bytes + 1 024).
-    * `Limits.overhead_bytes/0` is 384 and `Limits.packet_margin_bytes/0` is 1 024.
+    * `Limits.overhead_bytes/0` is 640 and `Limits.packet_margin_bytes/0` is 1 024.
     * An unknown key, a non-integer value or a value out of range raises
       `MqttLens.Config.Error` that names the key. All errors are in one message.
-    * Check 1 (store floor): byte_budget >= max_topics x (2 x 384 + 2 x
-      max_topic_bytes) + (384 + max_topic_bytes + max_payload_bytes). The
+    * Check 1 (store floor): byte_budget >= max_topics x (2 x 640 + 2 x
+      max_topic_bytes) + (640 + max_topic_bytes + max_payload_bytes). The
       error names max_topics, max_topic_bytes and byte_budget.
     * Check 2 (ingest bound): ingest_queue_max x max_packet_bytes <=
       byte_budget. The error names ingest_queue_max, max_packet_bytes and
@@ -85,8 +85,8 @@ defmodule MqttLens.ConfigLimitsTest do
       assert take(limits(%{})) == Map.put(@defaults, :max_packet_bytes, 264_192)
     end
 
-    test "the constants are 384 and 1 024" do
-      assert Limits.overhead_bytes() == 384
+    test "the constants are 640 and 1 024" do
+      assert Limits.overhead_bytes() == 640
       assert Limits.packet_margin_bytes() == 1_024
     end
 
@@ -187,10 +187,10 @@ defmodule MqttLens.ConfigLimitsTest do
       assert message =~ "byte_budget"
     end
 
-    # Floor with the other defaults: 50 000 x (768 + 2 048) + (384 + 1 024 + 262 144)
-    # = 140 800 000 + 263 552 = 141 063 552. ingest_queue_max 100 keeps check 2
+    # Floor with the other defaults: 50 000 x (1 280 + 2 048) + (640 + 1 024 + 262 144)
+    # = 166 400 000 + 263 808 = 166 663 808. ingest_queue_max 100 keeps check 2
     # (100 x 264 192 = 26 419 200) below the budget.
-    @floor 141_063_552
+    @floor 166_663_808
 
     test "byte_budget exactly at the floor is accepted" do
       result = limits(%{"byte_budget" => @floor, "ingest_queue_max" => 100})
@@ -205,7 +205,7 @@ defmodule MqttLens.ConfigLimitsTest do
     end
 
     test "the floor uses max_topics, max_topic_bytes and max_payload_bytes" do
-      # 1 000 x (768 + 2 x 512) + (384 + 512 + 4 096) = 1 792 000 + 4 992 = 1 796 992.
+      # 1 000 x (1 280 + 2 x 512) + (640 + 512 + 4 096) = 2 304 000 + 5 248 = 2 309 248.
       # Check 2: 100 x (4 096 + 512 + 1 024) = 563 200, below the budget.
       table = %{
         "max_topics" => 1_000,
@@ -214,9 +214,9 @@ defmodule MqttLens.ConfigLimitsTest do
         "ingest_queue_max" => 100
       }
 
-      assert limits(Map.put(table, "byte_budget", 1_796_992)).byte_budget == 1_796_992
+      assert limits(Map.put(table, "byte_budget", 2_309_248)).byte_budget == 2_309_248
 
-      message = error(Map.put(table, "byte_budget", 1_796_991))
+      message = error(Map.put(table, "byte_budget", 2_309_247))
       assert message =~ "max_topics"
       assert message =~ "max_topic_bytes"
       assert message =~ "byte_budget"
@@ -257,10 +257,10 @@ defmodule MqttLens.ConfigLimitsTest do
       d = @defaults
 
       floor =
-        d.max_topics * (2 * 384 + 2 * d.max_topic_bytes) +
-          (384 + d.max_topic_bytes + d.max_payload_bytes)
+        d.max_topics * (2 * 640 + 2 * d.max_topic_bytes) +
+          (640 + d.max_topic_bytes + d.max_payload_bytes)
 
-      assert floor == 141_063_552
+      assert floor == 166_663_808
       assert floor <= result.byte_budget
       assert result.ingest_queue_max * result.max_packet_bytes == 264_192_000
       assert result.ingest_queue_max * result.max_packet_bytes <= result.byte_budget
