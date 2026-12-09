@@ -5,10 +5,10 @@ description: Store limits, process limits and atom safety.
 status: draft
 tags: [resource-safety, beam, dos]
 generated:
-  by: claude-opus-5-5
-  at: 2026-12-08T14:20:00Z
+  by: claude-sonnet-5-5
+  at: 2026-12-09T00:06:30Z
 x-mqttlens-source: docs/DESIGN.md §7.3-7.5
-x-mqttlens-beads: [ml-mna.1]
+x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.10]
 ---
 
 # Store limits (T6)
@@ -110,6 +110,24 @@ is bounded in bytes as follows:
 The `[limits]` table of `mqtt-lens.toml` is optional. Each key is optional and has the default
 of the table above. An unknown key, a non-integer value or a value out of range stops startup
 (fail closed). `MqttLens.Config.Limits` validates it.
+
+**As built (ml-mna.2, PR #63).** `MqttLens.Config.Limits` (`lib/mqtt_lens/config/limits.ex`)
+validates the table and runs both startup checks.
+
+- `load!(settings)` takes the parsed settings (string keys). A missing `[limits]` table gives
+  the defaults. A `[limits]` value that is not a table stops startup.
+- It returns a map with the 8 keys as atoms and the derived `max_packet_bytes`. Prod
+  `config/runtime.exs` puts it in the app env key `:limits`.
+- Only an integer in the range of the table is valid. A float, a string or a boolean stops
+  startup. An unknown key is reported as a string, with no atom.
+- All errors of the range and key rules are in one `MqttLens.Config.Error` message. The two
+  startup checks run only when all values are valid. Their message names the keys and the two
+  numbers, and says what to raise or lower.
+- `overhead_bytes/0` (384) and `packet_margin_bytes/0` (1 024) are public functions of the
+  module, so the `Store` and the tests use the same constants.
+- Known gap: `load!/1` has no clause for a `settings` argument that is not a map; it raises
+  `FunctionClauseError`, not `Config.Error` (ml-mna.2.4, ml-mna.10). In prod the caller always
+  gives a map.
 
 | Key | Default | Allowed range |
 |---|---|---|

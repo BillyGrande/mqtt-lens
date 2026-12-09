@@ -6,8 +6,9 @@ status: draft
 tags: [code-layout]
 generated:
   by: claude-sonnet-5-5
-  at: 2026-11-24T10:19:47Z
+  at: 2026-12-09T00:06:30Z
 x-mqttlens-source: docs/DESIGN.md §12
+x-mqttlens-beads: [ml-mna.2]
 ---
 
 # Code layout
@@ -17,6 +18,9 @@ lib/
   mqtt_lens/
     application.ex       supervision tree
     config.ex            load + validate config (fail closed)
+    config/
+      broker.ex          [broker] table, mqtt_password, startup warning (built, ml-mna.2)
+      limits.ex          [limits] table, startup checks (built, ml-mna.2)
     auth/
       oidc.ex            oidcc provider, login, callback, logout
       flows.ex           login flow state (ETS, TTL)
