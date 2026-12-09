@@ -17,6 +17,11 @@ defmodule MqttLens.Application do
       MqttLensWeb.OpsEndpoint
     ]
 
+    MqttLens.Config.log_startup_warning(%{
+      insecure_http_issuer: Application.get_env(:mqtt_lens, :oidc_insecure_http_issuer, false),
+      issuer_origin: Application.get_env(:mqtt_lens, :oidc_origin)
+    })
+
     # See https://elixir.hexdocs.pm/Supervisor.html
     # for other strategies and supported options
     opts = [strategy: :one_for_one, name: MqttLens.Supervisor]

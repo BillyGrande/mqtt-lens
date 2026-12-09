@@ -9,6 +9,8 @@ defmodule MqttLens.Config do
   Spec: architecture/deployment.md#configuration-and-secrets.
   """
 
+  require Logger
+
   alias MqttLens.Authz.Role
   alias MqttLens.Config.Files
 
@@ -21,20 +23,22 @@ defmodule MqttLens.Config do
   end
 
   @top_keys ~w(public_host check_origin oidc roles broker limits)
-  @oidc_keys ~w(issuer)
+  @oidc_keys ~w(issuer insecure_http_issuer)
   @secret_names ~w(secret_key_base signing_salt encryption_salt)
   @min_secret_key_base_bytes 64
   @min_salt_bytes 8
 
   @host_re ~r/\A[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\z/
   @origin_re ~r|\Ahttps://([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::(\d{1,5}))?\z|
-  @issuer_re ~r|\Ahttps://([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::(\d{1,5}))?(?:/[^\s\x00-\x1f\x7f]*)?\z|
+  @issuer_re ~r|\A(https?)://([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::(\d{1,5}))?(?:/[^\s\x00-\x1f\x7f]*)?\z|
 
   @doc """
   Validate `settings` and read the secrets from `secrets_dir`.
 
   Returns a map with `:secret_key_base`, `:signing_salt`, `:encryption_salt`,
-  `:check_origin`, `:public_host`, `:issuer` and `:issuer_origin`.
+  `:check_origin`, `:public_host`, `:issuer`, `:issuer_origin` and
+  `:insecure_http_issuer` (boolean, default `false`). An `http://` issuer is
+  valid only when `oidc.insecure_http_issuer` is `true`.
   """
   @spec load!(map(), Path.t()) :: map()
   def load!(settings, secrets_dir) when is_map(settings) do
@@ -60,6 +64,7 @@ defmodule MqttLens.Config do
           public_host: settings["public_host"],
           issuer: issuer,
           issuer_origin: origin(issuer),
+          insecure_http_issuer: settings["oidc"]["insecure_http_issuer"] == true,
           roles: roles
         })
 
@@ -301,31 +306,72 @@ defmodule MqttLens.Config do
   defp public_host_origin_errors(_, _), do: []
 
   defp issuer_errors(%{"oidc" => %{} = oidc}) do
-    unknown_key_errors(oidc, @oidc_keys, "oidc.") ++
-      case oidc do
-        %{"issuer" => issuer} ->
-          if is_binary(issuer) and valid_port_match?(@issuer_re, issuer),
-            do: [],
-            else: [
-              "oidc.issuer must be an https:// URL with a plain host, " <>
-                "an optional port 1-65535, and no user info or control characters"
-            ]
+    insecure = Map.get(oidc, "insecure_http_issuer", false)
 
-        _ ->
-          ["oidc.issuer is missing"]
+    unknown_key_errors(oidc, @oidc_keys, "oidc.") ++
+      insecure_key_errors(insecure) ++
+      case oidc do
+        %{"issuer" => issuer} -> issuer_value_errors(issuer, insecure == true)
+        _ -> ["oidc.issuer is missing"]
       end
   end
 
   defp issuer_errors(%{"oidc" => _}), do: ["oidc must be a table with an issuer"]
   defp issuer_errors(_), do: ["oidc is missing (oidc.issuer is required)"]
 
-  defp origin(issuer) do
-    case Regex.run(@issuer_re, issuer) do
-      [_, host] -> "https://" <> host
-      [_, host, "443"] -> "https://" <> host
-      [_, host, port] -> "https://#{host}:#{String.to_integer(port)}"
+  defp insecure_key_errors(value) when is_boolean(value), do: []
+  defp insecure_key_errors(_), do: ["oidc.insecure_http_issuer must be a boolean"]
+
+  defp issuer_value_errors(issuer, insecure?) do
+    case is_binary(issuer) && Regex.run(@issuer_re, issuer) do
+      [_, "http" | _] when not insecure? ->
+        [
+          "oidc.issuer must be an https:// URL; an http:// issuer is valid only when " <>
+            "oidc.insecure_http_issuer is true (test and development only)"
+        ]
+
+      [_, _scheme, _host] ->
+        []
+
+      [_, _scheme, _host, port] ->
+        if port_ok?(port), do: [], else: [issuer_format_error()]
+
+      _ ->
+        [issuer_format_error()]
     end
   end
+
+  defp issuer_format_error do
+    "oidc.issuer must be an https:// URL with a plain host, " <>
+      "an optional port 1-65535, and no user info or control characters"
+  end
+
+  defp origin(issuer) do
+    case Regex.run(@issuer_re, issuer) do
+      [_, scheme, host] -> scheme <> "://" <> host
+      [_, "https", host, "443"] -> "https://" <> host
+      [_, "http", host, "80"] -> "http://" <> host
+      [_, scheme, host, port] -> "#{scheme}://#{host}:#{String.to_integer(port)}"
+    end
+  end
+
+  @doc """
+  Log the startup warning when `insecure_http_issuer` is true. It logs nothing
+  when the key is false. The text is fixed and has no config value.
+  """
+  @spec log_startup_warning(map()) :: :ok
+  def log_startup_warning(%{insecure_http_issuer: true}) do
+    # The event key is for log handlers; the console format does not print it.
+    # credo:disable-for-next-line Credo.Check.Warning.MissedMetadataKeyInLoggerConfig
+    Logger.error(
+      "INSECURE: oidc.insecure_http_issuer is true. The OIDC traffic may run " <>
+        "without TLS. An attacker on the network can read and change the tokens. " <>
+        "This is unsafe. Do not use it in production.",
+      event: :oidc_insecure_http_issuer
+    )
+  end
+
+  def log_startup_warning(_config), do: :ok
 
   defp read_secrets(dir) do
     if Files.dir?(dir) do
