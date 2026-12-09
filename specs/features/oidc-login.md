@@ -6,7 +6,7 @@ status: draft
 tags: [auth, oidc, security]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-09T13:15:00Z
+  at: 2026-12-09T13:34:00Z
 x-mqttlens-source: docs/DESIGN.md §4.1-4.2
 x-mqttlens-beads: [ml-6rc.1, ml-afc.2]
 ---
@@ -125,6 +125,9 @@ with no TLS in this setup. For this setup only, rule 6 has one narrow exception.
   secure context, so they accept these cookies there. The app never removes `Secure` and never
   removes the `__Host-` prefix to make the test work.
 - The `INSECURE:` startup warning of the http issuer exception also covers this exception.
+- The LiveView socket `check_origin` follows the same rule: it also allows
+  `http://localhost:<port>` and `http://127.0.0.1:<port>` only when `insecure_http_issuer = true`
+  ([Web security](/features/web-security.md), "Cross-site protection").
 - The exception is only for the `make integration` login test. Production config examples
   never use an `http://` redirect URI.
 
