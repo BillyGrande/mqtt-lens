@@ -11,7 +11,7 @@ defmodule MqttLens.Config.Limits do
 
   alias MqttLens.Config.Error
 
-  @overhead_bytes 384
+  @overhead_bytes 640
   @packet_margin_bytes 1_024
 
   # {key, default, min, max}
