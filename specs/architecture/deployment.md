@@ -5,10 +5,10 @@ description: Pod and release security, network policy, configuration and secrets
 status: draft
 tags: [deployment, kubernetes, security]
 generated:
-  by: claude-sonnet-5-5
-  at: 2026-12-09T00:06:30Z
+  by: claude-opus-5-5
+  at: 2026-12-09T16:01:10Z
 x-mqttlens-source: docs/DESIGN.md §8
-x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10]
+x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12]
 ---
 
 # Kubernetes
@@ -45,7 +45,11 @@ x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-m
 ## Configuration and secrets
 
 - Non-secret config: a ConfigMap with `mqtt-lens.toml` (roles, broker host, broker `client_id`,
-  limits, public host). The `client_id` is not a secret.
+  limits, public host, trusted proxy CIDRs). The `client_id` is not a secret.
+- Trusted proxies (owner decision 2026-12-09, D9): the top-level key `trusted_proxies` is a
+  list of CIDR strings of the proxies (Traefik) that the app trusts for `X-Forwarded-For`.
+  The default is `[]` (trust no proxy). A bad value stops startup. Details: "Request limits"
+  in [web security](/features/web-security.md).
 - Secrets: a Kubernetes Secret (the deployment chooses the source, for example External Secrets), mounted as files:
   OIDC client secret, MQTT password, `secret_key_base`, signing and encryption salts.
   With `anonymous = true` in `[broker]` the Secret has no MQTT password file. If an entry
@@ -54,7 +58,7 @@ x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-m
   access (opt-in)").
 - `config/runtime.exs` reads the files. Startup fails (fail closed) on: a missing secret,
   an invalid filter, an `http://` issuer, a `check_origin` that is not an exact `https://`
-  origin, or unknown config keys. For `mqtt_password` the rule is about the entry with that
+  origin, a bad `trusted_proxies` value, or unknown config keys. For `mqtt_password` the rule is about the entry with that
   name in the secrets directory ([broker ingest](/features/broker-ingest.md), "The
   `mqtt_password` entry"):
   - `anonymous` absent or `false`: a missing entry, an empty or whitespace-only file, a

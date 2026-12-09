@@ -6,9 +6,9 @@ status: draft
 tags: [architecture, overview]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-09T10:50:24Z
+  at: 2026-12-09T16:01:10Z
 x-mqttlens-source: docs/DESIGN.md §1, §3
-x-mqttlens-beads: [ml-6rc.1, ml-gc6]
+x-mqttlens-beads: [ml-6rc.1, ml-gc6, ml-afc.12]
 ---
 
 # Overview
@@ -95,7 +95,7 @@ The process tree below the pod is in [supervision tree](/architecture/supervisio
 | Language | Elixir 1.20.5 on Erlang/OTP 28.5.0.8 (pinned in `.tool-versions`; S0-tested) | Type inference for all constructs; memory-safe VM. |
 | Web | Phoenix 1.8.17 + LiveView 1.2.15 on Bandit 1.15 (S0-tested; pinned in `mix.lock`) | Server-rendered live UI, no public JSON API, HEEx auto-escaping. `compile --warnings-as-errors` is clean on 1.20.5. |
 | Generator | `mix phx.new mqtt_lens --no-ecto --no-mailer --no-gettext --no-dashboard`, then remove daisyUI | No database, no mailer, no LiveDashboard. daisyUI is a git dependency from GitHub that we do not need. |
-| OIDC | `oidcc` 3.9 + `oidcc_plug` 0.5 (Erlang Ecosystem Foundation) | OpenID-certified. PKCE, nonce, claim and signature checks. (Not yet compiled on 1.20 — step 3 checks it.) |
+| OIDC | `oidcc` 3.9 (Erlang Ecosystem Foundation) | OpenID-certified. PKCE, nonce, claim and signature checks. No `oidcc_plug` (owner decision 2026-12-09, D4): the flow state stays in `Auth.Flows` (ETS). (Not yet compiled on 1.20 — step 3 checks it.) |
 | MQTT | `emqtt` 1.16.2 (EMQ) with `BUILD_WITHOUT_QUIC=1` **and** `{:quicer, ">= 0.0.0", only: :never_env, override: true}` | S0: the env var alone is not enough — Mix still compiles `quicer` (msquic, C). With the override, `_build` contains no `.so` file. CI fails if any `.so` appears in `_build`. Other deps: `gun`, `cowlib`, `getopt`. |
 | JSON | Built-in `JSON` module for decoding (string keys); `Jason` (already a Phoenix dependency) for pretty print | No atoms from payloads. |
 | Rate limit | `hammer` with the ETS backend | Per-IP and per-session limits. |

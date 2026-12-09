@@ -6,9 +6,9 @@ status: draft
 tags: [auth, oidc, security]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-09T13:34:00Z
+  at: 2026-12-09T16:01:10Z
 x-mqttlens-source: docs/DESIGN.md §4.1-4.2
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2, ml-afc.12]
 ---
 
 # OIDC login
@@ -32,6 +32,7 @@ The provider must:
    The app sends each request to the provider (discovery, JWKS from `jwks_uri`, token, userinfo)
    over TLS with a certificate check and a host name check. The exception above is the only case
    with no TLS.
+   For a discovery document that the app cannot read, see "Discovery at startup".
 2. Put an `issuer` value in the discovery document that is equal to the configured `issuer`
    (exact string match). If it is not equal, startup fails (fail closed, T13 mix-up).
 3. Support the Authorization Code flow with PKCE `S256`.
@@ -49,6 +50,8 @@ The provider must:
 The provider can also:
 
 - Publish `end_session_endpoint`. Then logout is RP-initiated logout. If not, logout is local only.
+  For RP-initiated logout, the provider must accept the exact `post_logout_redirect_uri`
+  `<app base URL>/auth/logged-out` (see "Redirect URI and post-logout URI of the app").
 - Publish `userinfo_endpoint`. This is necessary only when `groups_source = "userinfo"`.
 
 The provider (or the IdP behind it) enforces MFA. The app does not.
@@ -72,6 +75,41 @@ An unknown key stops startup (fail closed).
 
 There is no config key for the token endpoint authentication method. The app selects it from
 discovery (see "Token endpoint authentication").
+
+## Redirect URI and post-logout URI of the app
+
+Owner decision 2026-12-09 (D1 and D7, ml-afc.12). There is no config key for these values.
+
+- The app base URL is the URL of the Phoenix endpoint (`url` config): the scheme, the host and
+  the port. The port is in the URL only when it is not the default port of the scheme.
+- The redirect URI is `<app base URL>/auth/callback`.
+- The `post_logout_redirect_uri` is `<app base URL>/auth/logged-out`.
+- In production, `config/runtime.exs` sets the endpoint `url` to scheme `https`, host
+  `public_host`, port 443. Thus production always gives
+  `https://<public_host>/auth/callback` and `https://<public_host>/auth/logged-out`.
+- An `http://` loopback redirect URI can come only from a non-production endpoint `url` (the
+  `make integration` test config). See "Test exception: http://localhost redirect URI".
+- `MqttLens.Config.Oidc` makes these values and checks them at startup: rule 6 of "Provider
+  requirements" and the rules of the test exception. A failed check stops startup (fail
+  closed). `config/runtime.exs` calls this check in production. Tests call it directly.
+
+## Discovery at startup
+
+Owner decision 2026-12-09 (D3, ml-afc.12, closes concern 3).
+
+- Wrong discovery content stops the app (fail closed). Wrong content is: an `issuer` that is
+  not equal to the configured issuer (rule 2), an endpoint URL that is not `https://` outside
+  the http issuer exception (rule 1), or no supported token endpoint authentication method
+  ("Token endpoint authentication"). This rule applies to each discovery document that the app
+  reads, at startup and after a retry.
+- A discovery document that the app cannot read (network error, timeout, HTTP error) does not
+  stop the app. The provider worker tries again with backoff. Until a discovery document
+  passes all checks:
+  - `/readyz` returns 503.
+  - `GET /auth/login` and `GET /auth/callback` return 503. The app makes no flow state and
+    sends no request to the provider endpoints.
+- Reason: a short provider outage and the image test (issuer `https://idp.test`, no network)
+  must not give a crash loop.
 
 ## Test and development exception: http issuer
 
@@ -125,8 +163,11 @@ with no TLS in this setup. For this setup only, rule 6 has one narrow exception.
   secure context, so they accept these cookies there. The app never removes `Secure` and never
   removes the `__Host-` prefix to make the test work.
 - The `INSECURE:` startup warning of the http issuer exception also covers this exception.
-- The LiveView socket `check_origin` follows the same rule: it also allows
-  `http://localhost:<port>` and `http://127.0.0.1:<port>` only when `insecure_http_issuer = true`
+- The LiveView socket `check_origin` follows the same rule. Owner decision 2026-12-09 (D2,
+  ml-afc.12): when `insecure_http_issuer = true` and the redirect URI is an `http://` loopback
+  URI, the app adds one origin to the list: the exact origin (scheme, host and port) of the
+  redirect URI. The app does not add the other loopback host, because the `__Host-` cookie is
+  host-only. The `check_origin` list in the config file stays `https://` only
   ([Web security](/features/web-security.md), "Cross-site protection").
 - The exception is only for the `make integration` login test. Production config examples
   never use an `http://` redirect URI.
@@ -172,6 +213,10 @@ Ways to prevent this (deployment choice):
 
 # Login flow
 
+The user starts at `GET /login`, the login page of the app (owner decision 2026-12-09, D5). The
+page has one "Log in" button. The button starts step 1 ([routes](/features/routes.md), "Login
+page"). `/` without a session redirects to `/login`.
+
 1. `GET /auth/login`
    - Make `state` (256 bit), `nonce` (256 bit), and a PKCE verifier with `:crypto.strong_rand_bytes/1`.
    - Keep them in `Auth.Flows` (ETS, TTL 5 min, max 10 000 entries; when full, return 503).
@@ -207,9 +252,14 @@ Ways to prevent this (deployment choice):
 3. `DELETE /auth/logout` (a form with the CSRF token)
    - Delete the session. Close the user's sockets ([sessions](/features/sessions.md)).
    - RP-initiated logout (`logout = "auto"` and discovery has `end_session_endpoint`): redirect to
-     `end_session_endpoint` with `id_token_hint` and `post_logout_redirect_uri`.
-   - Local logout (else): show a page that tells the user that the mqtt-lens session has ended
-     and that the provider session can still be active. Do not redirect to `/auth/login`.
+     `end_session_endpoint` with `id_token_hint` and `post_logout_redirect_uri` =
+     `<app base URL>/auth/logged-out` (owner decision 2026-12-09, D7). After the provider
+     logout, the provider sends the user to this page.
+   - Local logout (else): a 303 redirect to `GET /auth/logged-out` (owner decision 2026-12-09,
+     D6, post/redirect/get). Do not redirect to `/auth/login`.
+   - The page `/auth/logged-out` tells the user that the mqtt-lens session has ended and that
+     the provider session can still be active ([routes](/features/routes.md), "Local logout
+     page"). This text is true after both kinds of logout.
 
 # Reference setup: Keycloak
 
@@ -222,6 +272,8 @@ The client settings:
 - One exact redirect URI: `https://<host>/auth/callback`. Web origin: `https://<host>`. No wildcards.
   Until ml-627.1, the test realm of `make integration` uses `http://localhost:4000/auth/callback`
   (see "Test exception: http://localhost redirect URI").
+- `post.logout.redirect.uris`: one exact value, `<app base URL>/auth/logged-out`. For the
+  test realm: `http://localhost:4000/auth/logged-out`.
 - Client authentication: client secret for the MVP. Later: `private_key_jwt` (oidcc supports it).
 - Mapper: `groups` claim in the ID token, full path on.
 - An upstream IdP (for example Entra ID) can enforce MFA before Keycloak gets the identity.
@@ -231,11 +283,10 @@ The client settings:
 1. **Nested claims.** `groups_claim` is a top-level claim name only. A claim in a nested object
    (for example Keycloak `realm_access.roles`) is not supported. Open: is a path syntax necessary
    after the beta?
-2. **Local logout page.** The local logout page needs a route. [Routes](/features/routes.md) is
-   not changed by ml-6rc.1. Follow-up task ml-6rc.2 adds it.
-3. **Discovery at startup.** If the discovery document cannot be read at startup, the app cannot
-   check rule 2. Proposal: `/readyz` is not ready until discovery succeeds and the issuer check
-   passes. Owner decision is necessary.
+2. **Local logout page (closed).** ml-6rc.2 added the route `/auth/logged-out`
+   ([routes](/features/routes.md)).
+3. **Discovery at startup (closed, owner decision 2026-12-09, D3).** See "Discovery at
+   startup".
 4. **Other providers not tested.** Only Keycloak runs in CI. The provider requirements are the
    contract for other providers. The beta README says "Tested with EMQX and Keycloak".
 5. **The http issuer exception is temporary (concern).** `insecure_http_issuer` lets OIDC
@@ -247,15 +298,13 @@ The client settings:
    For `make integration`, the app accepts an `http://localhost` or `http://127.0.0.1`
    redirect URI only when `insecure_http_issuer = true` (see "Test exception: http://localhost
    redirect URI"). The `__Host-` cookies stay `Secure`. ml-627.1 removes this exception before
-   the M8 security review passes. Open points that stay:
-   - The beta Compose file (deferred with ml-6rc.3) is not part of this decision.
-   - Not all HTTP clients send a `Secure` cookie over `http://localhost`. Some browsers and
-     some non-browser test clients (for example a cookie jar in an Elixir HTTP client) do not.
-     The M4 login test must use a client that sends it. If no such client is usable, an owner
-     decision is necessary. The fix must not remove `Secure` or the `__Host-` prefix.
-   - This spec does not say how the app gets its own redirect URI (for example from the
-     endpoint URL config). The M4 task that builds the callback must state it and must put the
-     startup check of the exception rules in that place.
+   the M8 security review passes.
+   - The beta Compose file (deferred with ml-6rc.3) is not part of this decision. This point
+     stays open.
+   - (a) The test client and `Secure` cookies over `http://localhost`: closed by the owner
+     decision 2026-12-09 (D8). See "Full login test" in [tests](/architecture/testing.md).
+   - (b) The source of the redirect URI and the place of the startup check: closed by the
+     owner decision 2026-12-09 (D1). See "Redirect URI and post-logout URI of the app".
 
 # Citations
 
