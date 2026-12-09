@@ -1,15 +1,51 @@
 ---
 type: architecture
 title: MVP plan
-description: Ordered build steps for the MVP, with the security review as a hard gate.
+description: Frozen MVP scope, the freeze rule, and the ordered build steps, with the security review as a hard gate.
 status: draft
 tags: [plan, mvp]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T09:00:00Z
+  at: 2026-12-09T10:50:24Z
 x-mqttlens-source: docs/DESIGN.md §13
-x-mqttlens-beads: [ml-6rc.1]
+x-mqttlens-beads: [ml-6rc.1, ml-gc6]
 ---
+
+# Frozen MVP scope (owner decision 2026-12-09)
+
+The MVP scope is frozen. The MVP is:
+
+1. The app connects to one MQTT broker.
+2. The frontend shows the subscribed topics in real time.
+3. The app has a login page.
+
+Feature milestones in the MVP:
+
+| Milestone | In the MVP |
+|---|---|
+| M3 | `Authz`: topic matcher, `Role`, `Scope`. Per-role topic visibility stays in the MVP. |
+| M4 | OIDC login, sessions, socket lifetime. The login stays OIDC as specified. Keycloak is the reference provider. |
+| M5 | Broker ingest, `Store`, `Dispatcher`, limits. |
+| M6 | `TopicsLive`: topic tree, message count, last message, live updates, payload views (text, JSON, hex). **No topic history view.** |
+
+Delivery steps M7 (image, manifests, NetworkPolicies), M8 (security review) and M9 (first
+deployment) stay in the MVP with no change. M8 stays the hard gate before the first public route.
+
+Not in the MVP (after the MVP):
+
+- The topic history view in `TopicsLive`. The `Store` keeps `history_per_topic` as specified
+  ([resource safety](/architecture/resource-safety.md)). Only the UI does not show the history in the MVP.
+- The Docker Compose beta (M7-lite, ml-6rc.3).
+
+## Freeze rule
+
+Until the MVP is done, a spec changes only for one of these reasons:
+
+1. The code and the spec do not agree.
+2. The owner makes an explicit decision.
+3. A review finds a P0 or P1 security problem.
+
+Review findings P2, P3 and nit, and items about spec wording, go to M10. They do not block the MVP.
 
 # MVP plan
 
@@ -21,6 +57,7 @@ x-mqttlens-beads: [ml-6rc.1]
 4. `Broker` + `Store` + `Dispatcher` + limits + resource tests, against the reference broker
    (EMQX) in Docker.
 5. `TopicsLive`: tree, topic detail, live updates, payload views + LiveView and XSS tests.
+   No topic history view in the MVP (see "Frozen MVP scope").
 6. Image (amd64 + arm64), manifests, NetworkPolicies.
 7. Security review (Opus reviewer agent + human sign-off). **Hard gate: no public route before it passes.**
 8. First deployment (public, OIDC login only).
@@ -30,16 +67,19 @@ step 7 is M8, step 8 is M9.
 
 # v0.1 beta cut
 
-Owner decision 2026-12-08 (epic ml-6rc). A v0.1 beta comes **before** the security review (M8)
-and the first deployment (M9). A GitHub user runs the beta on their own machine.
+Owner decision 2026-12-08 (epic ml-6rc). A GitHub user runs the v0.1 beta on their own machine.
+
+Changed by the owner decision 2026-12-09 ("Frozen MVP scope"): M7-lite (the Docker Compose beta,
+ml-6rc.3) is not in the MVP. The beta release comes **after** the MVP. The old order "beta before
+M8 and M9" is not valid now. The table and the rules below stay for the beta release after the MVP.
 
 | Milestone | In the beta |
 |---|---|
 | M3 core | Topic matcher, `Role`, `Scope`, and the role config load. Hardening nits of M3 are not a gate. |
 | M4 | OIDC login, sessions, socket lifetime. OIDC stays in the beta. |
 | M5 | Broker ingest, `Store`, `Dispatcher`, limits. |
-| M6 | `TopicsLive`: tree, topic detail, live updates, payload views. |
-| M7-lite | Container image and a Docker Compose file with EMQX and a demo Keycloak realm. No Kubernetes manifests, no NetworkPolicies. |
+| M6 | `TopicsLive`: tree, topic detail, live updates, payload views. No topic history view. |
+| M7-lite | After the MVP. Container image and a Docker Compose file with EMQX and a demo Keycloak realm. No Kubernetes manifests, no NetworkPolicies. |
 
 Rules for the beta:
 
@@ -61,4 +101,9 @@ Rules for the beta:
 1. **Beta without security review.** The beta does not pass M8. A user can still put the beta on
    the public internet. Proposal: the BETA notice says that the beta has no security review and
    must not be exposed to the internet. Owner decision is necessary.
-2. **M7-lite and M7.** The full M7 (manifests, NetworkPolicies) comes after the beta and before M8.
+2. **M7-lite and M7.** Changed 2026-12-09: the full M7 (manifests, NetworkPolicies) is in the MVP
+   and comes before M8. M7-lite comes after the MVP.
+3. **Order of the beta and M8.** Open question for the owner. With M7-lite after the MVP, the
+   beta comes after M8. The beta then has a security review, but the review did not examine the
+   Docker Compose setup or `insecure_http_issuer = true`. Concern 1 stays open until the owner
+   decides it.
