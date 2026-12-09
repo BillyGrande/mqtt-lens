@@ -6,9 +6,9 @@ status: draft
 tags: [auth, sessions, security]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T09:10:00Z
+  at: 2026-12-09T13:15:00Z
 x-mqttlens-source: docs/DESIGN.md §4.3, §4.5
-x-mqttlens-beads: [ml-6rc.2]
+x-mqttlens-beads: [ml-6rc.2, ml-afc.2]
 ---
 
 # Sessions
@@ -20,6 +20,8 @@ x-mqttlens-beads: [ml-6rc.2]
 - Cookie `__Host-mlens`: `Secure; HttpOnly; SameSite=Lax; Path=/`, no `Domain`.
   - `Lax`, not `Strict`: the first request after the OIDC provider redirect is cross-site.
     CSRF protection comes from [web security](/features/web-security.md).
+  - The test exception for an `http://localhost` redirect URI ([OIDC login](/features/oidc-login.md))
+    does not change these attributes. Browsers treat `http://localhost` as a secure context.
 - Idle timeout 30 min. Absolute timeout 8 h. Then the user must log in again.
 - Max 5 sessions per `sub`. The oldest session is deleted.
 - Max 10 000 sessions in total. When full, new logins get 503 (no eviction of active users).

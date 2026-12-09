@@ -6,9 +6,9 @@ status: draft
 tags: [auth, oidc, security]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T09:00:00Z
+  at: 2026-12-09T13:15:00Z
 x-mqttlens-source: docs/DESIGN.md §4.1-4.2
-x-mqttlens-beads: [ml-6rc.1]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2]
 ---
 
 # OIDC login
@@ -38,7 +38,10 @@ The provider must:
 4. Support a confidential client with `client_secret_basic` or `client_secret_post`. The app
    selects the method from discovery (see "Token endpoint authentication").
 5. Sign ID tokens with RS256, PS256 or ES256, and publish the keys at `jwks_uri`.
-6. Accept one exact redirect URI: `https://<host>/auth/callback`. No wildcards.
+6. Accept one exact redirect URI: `https://<host>/auth/callback`. No wildcards. The only
+   exception: `insecure_http_issuer = true` **and** the redirect URI is
+   `http://localhost:<port>/auth/callback` or `http://127.0.0.1:<port>/auth/callback` (test
+   only, see "Test exception: http://localhost redirect URI").
 7. Send the group claim (see `groups_claim`) in the ID token or in the userinfo response.
    Only the provider administrator can set the values of this claim (deployment requirement,
    T13). The user cannot edit them.
@@ -103,6 +106,31 @@ written exception to the `https://` rule.
 
 Follow-up ml-627.1 (before M8 passes) replaces this exception: a local CA in Docker Compose and
 a Keycloak certificate that the app trusts. Then the key is removed.
+
+## Test exception: http://localhost redirect URI
+
+Owner decision 2026-12-09 (ml-afc.2, closes concern 6 for M4). The test realm of
+`make integration` has the redirect URI `http://localhost:4000/auth/callback`. The app runs
+with no TLS in this setup. For this setup only, rule 6 has one narrow exception.
+
+- The exception applies only when `insecure_http_issuer = true`. It has no config key of its
+  own. When the key is `false`, each `http://` redirect URI stops startup.
+- The host of the redirect URI must be exactly `localhost` or `127.0.0.1`. The scheme is
+  `http`, the path is `/auth/callback`, any port. No other host, no other loopback form (for
+  example `[::1]` or `127.0.0.2`), no wildcards.
+- Each other `http://` redirect URI stays refused, also when `insecure_http_issuer = true`.
+  The app does not start with it (fail closed).
+- The cookies do not change. `__Host-mlens` and `__Host-mlens-flow` stay `Secure` with the
+  `__Host-` prefix ([sessions](/features/sessions.md)). Browsers treat `http://localhost` as a
+  secure context, so they accept these cookies there. The app never removes `Secure` and never
+  removes the `__Host-` prefix to make the test work.
+- The `INSECURE:` startup warning of the http issuer exception also covers this exception.
+- The exception is only for the `make integration` login test. Production config examples
+  never use an `http://` redirect URI.
+
+Removal: follow-up ml-627.1 removes this exception together with `insecure_http_issuer`, before
+the M8 security review passes. With the local CA of ml-627.1, the app runs over `https://` in
+the test setup, and the test realm redirect URI becomes `https://<host>/auth/callback`.
 
 ## Token endpoint authentication
 
@@ -189,6 +217,8 @@ The client settings:
 - Off: direct access grants, implicit flow, service account, front-channel logout.
 - `pkce.code.challenge.method = S256` (Keycloak rejects requests without PKCE).
 - One exact redirect URI: `https://<host>/auth/callback`. Web origin: `https://<host>`. No wildcards.
+  Until ml-627.1, the test realm of `make integration` uses `http://localhost:4000/auth/callback`
+  (see "Test exception: http://localhost redirect URI").
 - Client authentication: client secret for the MVP. Later: `private_key_jwt` (oidcc supports it).
 - Mapper: `groups` claim in the ID token, full path on.
 - An upstream IdP (for example Entra ID) can enforce MFA before Keycloak gets the identity.
@@ -210,12 +240,19 @@ The client settings:
    default `false`, the `INSECURE:` warning at each startup and the BETA notice. Follow-up
    ml-627.1 removes the exception before the M8 security review passes. It adds a local CA to the
    Docker Compose file, a Keycloak certificate and a config key for the trusted CA.
-6. **Redirect URI and cookie on the local beta (open question).** The exception covers only the
-   issuer. Rule 6 (`https://<host>/auth/callback`) and the `__Host-` cookies (Secure) do not
-   change. Most browsers treat `http://localhost` as a secure context, but not all browsers
-   accept a Secure cookie on it. Open: does the beta Compose file serve the app over `https://`,
-   or does it use `http://localhost`? Owner decision is necessary. ml-627.1 can solve this with
-   the same local CA.
+6. **Redirect URI and cookie on the local setup (closed for M4, owner decision 2026-12-09).**
+   For `make integration`, the app accepts an `http://localhost` or `http://127.0.0.1`
+   redirect URI only when `insecure_http_issuer = true` (see "Test exception: http://localhost
+   redirect URI"). The `__Host-` cookies stay `Secure`. ml-627.1 removes this exception before
+   the M8 security review passes. Open points that stay:
+   - The beta Compose file (deferred with ml-6rc.3) is not part of this decision.
+   - Not all HTTP clients send a `Secure` cookie over `http://localhost`. Some browsers and
+     some non-browser test clients (for example a cookie jar in an Elixir HTTP client) do not.
+     The M4 login test must use a client that sends it. If no such client is usable, an owner
+     decision is necessary. The fix must not remove `Secure` or the `__Host-` prefix.
+   - This spec does not say how the app gets its own redirect URI (for example from the
+     endpoint URL config). The M4 task that builds the callback must state it and must put the
+     startup check of the exception rules in that place.
 
 # Citations
 

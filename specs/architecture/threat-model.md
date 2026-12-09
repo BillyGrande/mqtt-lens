@@ -6,9 +6,9 @@ status: draft
 tags: [security, threat-model]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-08T22:57:41Z
+  at: 2026-12-09T13:15:00Z
 x-mqttlens-source: docs/DESIGN.md §2
-x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.8]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.8, ml-afc.2]
 ---
 
 # Threat model
@@ -67,6 +67,10 @@ x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.
 - `insecure_http_issuer = true` (test and development only) removes TLS from OIDC traffic (T13).
   Controls: default `false`, an `INSECURE:` warning at each startup, the BETA notice. Follow-up
   ml-627.1 removes the exception before M8 passes ([OIDC login](/features/oidc-login.md)).
+  With the same key, the app also accepts an `http://localhost` or `http://127.0.0.1` redirect
+  URI for the `make integration` login test (owner decision 2026-12-09). Each other `http://`
+  redirect URI stops startup. The `__Host-` cookies stay `Secure`. ml-627.1 removes this
+  exception too.
 - A broker that cannot deny publish for one user removes the T19 control. The deployment owner
   accepts this risk ([broker ingest](/features/broker-ingest.md)).
 - `anonymous = true` in `[broker]` removes the T19 subscribe-only control: the app has no
