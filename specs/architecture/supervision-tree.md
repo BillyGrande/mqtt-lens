@@ -6,7 +6,7 @@ status: draft
 tags: [architecture, otp]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-09T11:52:14Z
+  at: 2026-12-09T13:40:00Z
 x-mqttlens-source: docs/DESIGN.md §3
 x-mqttlens-beads: [ml-mna.1, ml-mna.3]
 ---
@@ -73,6 +73,9 @@ start options, so tests can use small limits.
   It finds the topics to evict with the two eviction indexes (`:ordered_set` keyed by
   `{last_update_seq, topic}`), so each evicted item costs O(log n) and `put/1` never scans all
   topics ([resource safety](/architecture/resource-safety.md), "Eviction index").
+- `Store` has a catch-all `handle_call` that stops with `:unexpected_call`, so an unknown call
+  does not make a `function_clause` crash report with the call arguments ("Crash reports
+  (T17)"). The `handle_cast` and `handle_info` catch-alls drop the message without a log.
 - Reads run in the caller process and read ETS directly. They do not call the GenServer:
   - `Store.topics()`: the list of all topic names (binaries), sorted.
   - `Store.last(topic)`: the newest entry, or `nil`.
@@ -152,12 +155,36 @@ processes they can contain topics, payloads and the broker password. Thus:
   - `message`: the last message in a reduced form with no topic and no payload, for example
     `{:put, %{topic_bytes: 12, payload_bytes: 2048}}` or `{:publish, %{topic_bytes: 12,
     payload_bytes: 2048}}`. A message of an unknown shape becomes `:redacted`.
-  - `reason`: the exception module or the exit atom, and the stack trace with the arity in
-    place of the arguments (a `function_clause` error has the arguments in its top frame).
-    Other reason terms become `:redacted`.
+  - `reason`: the exception module or the exit atom. Other reason terms become `:redacted`.
+    `format_status/1` does not see the stack trace and cannot change it (see "As built:
+    catch-all `handle_call`" below).
   - `log` (the `:sys` debug log): `[]`.
   - `format_status/1` works for each state shape (also a state that is not the normal struct)
     and never raises.
+- As built (ml-mna.3, PR #71): `format_status/1` cannot remove the arguments of a
+  `function_clause` error. In OTP 28.5 `gen_server` `error_info/7` calls `format_status` with
+  the reason only and then adds the raw stack trace to the report (`{Reason, StackTrace}`). The
+  top frame of a `function_clause` error holds the call arguments, which can contain the topic
+  and the payload. Thus `Store` has a catch-all
+  `handle_call(_msg, _from, state)` that stops with the atom `:unexpected_call`. An unknown
+  call gives no `function_clause` frame with arguments. `Store` has no `handle_call` clause
+  that can raise `function_clause` for a call. The reason is an atom, so the report has no
+  argument frame. `Broker` and `Dispatcher` must do the same for their calls. The stack trace in
+  a report does not show arities: it shows the real arguments of the top frame, unless the log
+  filter changes them.
+- Residual risk (ml-mna.3.5): another error in the `put/1` path still logs raw arguments. A
+  `badarg` of a BIF (the top frame holds its arguments, for example `:ets.insert/2`) and a
+  `function_clause` of a private function with more than one clause are examples. Today this is
+  not reachable from MQTT input: `put/1` guards the binary types and the BIFs of the put path
+  cannot get a bad type. The reviewers rate it P2 and not blocking. Owner decision of
+  2026-12-09 (ml-mna.3.6): the global filter `MqttLens.LogFilter` in ml-mna.6 closes this risk.
+  It is one primary filter for the crash reports of all processes (`{:gen_server, :terminate}`,
+  `{:gen_statem, :terminate}`, `{:proc_lib, :crash}`). In each stack frame it puts the arity in
+  place of the arguments. It keeps the reason only if it is an atom; an exception becomes its
+  module name; any other reason becomes `:redacted`. It is added with
+  `:logger.add_primary_filter/2`, so it runs before `:logger_translator`. Until ml-mna.6 is
+  merged the risk stays open. Open nit ml-y05.14: `Store.format_reason/1` can pass a
+  non-frame list item unchanged (not reachable).
 - Elixir `Logger` keeps `handle_sasl_reports: false` (the default) in all envs. Thus the
   supervisor reports (with the child start arguments, which contain the broker config) and the
   `proc_lib` crash reports (with the mailbox) are not logged.
