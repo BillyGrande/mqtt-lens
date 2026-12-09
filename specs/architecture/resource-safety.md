@@ -6,7 +6,7 @@ status: draft
 tags: [resource-safety, beam, dos]
 generated:
   by: claude-sonnet-5-5
-  at: 2026-12-09T00:38:19Z
+  at: 2026-12-09T11:52:14Z
 x-mqttlens-source: docs/DESIGN.md §7.3-7.5
 x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10]
 ---
@@ -69,8 +69,19 @@ The store finds the least recently updated topics with two ETS tables of type `:
   is not `nil` and its size is above 0). The key is `{last_update_seq, topic}`.
 - A topic is in an index only while it is a candidate for that step. When a step removes the
   last candidate item of a topic, the store deletes the topic from that index.
-- `put/1` deletes the old key of the topic and inserts the new key in each index where the
-  topic is a candidate. Each of these is O(log n) (n = number of topics).
+- The message that `put/1` writes now (the current entry) is never a candidate. `put/1` does
+  these steps in this sequence:
+  1. It deletes the old key of the topic from the two indexes.
+  2. It inserts the new key in the history index only if the topic has history entries other
+     than the current entry. Step 1 of the eviction can then drop older history entries of
+     this topic, but never the current entry, because the current entry is the last message.
+  3. It runs the eviction (budget steps 1 and 2).
+  4. After the eviction, it inserts the new key in the payload index if the current entry has
+     a payload. Thus budget step 2 never sees the current entry.
+
+  Each index change is O(log n) (n = number of topics). If the current entry is the only item
+  that is left (possible only when check 1 does not hold, see concern 7), the eviction stops
+  with no candidate, and `put/1` returns `{:ok, seq}`.
 - Step 1 takes the first key of the history index (`:ets.first/1`) and drops the oldest history
   entry of that topic. Step 2 takes the first key of the payload index and drops that payload.
   The history entries of a topic are in an `:ordered_set` keyed by `{topic, seq}`, so the oldest
@@ -113,7 +124,18 @@ Example of a config that fails check 1: `max_topics = 1 000 000`, `max_topic_byt
 **Store floor check in `init/1` (decision for ml-mna.1.9).** The `Store` also does check 1 in
 `init/1`, with its own `@overhead_bytes` and the limits of its start options. If the check
 fails, `init/1` returns `{:stop, {:store_floor, floor, byte_budget}}` (two integers, no
-external data), so `start_link/1` returns `{:error, {:store_floor, floor, byte_budget}}`. This
+external data). Then no `Store` process stays alive and the start result is as follows
+(verified on OTP 28 and Elixir 1.20.5, ml-mna.3.1):
+
+- A caller that traps exits gets `{:error, {:store_floor, floor, byte_budget}}` from
+  `start_link/1`, and no `:EXIT` message stays in its mailbox.
+- A linked caller that does not trap exits (for example an ExUnit test process) stops with the
+  exit reason `{:store_floor, floor, byte_budget}` and does not get a return value.
+- Under a supervisor the child start fails with the same reason. ExUnit `start_supervised/1`
+  returns `{:error, {{:store_floor, floor, byte_budget}, child_info}}`.
+
+The test of this check (ml-mna.3 criterion 7d) uses `start_supervised/1` and asserts the last
+form. This
 is defense in depth: in prod `Config.Limits` stops startup first, and the check in the `Store`
 also stops a start with limits that a test or a later caller gives directly. Thus each test of
 the store uses limits that pass check 1. The `Store` does not do check 2 (the `Store` does not

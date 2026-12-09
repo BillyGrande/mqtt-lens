@@ -6,7 +6,7 @@ status: draft
 tags: [architecture, otp]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-09T00:31:36Z
+  at: 2026-12-09T11:52:14Z
 x-mqttlens-source: docs/DESIGN.md §3
 x-mqttlens-beads: [ml-mna.1, ml-mna.3]
 ---
@@ -55,9 +55,12 @@ start options, so tests can use small limits.
 - `MqttLens.Store` is a GenServer. It owns its ETS tables (`:protected`,
   `read_concurrency: true`). It is the only writer, so the byte budget stays consistent.
 - `init/1` does startup check 1 (store floor) with its own `@overhead_bytes` and the limits of
-  its start options. If the check fails, `start_link/1` returns
-  `{:error, {:store_floor, floor, byte_budget}}` ([resource safety](/architecture/resource-safety.md),
-  "Startup checks of the limits").
+  its start options. If the check fails, `init/1` returns
+  `{:stop, {:store_floor, floor, byte_budget}}` and no `Store` process stays alive. A caller
+  that traps exits gets `{:error, {:store_floor, floor, byte_budget}}` from `start_link/1`. A
+  linked caller that does not trap exits stops with that reason. ExUnit `start_supervised/1`
+  returns `{:error, {{:store_floor, floor, byte_budget}, child_info}}`
+  ([resource safety](/architecture/resource-safety.md), "Startup checks of the limits").
 - `Store.put(%{topic: binary, payload: binary, retain: boolean, qos: 0..2})` is a
   `GenServer.call` with the timeout `store_call_timeout_ms`, a fixed constant of **1 000 ms**.
   It returns `{:ok, seq}` or `{:dropped, :max_topics}`. The call gives back pressure to the
