@@ -6,9 +6,9 @@ status: draft
 tags: [architecture, otp]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-09T13:40:00Z
+  at: 2026-12-11T16:00:00Z
 x-mqttlens-source: docs/DESIGN.md §3
-x-mqttlens-beads: [ml-mna.1, ml-mna.3]
+x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5]
 ---
 
 # Supervision tree
@@ -203,6 +203,37 @@ supervisor. The ingest supervisor is a plain `Supervisor` child spec in
 A crash of the `Dispatcher` restarts the `Dispatcher` and the `Broker`. `Broker`, `Store` and
 `Dispatcher` set `:message_queue_data` to `:off_heap`. In the `:test` env the application does
 not start the `Broker`. Integration tests start it with their own options.
+
+# Concerns and open questions
+
+1. **Start order of `Auth.Sessions` and `Phoenix.PubSub` (open, owner decision needed,
+   ml-afc.5).** `Auth.Sessions` broadcasts `"disconnect"` on the endpoint PubSub at each
+   deletion ([sessions](/features/sessions.md), "Socket lifetime (T12)"). The tree above starts
+   `Auth.Sessions` and `Auth.Flows` before `Phoenix.PubSub`. Facts:
+   - At startup the order works. No request comes before the endpoint starts, and the first
+     sweep comes one interval after `init/1`.
+   - At shutdown the children stop in reverse order. Thus `Phoenix.PubSub` stops before
+     `Auth.Sessions`, and a sweep in that time broadcasts on a stopped PubSub.
+   - `Phoenix.PubSub.broadcast/3` calls `Registry.meta/2`. When the PubSub is not running, this
+     raises `ArgumentError`. An exception in the `Auth.Sessions` process stops it, and its ETS
+     table and all sessions are lost (fail closed, but all users must log in again).
+   - The start order does not close the gap of a PubSub restart. The supervisor is
+     `one_for_one`, so `Auth.Sessions` keeps running while `Phoenix.PubSub` restarts, in each
+     order.
+
+   Recommendation (the architect), for the owner to decide:
+   - (a) Start `Phoenix.PubSub` before `Auth.Sessions`. The order of the children becomes:
+     `MqttLensWeb.Telemetry`, `Phoenix.PubSub`, `Auth.Sessions`, `Auth.Flows`, `Auth.Oidc`,
+     `RateLimit`, the ingest supervisor, then the endpoints. This is the dependency order. The
+     criterion 9 test of ml-afc.5 then changes from "Sessions < Flows < PubSub < Endpoint" to
+     "PubSub < Sessions < Flows < Endpoint".
+   - (b) `Auth.Sessions` deletes the ETS row first and then broadcasts. If the broadcast
+     raises or returns an error, `Auth.Sessions` does not stop. It logs one fixed event with no
+     token, no token hash and no `live_socket_id`. The session is gone in each case (fail
+     closed). The LiveView check every 60 s then closes the sockets of that session (T12
+     backup).
+
+   Until the owner decides, the tree above and the ml-afc.5 criterion 9 test stay as they are.
 
 # Citations
 
