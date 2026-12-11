@@ -1148,6 +1148,13 @@ defmodule MqttLens.BrokerTest do
     ssl_opts
   end
 
+  # A :ciphers entry can be a suite map or an OpenSSL or RFC suite name.
+  defp normalize_suite(%{} = suite), do: suite
+  defp normalize_suite(name) when is_list(name), do: normalize_suite(to_string(name))
+
+  defp normalize_suite(name) when is_binary(name),
+    do: :ssl.str_to_suite(String.to_charlist(name))
+
   defp write_ca_file(dir) do
     %{cert: der} = :public_key.pkix_test_root_cert(~c"Lens Test CA", [])
     path = Path.join(dir, "ca.pem")
@@ -1193,6 +1200,35 @@ defmodule MqttLens.BrokerTest do
         assert match_fun == :public_key.pkix_verify_hostname_match_fun(:https) or
                  match_fun.({:dns_id, String.to_charlist(@host)}, {:dNSName, ~c"*.example.org"}) ==
                    true
+      end
+    end
+
+    # ml-mna.5.2: with no :ciphers key, emqtt sets ssl:cipher_suites(all, V), which
+    # has RC4, DES and 3DES suites for TLS 1.2. The Broker must set :ciphers itself.
+    for version <- ["5.0", "3.1.1"] do
+      test "tls = true gives only OTP default cipher suites, no RC4, DES or 3DES (#{version})" do
+        start_stack()
+
+        %{opts: opts} =
+          start_connected(
+            broker: broker_config(tls: true, port: 8883, protocol_version: unquote(version))
+          )
+
+        ssl_opts = tls_opts(opts)
+
+        assert Keyword.has_key?(ssl_opts, :ciphers),
+               "ssl_opts has no :ciphers key; emqtt then offers ssl:cipher_suites(all, V)"
+
+        ciphers = ssl_opts |> Keyword.fetch!(:ciphers) |> Enum.map(&normalize_suite/1)
+        assert ciphers != []
+
+        default =
+          :ssl.cipher_suites(:default, :"tlsv1.3") ++ :ssl.cipher_suites(:default, :"tlsv1.2")
+
+        for suite <- ciphers do
+          assert suite in default, "suite not in the OTP default list: #{inspect(suite)}"
+          refute suite.cipher in [:rc4_128, :des_cbc, :"3des_ede_cbc"]
+        end
       end
     end
 
