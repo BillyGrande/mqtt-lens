@@ -6,9 +6,9 @@ status: draft
 tags: [auth, oidc, security]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-09T16:01:10Z
+  at: 2026-12-11T14:00:00Z
 x-mqttlens-source: docs/DESIGN.md §4.1-4.2
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2, ml-afc.12]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2, ml-afc.12, ml-afc.1]
 ---
 
 # OIDC login
@@ -144,6 +144,29 @@ written exception to the `https://` rule.
 
 Follow-up ml-627.1 (before M8 passes) replaces this exception: a local CA in Docker Compose and
 a Keycloak certificate that the app trusts. Then the key is removed.
+
+### As built (ml-afc.1, PR #81)
+
+The code agrees with the rules above, with these differences and limits:
+
+- The key is checked in `MqttLens.Config` (`lib/mqtt_lens/config.ex`), not yet in
+  `MqttLens.Config.Oidc` (ml-afc.3 moves it). `[oidc]` has two known keys: `issuer` and
+  `insecure_http_issuer`. Each other `[oidc]` key stops startup for now. A value that is not a
+  boolean stops startup. `load!/2` returns `:insecure_http_issuer` (`true` only for an explicit
+  `true`) and `:issuer_origin`.
+- The issuer can have a path. `:issuer_origin` has the scheme, the host and the port only. The
+  port is not in it when it is the default port of the scheme (443 for `https`, 80 for `http`).
+  The code does not check the discovery document, the endpoint URLs or the redirect URI yet
+  (ml-afc.3, ml-afc.4).
+- `config/runtime.exs` puts the two values in the app env keys `:oidc_origin` and
+  `:oidc_insecure_http_issuer` in production only. `MqttLens.Application.start/2` calls
+  `MqttLens.Config.log_startup_warning/1` before `Supervisor.start_link/2`. In a non-production
+  build the key is not read from the config file, so the warning does not run unless the app env
+  key is set (the `make integration` config, ml-afc.10).
+- The warning has the fixed text "INSECURE: oidc.insecure_http_issuer is true. The OIDC traffic
+  may run without TLS. ... This is unsafe. Do not use it in production.", level `:error`, and the
+  metadata `event: :oidc_insecure_http_issuer`. It has no config value, also no issuer origin.
+  The text says "may run without TLS" because the key also applies to an `https://` issuer.
 
 ## Test exception: http://localhost redirect URI
 

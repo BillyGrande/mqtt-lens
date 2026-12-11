@@ -6,9 +6,9 @@ status: draft
 tags: [web-security, csp, xss]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-09T16:01:10Z
+  at: 2026-12-11T14:00:00Z
 x-mqttlens-source: docs/DESIGN.md §6
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1]
 ---
 
 # Web security
@@ -43,6 +43,11 @@ Cache-Control: public, max-age=31536000, immutable   (digested assets only)
   [OIDC login](/features/oidc-login.md)). The same rule applies to the origins from discovery:
   the app adds an `http://` origin only when `insecure_http_issuer = true`. When the key is
   `false`, `form-action` has no `http://` origin.
+- As built (ml-afc.1, PR #81): `MqttLensWeb.Plugs.SecurityHeaders` puts `'self'` and the one
+  value of the app env key `:oidc_origin` in `form-action`. This value is `issuer_origin` of
+  `MqttLens.Config` (an `http://` origin only when `insecure_http_issuer = true`). The origins of
+  `authorization_endpoint` and `end_session_endpoint` from discovery are not in `form-action`
+  yet (ml-afc.4). `check_origin` is not changed: it stays `https://` only (ml-afc.3).
 - `put_secure_browser_headers/2` with these values in the router pipeline.
   `OpsEndpoint` sends no HTML.
 
