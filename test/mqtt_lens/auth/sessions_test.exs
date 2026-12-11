@@ -6,6 +6,10 @@ defmodule MqttLens.Auth.SessionsTest do
   architecture/supervision-tree.md ("Supervision tree"),
   architecture/threat-model.md (T11, T12).
 
+  The stricter and changed tests of round 2 come from the architect answers
+  4 and 5 and the owner decision of 2026-12-11 on concern 3 (comments on
+  ml-afc.5; spec rules on task/ml-afc.5-specs).
+
   Contract under test:
 
     * `Sessions.start_link/1` takes these options. A missing option has the
@@ -16,25 +20,37 @@ defmodule MqttLens.Auth.SessionsTest do
           (default 8 h).
         * `:max_per_sub` (default 5), `:max_sessions` (default 10 000).
         * `:sweep_interval_ms` (default 60 000).
+      The GenServer state is a map or struct with the key
+      `:sweep_interval_ms` (architect answer 4).
       The process has the registered name `MqttLens.Auth.Sessions`. The tests
       stop the child of the application supervisor (if it exists), start
       their own process with `start_supervised/1`, and restart the
       application child at the end.
     * `create(attrs)` takes a map with `sub`, `email`, `name`, `roles`,
       `scope` and `id_token`. It returns `{:ok, token}` or `{:error, :full}`.
+      The total check comes before the per-sub eviction: when the total is
+      full, create deletes nothing, also when expired sessions are in the
+      table and when the sub has `max_per_sub` sessions (answer 5a).
       The token is 256 bit: 32 bytes, or the URL-safe Base64 text of
       32 bytes. The ETS key is `:crypto.hash(:sha256, token)`.
     * `lookup(token)` returns `{:ok, session}` or `{:error, reason}`. It does
       not change the last activity.
-    * `touch(token)` returns `:ok` for a valid session. It never makes an
-      expired or deleted session valid again.
+    * `touch(token)` returns `:ok` for a valid session. For an expired
+      session it does the same as `lookup/1`: it deletes the session,
+      broadcasts "disconnect" and returns `{:error, reason}` (answer 5c).
+      For an unknown or bad token it returns `{:error, reason}`.
+    * `live_socket_id` is `"sessions:"` and the 64 lowercase hex characters
+      of SHA-256(token) (answer 5b).
     * `delete(token)` returns `:ok`, also for an unknown token.
     * A session is a struct. `created_at` and `last_active_at` are values of
       the injected clock.
     * A deletion broadcasts `%Phoenix.Socket.Broadcast{event: "disconnect"}`
       on the `live_socket_id` of the session on `MqttLens.PubSub`, the
       PubSub of `MqttLensWeb.Endpoint` (as `MqttLensWeb.Endpoint.broadcast/3`
-      does).
+      does). `Auth.Sessions` deletes the ETS row first, then broadcasts. If
+      the broadcast fails (`Phoenix.PubSub` is not running), the process does
+      not stop and logs one fixed event with no token, token hash or
+      `live_socket_id` (owner decision 2026-12-11).
     * Tests read the ETS tables of the process inside the process
       (`:sys.replace_state/2`), so they work for `:protected` and
       `:private` tables.
@@ -42,6 +58,8 @@ defmodule MqttLens.Auth.SessionsTest do
   The tests are not async: the process has a registered name.
   """
   use ExUnit.Case, async: false
+
+  import ExUnit.CaptureLog
 
   alias MqttLens.Auth.Sessions
   alias MqttLens.Authz.Scope
@@ -233,7 +251,19 @@ defmodule MqttLens.Auth.SessionsTest do
       assert session.id_token == a.id_token
       assert session.created_at == @t0
       assert session.last_active_at == @t0
-      assert String.downcase(session.live_socket_id) == socket_id(token)
+      assert session.live_socket_id == socket_id(token)
+    end
+
+    test "live_socket_id is sessions: and 64 lowercase hex characters (answer 5b)",
+         %{clock: clock} do
+      start_sessions(clock)
+
+      for i <- 1..20 do
+        token = create!("user-#{i}")
+        assert {:ok, session} = Sessions.lookup(token)
+        assert session.live_socket_id =~ ~r/\Asessions:[0-9a-f]{64}\z/
+        assert session.live_socket_id == socket_id(token)
+      end
     end
 
     test "the session has no access token and no refresh token field", %{clock: clock} do
@@ -366,6 +396,53 @@ defmodule MqttLens.Auth.SessionsTest do
       assert {:error, _} = Sessions.lookup(token)
     end
 
+    test "touch/1 at the idle edge deletes the session and broadcasts (answer 5c)",
+         %{clock: clock} do
+      pid = start_sessions(clock)
+      token = create!("alice")
+      other = create!("bob")
+      id = subscribe(token)
+
+      set_time(clock, @t0 + @idle)
+      assert {:error, _} = Sessions.touch(token)
+
+      assert_receive %Broadcast{topic: ^id, event: "disconnect"}
+      # The row is gone, so last_active_at did not change to the touch time.
+      refute contains?(dump_tables(pid), token_hash(token))
+      assert contains?(dump_tables(pid), token_hash(other))
+
+      # Deleted, not only refused: it is gone also at an earlier time.
+      set_time(clock, @t0)
+      assert {:error, _} = Sessions.lookup(token)
+    end
+
+    test "touch/1 at the absolute edge deletes the session and broadcasts (answer 5c)",
+         %{clock: clock} do
+      pid = start_sessions(clock)
+      token = create!("alice")
+      id = subscribe(token)
+
+      for t <- (@t0 + 20 * @min)..(@t0 + @absolute - @min)//(20 * @min) do
+        set_time(clock, t)
+        assert :ok = Sessions.touch(token)
+      end
+
+      t_last = @t0 + @absolute - @min
+      set_time(clock, t_last)
+      assert :ok = Sessions.touch(token)
+
+      set_time(clock, @t0 + @absolute)
+      assert {:error, _} = Sessions.touch(token)
+      assert_receive %Broadcast{topic: ^id, event: "disconnect"}
+      refute contains?(dump_tables(pid), token_hash(token))
+
+      # A touch of an expired session never changes last_active_at: at an
+      # earlier time the session is gone, not valid with a new activity.
+      set_time(clock, t_last)
+      assert {:error, _} = Sessions.lookup(token)
+      assert {:error, _} = Sessions.touch(token)
+    end
+
     test "small timeouts from the start options apply", %{clock: clock} do
       start_sessions(clock, idle_timeout_ms: 100, absolute_timeout_ms: 250)
       token = create!("alice")
@@ -392,7 +469,7 @@ defmodule MqttLens.Auth.SessionsTest do
 
       for bad <- [unknown, Base.url_encode64(unknown, padding: false), "", nil, 42, %{}] do
         assert {:error, _} = Sessions.lookup(bad)
-        refute Sessions.touch(bad) == :ok
+        assert {:error, _} = Sessions.touch(bad)
       end
     end
   end
@@ -463,6 +540,44 @@ defmodule MqttLens.Auth.SessionsTest do
       # Also for a sub that has a session already.
       assert {:error, :full} = Sessions.create(attrs("alice"))
 
+      Enum.each(tokens, fn t -> assert {:ok, _} = Sessions.lookup(t) end)
+      refute_received %Broadcast{event: "disconnect"}
+    end
+
+    test "when full with expired sessions, create returns {:error, :full} (answer 5a)",
+         %{clock: clock} do
+      pid = start_sessions(clock, max_sessions: 3)
+
+      tokens = for sub <- ["alice", "bob", "carol"], do: create!(sub)
+      Enum.each(tokens, &subscribe/1)
+
+      # All three are expired, but no lookup, touch or sweep removed them.
+      set_time(clock, @t0 + @idle)
+      assert {:error, :full} = Sessions.create(attrs("dave"))
+      assert {:error, :full} = Sessions.create(attrs("alice"))
+
+      rows = dump_tables(pid)
+      Enum.each(tokens, fn t -> assert contains?(rows, token_hash(t)) end)
+      refute_received %Broadcast{event: "disconnect"}
+    end
+
+    test "when full and the sub is at its maximum, create deletes nothing (answer 5a)",
+         %{clock: clock} do
+      pid = start_sessions(clock, max_sessions: 3, max_per_sub: 2)
+
+      a1 = create!("alice")
+      set_time(clock, @t0 + 1)
+      a2 = create!("alice")
+      set_time(clock, @t0 + 2)
+      b1 = create!("bob")
+      tokens = [a1, a2, b1]
+      Enum.each(tokens, &subscribe/1)
+
+      set_time(clock, @t0 + 3)
+      assert {:error, :full} = Sessions.create(attrs("alice"))
+
+      rows = dump_tables(pid)
+      Enum.each(tokens, fn t -> assert contains?(rows, token_hash(t)) end)
       Enum.each(tokens, fn t -> assert {:ok, _} = Sessions.lookup(t) end)
       refute_received %Broadcast{event: "disconnect"}
     end
@@ -540,6 +655,122 @@ defmodule MqttLens.Auth.SessionsTest do
     end
   end
 
+  # --- owner decision 2026-12-11: failed broadcast ---------------------------
+
+  describe "failed broadcast (owner decision 2026-12-11)" do
+    setup do
+      # The event can have any level, so the test lets each level through.
+      level = Logger.level()
+      Logger.configure(level: :debug)
+      on_exit(fn -> Logger.configure(level: level) end)
+      :ok
+    end
+
+    test "delete/1 deletes the row, Sessions does not stop, one fixed event is logged",
+         %{clock: clock} do
+      pid = start_sessions(clock)
+      a = create!("alice")
+      b = create!("bob")
+      c = create!("carol")
+      stop_pubsub()
+
+      log_a = capture_log(fn -> assert :ok = Sessions.delete(a) end)
+      log_b = capture_log(fn -> assert :ok = Sessions.delete(b) end)
+
+      assert Process.alive?(pid)
+      assert Process.whereis(Sessions) == pid
+
+      rows = dump_tables(pid)
+      refute contains?(rows, token_hash(a))
+      refute contains?(rows, token_hash(b))
+      assert {:error, _} = Sessions.lookup(a)
+      assert {:error, _} = Sessions.lookup(b)
+      assert {:ok, _} = Sessions.lookup(c)
+
+      assert events(log_a) == 1, "expected one log event, got: #{inspect(log_a)}"
+      assert events(log_b) == 1, "expected one log event, got: #{inspect(log_b)}"
+      assert normalize(log_a) == normalize(log_b), "the log event is not fixed"
+
+      for log <- [log_a, log_b], token <- [a, b] do
+        refute_secrets(log, token)
+      end
+    end
+
+    test "expiry, touch, the per-sub limit and the sweeper do not stop Sessions",
+         %{clock: clock} do
+      pid = start_sessions(clock, max_per_sub: 1, sweep_interval_ms: 10)
+      looked = create!("alice")
+      touched = create!("bob")
+      evicted = create!("carol")
+      swept = create!("dave")
+      stop_pubsub()
+
+      log =
+        capture_log(fn ->
+          # The per-sub limit deletes "evicted" (not expired yet).
+          set_time(clock, @t0 + @idle - 1)
+          assert {:ok, kept} = Sessions.create(attrs("carol"))
+
+          set_time(clock, @t0 + @idle)
+          assert {:error, _} = Sessions.lookup(looked)
+          assert {:error, _} = Sessions.touch(touched)
+          assert {:ok, _} = Sessions.lookup(kept)
+
+          await_sweep(pid)
+          assert Process.alive?(pid)
+          assert Process.whereis(Sessions) == pid
+          refute contains?(dump_tables(pid), token_hash(swept))
+        end)
+
+      rows = dump_tables(pid)
+
+      for token <- [looked, touched, evicted, swept] do
+        refute contains?(rows, token_hash(token))
+        refute_secrets(log, token)
+      end
+
+      assert events(log) >= 1
+    end
+  end
+
+  # Stops the PubSub child of the application supervisor and restarts it at
+  # the end of the test.
+  defp stop_pubsub do
+    assert :ok = Supervisor.terminate_child(MqttLens.Supervisor, Phoenix.PubSub.Supervisor)
+    on_exit(fn -> Supervisor.restart_child(MqttLens.Supervisor, Phoenix.PubSub.Supervisor) end)
+    assert Process.whereis(MqttLens.PubSub) == nil
+  end
+
+  defp secret_forms(token) do
+    hash = token_hash(token)
+
+    token_forms(token) ++
+      [
+        hash,
+        Base.encode16(hash, case: :lower),
+        Base.encode16(hash, case: :upper),
+        Base.encode64(hash),
+        Base.url_encode64(hash, padding: false),
+        socket_id(token)
+      ]
+  end
+
+  defp refute_secrets(log, token) do
+    for form <- secret_forms(token) do
+      refute String.contains?(log, form), "the log contains the token, hash or socket ID"
+      refute String.contains?(log, inspect(form)), "the log contains the token or hash"
+    end
+  end
+
+  # The log without the time stamp at the start of each line.
+  defp normalize(log), do: String.replace(log, ~r/^\d{2}:\d{2}:\d{2}\.\d{3} /m, "")
+
+  defp events(log) do
+    ~r/\[(debug|info|notice|warning|error|critical|alert|emergency)\]/
+    |> Regex.scan(log)
+    |> length()
+  end
+
   # --- criterion 7: sweeper -------------------------------------------------
 
   describe "sweeper (criterion 7)" do
@@ -581,6 +812,14 @@ defmodule MqttLens.Auth.SessionsTest do
 
       await_sweep(pid)
       refute contains?(dump_tables(pid), token_hash(token))
+    end
+
+    test "with no option, the sweep interval is 60 000 ms (answer 4)" do
+      pid = start_supervised!({Sessions, []})
+      state = :sys.get_state(pid)
+
+      assert is_map(state), "the state is not a map or struct: #{inspect(state)}"
+      assert Map.fetch(state, :sweep_interval_ms) == {:ok, 60_000}
     end
 
     test "the sweeper runs again after each interval", %{clock: clock} do
@@ -636,7 +875,7 @@ defmodule MqttLens.Auth.SessionsTest do
   # --- criterion 9: supervision tree ----------------------------------------
 
   describe "application supervisor (criterion 9)" do
-    test "Sessions and Flows start before PubSub and the endpoint" do
+    test "the order is PubSub, Sessions, Flows, then the endpoint (owner 2026-12-11)" do
       # which_children/1 lists the children in the reverse start order.
       ids =
         MqttLens.Supervisor
@@ -654,9 +893,9 @@ defmodule MqttLens.Auth.SessionsTest do
       pubsub = pos.(Phoenix.PubSub.Supervisor)
       endpoint = pos.(MqttLensWeb.Endpoint)
 
+      assert pubsub < sessions
       assert sessions < flows
-      assert flows < pubsub
-      assert pubsub < endpoint
+      assert flows < endpoint
     end
   end
 end
