@@ -20,9 +20,14 @@ defmodule MqttLensWeb.Endpoint do
     ]
   end
 
+  # WebSocket only (no long-poll). Bandit counts the full frame, header included.
+  @max_frame_size 65_536
+
   socket "/live", Phoenix.LiveView.Socket,
-    websocket: [connect_info: [session: {__MODULE__, :session_options, []}]],
-    longpoll: [connect_info: [session: {__MODULE__, :session_options, []}]]
+    websocket: [
+      max_frame_size: @max_frame_size,
+      connect_info: [session: {__MODULE__, :session_options, []}]
+    ]
 
   # Serve at "/" the static files from "priv/static" directory.
   #
