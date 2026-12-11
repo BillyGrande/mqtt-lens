@@ -4,6 +4,8 @@ check_origin = ["https://mqtt-lens.test"]
 
 [oidc]
 issuer = "https://idp.test/realms/test"
+client_id = "mqtt-lens"
+client_secret_file = "/run/secrets/mqtt-lens/oidc_client_secret"
 
 [broker]
 host = "broker.test"
