@@ -34,4 +34,109 @@ defmodule MqttLensWeb.ConnCase do
   setup _tags do
     {:ok, conn: Phoenix.ConnTest.build_conn()}
   end
+
+  # --- session helpers (ml-afc.6) --------------------------------------------
+
+  alias MqttLens.Auth.Sessions
+
+  @t0 1_000_000_000
+
+  @doc "The start time of the injected session clock."
+  def t0, do: @t0
+
+  @doc """
+  Replaces the application child `MqttLens.Auth.Sessions` with a process that
+  uses an injected clock (an atomics counter, in milliseconds). The
+  application child comes back at the end of the test. Use only in tests
+  that are not async (the process has a registered name).
+  """
+  def start_test_sessions(opts \\ []) do
+    case Supervisor.terminate_child(MqttLens.Supervisor, Sessions) do
+      :ok ->
+        ExUnit.Callbacks.on_exit(fn ->
+          Supervisor.restart_child(MqttLens.Supervisor, Sessions)
+        end)
+
+      {:error, :not_found} ->
+        :ok
+    end
+
+    clock = :atomics.new(1, signed: true)
+    :atomics.put(clock, 1, @t0)
+    opts = Keyword.put_new(opts, :clock, fn -> :atomics.get(clock, 1) end)
+    ExUnit.Callbacks.start_supervised!({Sessions, opts})
+    clock
+  end
+
+  @doc "Sets the injected session clock to `t` milliseconds."
+  def set_time(clock, t), do: :atomics.put(clock, 1, t)
+
+  @doc "Session attributes as the login callback gives them to Sessions.create/1."
+  def session_attrs(extra \\ %{}) do
+    Map.merge(
+      %{
+        sub: "user-1",
+        email: "alice@example.org",
+        name: "Alice",
+        roles: ["viewer"],
+        scope: %MqttLens.Authz.Scope{roles: ["viewer"]},
+        id_token: "eyJ.test-id-token-do-not-show.sig"
+      },
+      extra
+    )
+  end
+
+  @doc "Creates a session in MqttLens.Auth.Sessions. Returns the token."
+  def create_session!(extra \\ %{}) do
+    {:ok, token} = Sessions.create(session_attrs(extra))
+    token
+  end
+
+  @doc """
+  The Phoenix session map that `MqttLensWeb.Auth.log_in/2` makes for `token`.
+  The tests do not depend on the name of the session key.
+  """
+  def session_for(token) do
+    Phoenix.ConnTest.build_conn()
+    |> Plug.Test.init_test_session(%{})
+    |> MqttLensWeb.Auth.log_in(token)
+    |> Plug.Conn.get_session()
+  end
+
+  @doc "The name of the session key that holds the token."
+  def token_key(token) do
+    [key] = for {key, ^token} <- session_for(token), do: key
+    key
+  end
+
+  @doc "A test conn with the Phoenix session of `token` (as after login)."
+  def logged_in_conn(token) do
+    Plug.Test.init_test_session(Phoenix.ConnTest.build_conn(), session_for(token))
+  end
+
+  @doc ~s{The live_socket_id of a session token: "sessions:" and hex of SHA-256(token).}
+  def socket_id(token),
+    do: "sessions:" <> Base.encode16(:crypto.hash(:sha256, token), case: :lower)
+
+  @doc """
+  Deletes all sessions in the ETS tables of MqttLens.Auth.Sessions with no
+  broadcast. The session is then gone, but no "disconnect" message comes.
+  """
+  def wipe_sessions_silently do
+    :sys.replace_state(Sessions, fn state ->
+      values =
+        if is_struct(state), do: Map.values(Map.from_struct(state)), else: Map.values(state)
+
+      for value <- values, ets_table?(value), do: :ets.delete_all_objects(value)
+
+      state
+    end)
+
+    :ok
+  end
+
+  defp ets_table?(value) when is_reference(value) or (is_atom(value) and not is_nil(value)),
+    do: :ets.info(value) != :undefined
+
+  defp ets_table?(_), do: false
 end
