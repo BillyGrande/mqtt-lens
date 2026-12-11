@@ -2,6 +2,9 @@ defmodule MqttLens.Auth.FlowsTest do
   @moduledoc """
   Tests of `MqttLens.Auth.Flows` (ml-afc.5, criteria 6, 7, 8).
 
+  The stricter tests of round 2 come from the architect answers 2 and 4 and
+  the owner decision of 2026-12-11 (comments on ml-afc.5).
+
   Specs: features/oidc-login.md ("Login flow", step 1 and step 2),
   features/sessions.md ("Sessions", the sweeper),
   architecture/supervision-tree.md ("Supervision tree").
@@ -14,6 +17,8 @@ defmodule MqttLens.Auth.FlowsTest do
           (an integer). The tests inject a clock, so they do not sleep.
         * `:ttl_ms` (default 5 min), `:max_flows` (default 10 000),
           `:sweep_interval_ms` (default 60 000).
+      The GenServer state is a map or struct with the key
+      `:sweep_interval_ms` (architect answer 4).
       The process has the registered name `MqttLens.Auth.Flows`. The tests
       stop the child of the application supervisor (if it exists), start
       their own process with `start_supervised/1`, and restart the
@@ -22,9 +27,11 @@ defmodule MqttLens.Auth.FlowsTest do
       `state`, `nonce` and `pkce_verifier` itself with
       `:crypto.strong_rand_bytes/1` and stores them. It returns
       `{:ok, flow_id, flow}` or `{:error, :full}`. `flow` is a map or struct
-      with the keys `:state`, `:nonce` and `:pkce_verifier`. Each value and
-      the flow ID are 256 bit: 32 bytes, or the URL-safe Base64 text
-      (no padding) of 32 bytes.
+      with the keys `:state`, `:nonce` and `:pkce_verifier`. Each of the
+      three values is the URL-safe Base64 text (no padding) of 32 bytes:
+      exactly 43 characters of `A-Z a-z 0-9 - _` (architect answer 2,
+      RFC 7636 4.1). The flow ID is 256 bit: 32 bytes, or the URL-safe
+      Base64 text (no padding) of 32 bytes.
     * `take(flow_id)` returns `{:ok, flow}` one time and deletes the flow.
       Else it returns `{:error, reason}`, also for a value that is not a
       binary (for example `nil` when the flow cookie is missing).
@@ -80,6 +87,14 @@ defmodule MqttLens.Auth.FlowsTest do
   end
 
   defp decoded_size(value), do: {:not_binary, value}
+
+  # State, nonce and PKCE verifier: url-safe Base64, no padding, 32 bytes.
+  defp assert_b64url_32(value) do
+    assert is_binary(value), "not a binary: #{inspect(value)}"
+    assert value =~ ~r/\A[A-Za-z0-9_-]{43}\z/, "not 43 url-safe Base64 characters"
+    assert {:ok, bytes} = Base.url_decode64(value, padding: false)
+    assert byte_size(bytes) == 32
+  end
 
   defp secrets(flow), do: [flow.state, flow.nonce, flow.pkce_verifier]
 
@@ -143,6 +158,16 @@ defmodule MqttLens.Auth.FlowsTest do
       assert decoded_size(flow.state) == 32
       assert decoded_size(flow.nonce) == 32
       assert decoded_size(flow.pkce_verifier) == 32
+    end
+
+    test "state, nonce and PKCE verifier are 43 url-safe Base64 characters (answer 2)",
+         %{clock: clock} do
+      start_flows(clock)
+
+      for _ <- 1..20 do
+        {_id, flow} = put!()
+        Enum.each(secrets(flow), &assert_b64url_32/1)
+      end
     end
 
     test "each value is new for each flow and in each flow", %{clock: clock} do
@@ -290,6 +315,14 @@ defmodule MqttLens.Auth.FlowsTest do
       set_time(clock, @t0 + 4 * @min)
       assert {:error, _} = Flows.take(old)
       assert {:ok, _} = Flows.take(new)
+    end
+
+    test "with no option, the sweep interval is 60 000 ms (answer 4)" do
+      pid = start_supervised!({Flows, []})
+      state = :sys.get_state(pid)
+
+      assert is_map(state), "the state is not a map or struct: #{inspect(state)}"
+      assert Map.fetch(state, :sweep_interval_ms) == {:ok, 60_000}
     end
 
     test "the sweeper runs again after each interval", %{clock: clock} do
