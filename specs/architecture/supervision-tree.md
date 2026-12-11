@@ -6,9 +6,9 @@ status: draft
 tags: [architecture, otp]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-11T17:00:00Z
+  at: 2026-12-11T18:00:00Z
 x-mqttlens-source: docs/DESIGN.md §3
-x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5]
+x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1]
 ---
 
 # Supervision tree
@@ -150,7 +150,8 @@ M6 depends on these three rules.
 A default GenServer crash report logs the last message, the state and the reason. For these
 processes they can contain topics, payloads and the broker password. Thus:
 
-- `Broker`, `Store` and `Dispatcher` implement `format_status/1` (OTP 25 and later). It returns
+- `Broker`, `Store`, `Dispatcher`, `Auth.Sessions` and `Auth.Flows` implement `format_status/1`
+  (OTP 25 and later). The rules for the two auth processes are in the list below. It returns
   the status map with these changes:
   - `state`: only counters and sizes (for example the number of topics, entries, bytes, batch
     items, the connection state, the reconnect attempt). No topic, no payload, no password, no
@@ -188,6 +189,37 @@ processes they can contain topics, payloads and the broker password. Thus:
   `:logger.add_primary_filter/2`, so it runs before `:logger_translator`. Until ml-mna.6 is
   merged the risk stays open. Open nit ml-y05.14: `Store.format_reason/1` can pass a
   non-frame list item unchanged (not reachable).
+- `Auth.Sessions` and `Auth.Flows` follow the same rules (review finding on PR #88, ml-afc.5.1;
+  freeze rule reason 3). A raw session token, an `id_token`, a `live_socket_id`, a flow
+  `state`, a `nonce` or a PKCE verifier is a usable credential. It must not be in a call
+  message, in the `format_status/1` output or in a crash report:
+  - The client functions of `Auth.Sessions` (`create`, `lookup`, `touch`, `delete`) hash the
+    session token with SHA-256 in the caller process, before the `GenServer.call`. The call
+    message holds only the hash. `create/1` makes the token in the caller process, and it
+    wraps the `id_token` in a 0-arity function that returns it (the form that the broker
+    password has, see below), so `inspect/1` and `~p` of the call message do not show it. The
+    owner process unwraps it only when it writes the ETS row. The live_socket_id is made from
+    the hash in the owner process and is not in a call message.
+  - `Auth.Flows.put/1` makes the flow ID, `state`, `nonce` and the PKCE verifier in the caller
+    process and wraps `state`, `nonce` and the verifier in one 0-arity function in the call
+    message. `take/1` sends only a hash of the flow ID, never the raw flow ID.
+  - `Auth.Sessions` and `Auth.Flows` implement `format_status/1`. The `state` has only counts
+    (sessions or flows in the table, limits, sweeper interval). The `message` is reduced to the
+    call name and sizes, for example `{:create, :redacted}`; a message of an unknown
+    shape is `:redacted`. The `reason` follows the rule for `Store`. The `log` is `[]`. It
+    never raises. It never shows a token, a token hash, an `id_token`, a `live_socket_id`, a
+    `state`, a `nonce`, a verifier or a flow ID.
+  - Each has a catch-all `handle_call(_msg, _from, state)` that stops with `:unexpected_call`,
+    and a catch-all `handle_cast/2` and `handle_info/2` that drop the message without a log.
+    This is the same as `Store`: an unknown call does not make a `function_clause` report with
+    the call arguments. The process keeps the sweeper message as a clause before the
+    catch-all `handle_info`.
+  - A failed broadcast does not stop `Auth.Sessions` ([sessions](/features/sessions.md),
+    "Socket lifetime (T12)"). Its log event has none of the values above.
+  - The stack-frame arguments of a crash inside a call clause stay open until the global
+    `MqttLens.LogFilter` (ml-mna.6) is merged (same residual risk as `Store`). A test must
+    make a call clause raise and check that the crash report has no token, `id_token`,
+    `live_socket_id`, `state`, `nonce` or verifier text for the paths that the code controls.
 - Elixir `Logger` keeps `handle_sasl_reports: false` (the default) in all envs. Thus the
   supervisor reports (with the child start arguments, which contain the broker config) and the
   `proc_lib` crash reports (with the mailbox) are not logged.

@@ -6,9 +6,9 @@ status: draft
 tags: [auth, sessions, security]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-11T17:00:00Z
+  at: 2026-12-11T18:00:00Z
 x-mqttlens-source: docs/DESIGN.md §4.3, §4.5
-x-mqttlens-beads: [ml-6rc.2, ml-afc.2, ml-afc.12.1, ml-afc.5]
+x-mqttlens-beads: [ml-6rc.2, ml-afc.2, ml-afc.12.1, ml-afc.5, ml-afc.5.1]
 ---
 
 # Sessions
@@ -16,7 +16,10 @@ x-mqttlens-beads: [ml-6rc.2, ml-afc.2, ml-afc.12.1, ml-afc.5]
 - The Phoenix cookie session is **signed and encrypted** (`encryption_salt` set), and it holds
   **only a session token**. All session data is on the server.
 - Session token: 256 bit from `:crypto.strong_rand_bytes/1`. The ETS key is SHA-256(token),
-  so a heap dump does not give a usable token.
+  so a heap dump does not give a usable token. The client functions hash the token before the
+  `GenServer.call`, so the raw token is not in a call message, in `format_status/1` output or
+  in a crash report ([supervision tree](/architecture/supervision-tree.md), "Crash reports
+  (T17)").
 - Cookie `__Host-mlens`: `Secure; HttpOnly; SameSite=Lax; Path=/`, no `Domain`.
   - `Lax`, not `Strict`: the first request after the OIDC provider redirect is cross-site.
     CSRF protection comes from [web security](/features/web-security.md).
