@@ -43,6 +43,8 @@ defmodule MqttLens.Auth.FlowsTest do
   """
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureLog
+
   alias MqttLens.Auth.Flows
 
   @t0 1_000_000_000
@@ -369,6 +371,217 @@ defmodule MqttLens.Auth.FlowsTest do
       end
 
       assert {:ok, _} = Flows.take(id)
+    end
+  end
+
+  # --- ml-afc.5.1: crash reports and unknown messages (T17) ------------------
+
+  describe "crash reports and unknown messages (T17, ml-afc.5.1)" do
+    setup do
+      # A leak at any level counts, so the test lets each level through.
+      level = Logger.level()
+      Logger.configure(level: :debug)
+      on_exit(fn -> Logger.configure(level: level) end)
+      :ok
+    end
+
+    test "a crash in a put/1 call logs no flow ID, state, nonce or PKCE verifier",
+         %{clock: clock} do
+      {pid, fail} = start_failing_flows(clock)
+
+      arm(fail)
+      {result, log, requests} = crash_call(pid, fn -> Flows.put(%{}) end)
+
+      assert {:exit, _} = result, "the injected clock failure did not crash the call"
+      assert log =~ "terminating", "no crash report was captured: #{inspect(log)}"
+
+      # The flow ID, state, nonce and PKCE verifier of the request.
+      secrets = long_binaries(requests)
+      assert length(secrets) >= 3, "the put request held no flow: #{inspect(requests)}"
+
+      Enum.each(secrets, &refute_leak(log, &1))
+    end
+
+    test "a crash in a take/1 call logs no flow ID, state, nonce or PKCE verifier",
+         %{clock: clock} do
+      {pid, fail} = start_failing_flows(clock)
+      {id, flow} = put!()
+
+      arm(fail)
+      {result, log, requests} = crash_call(pid, fn -> Flows.take(id) end)
+
+      assert {:exit, _} = result, "the injected clock failure did not crash the call"
+      assert log =~ "terminating", "no crash report was captured: #{inspect(log)}"
+
+      for secret <- [id | secrets(flow)] ++ long_binaries(requests) do
+        refute_leak(log, secret)
+      end
+    end
+
+    test ":sys.get_status/1 shows no flow ID, state, nonce or PKCE verifier",
+         %{clock: clock} do
+      pid = start_flows(clock)
+      flows = for _ <- 1..3, do: put!()
+
+      text = inspect(:sys.get_status(pid), limit: :infinity, printable_limit: :infinity)
+
+      for {id, flow} <- flows, secret <- [id | secrets(flow)] do
+        refute_leak(text, secret)
+      end
+    end
+
+    test "an unknown call, cast or info message does not stop Flows and leaks nothing",
+         %{clock: clock} do
+      pid = start_flows(clock)
+      {id, flow} = put!()
+      msg = {:unknown_request, id, flow}
+
+      {reply, call_log} =
+        with_log(fn -> exit_or_value(fn -> GenServer.call(Flows, msg, 2_000) end) end)
+
+      assert {:returned, value} = reply, "an unknown call gave no reply: #{inspect(reply)}"
+      assert_alive(pid)
+
+      {_, cast_log} =
+        with_log(fn ->
+          GenServer.cast(Flows, msg)
+          exit_or_value(fn -> :sys.get_state(pid) end)
+        end)
+
+      assert_alive(pid)
+
+      {_, info_log} =
+        with_log(fn ->
+          send(pid, msg)
+          exit_or_value(fn -> :sys.get_state(pid) end)
+        end)
+
+      assert_alive(pid)
+
+      reply_text = inspect(value, limit: :infinity, printable_limit: :infinity)
+
+      for text <- [reply_text, call_log, cast_log, info_log], secret <- [id | secrets(flow)] do
+        refute_leak(text, secret)
+      end
+
+      assert {:ok, got} = Flows.take(id)
+      assert got.nonce == flow.nonce
+    end
+  end
+
+  # A Flows process whose clock raises one time after arm/1.
+  defp start_failing_flows(clock, opts \\ []) do
+    fail = :atomics.new(1, signed: true)
+
+    clock_fn = fn ->
+      if :atomics.compare_exchange(fail, 1, 1, 0) == :ok, do: raise("injected clock failure")
+      :atomics.get(clock, 1)
+    end
+
+    {start_flows(clock, Keyword.put(opts, :clock, clock_fn)), fail}
+  end
+
+  defp arm(fail), do: :atomics.put(fail, 1, 1)
+
+  defp assert_alive(pid) do
+    assert Process.alive?(pid), "the Flows process stopped"
+    assert Process.whereis(Flows) == pid, "the Flows process was restarted"
+  end
+
+  defp exit_or_value(fun) do
+    {:returned, fun.()}
+  catch
+    :exit, reason -> {:exit, reason}
+  end
+
+  # Runs `fun` with a trace of the messages that `pid` receives. Returns the
+  # result, the captured log and the requests of the calls to `pid`.
+  defp crash_call(pid, fun) do
+    :erlang.trace(pid, true, [:receive])
+    {result, log} = with_log(fn -> exit_or_value(fun) end)
+
+    try do
+      :erlang.trace(pid, false, [:receive])
+    rescue
+      ArgumentError -> :ok
+    end
+
+    ref = :erlang.trace_delivered(pid)
+
+    receive do
+      {:trace_delivered, ^pid, ^ref} -> :ok
+    after
+      2_000 -> flunk("the trace messages were not delivered")
+    end
+
+    {result, log, traced_requests(pid, [])}
+  end
+
+  defp traced_requests(pid, acc) do
+    receive do
+      {:trace, ^pid, :receive, {:"$gen_call", _from, request}} ->
+        traced_requests(pid, [request | acc])
+
+      {:trace, ^pid, _, _} ->
+        traced_requests(pid, acc)
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
+  # All binaries of 32 bytes or more in a term (flow IDs, flow secrets).
+  defp long_binaries(term), do: term |> binaries() |> Enum.filter(&(byte_size(&1) >= 32))
+
+  defp binaries(b) when is_binary(b), do: [b]
+  defp binaries(t) when is_tuple(t), do: t |> Tuple.to_list() |> binaries()
+  defp binaries(l) when is_list(l), do: Enum.flat_map(l, &binaries/1)
+  defp binaries(%_{} = s), do: s |> Map.from_struct() |> binaries()
+  defp binaries(m) when is_map(m), do: m |> Map.to_list() |> binaries()
+  defp binaries(_), do: []
+
+  # The raw, hex and Base64 forms of a secret, of its decoded bytes and of
+  # its SHA-256 hash.
+  defp leak_forms(secret) do
+    decoded =
+      case Base.url_decode64(secret, padding: false) do
+        {:ok, bytes} -> encodings(bytes)
+        :error -> []
+      end
+
+    encodings(secret) ++ decoded ++ encodings(:crypto.hash(:sha256, secret))
+  end
+
+  defp encodings(b) do
+    [
+      b,
+      Base.encode16(b, case: :lower),
+      Base.encode16(b, case: :upper),
+      Base.encode64(b),
+      Base.url_encode64(b),
+      Base.url_encode64(b, padding: false)
+    ]
+  end
+
+  defp refute_leak(text, secret) do
+    for form <- leak_forms(secret) do
+      refute String.contains?(text, form), "a secret (raw, hex or Base64) is in: #{text}"
+      refute String.contains?(text, inspect(form)), "a secret (inspect form) is in: #{text}"
+    end
+  end
+
+  # --- ml-afc.5.2: the default clock ----------------------------------------
+
+  describe "default clock (ml-afc.5.2)" do
+    test "with no :clock option, put and take work" do
+      start_supervised!({Flows, []})
+      {id, flow} = put!()
+
+      assert {:ok, got} = Flows.take(id)
+      assert got.state == flow.state
+      assert got.nonce == flow.nonce
+      assert got.pkce_verifier == flow.pkce_verifier
+
+      assert {:error, _} = Flows.take(id)
     end
   end
 end
