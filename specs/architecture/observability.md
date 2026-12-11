@@ -44,7 +44,8 @@ x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5
   no topic, no payload and no password. `Auth.Sessions` and `Auth.Flows` implement it too, so
   their crash reports have no session token, `id_token`, `live_socket_id`, flow `state`,
   `nonce` or PKCE verifier ([supervision tree](/architecture/supervision-tree.md),
-  "Crash reports").
+  "Crash reports"). Their catch-all `handle_call`, `handle_cast` and `handle_info` do not log
+  the message or the state, and the processes keep running.
 - `handle_sasl_reports` stays `false`, so supervisor reports and `proc_lib` crash reports are
   not logged.
 - The MQTT client (emqtt) logs some events with packet bytes (for example `frame_parse_error`

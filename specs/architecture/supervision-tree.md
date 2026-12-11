@@ -209,11 +209,16 @@ processes they can contain topics, payloads and the broker password. Thus:
     shape is `:redacted`. The `reason` follows the rule for `Store`. The `log` is `[]`. It
     never raises. It never shows a token, a token hash, an `id_token`, a `live_socket_id`, a
     `state`, a `nonce`, a verifier or a flow ID.
-  - Each has a catch-all `handle_call(_msg, _from, state)` that stops with `:unexpected_call`,
-    and a catch-all `handle_cast/2` and `handle_info/2` that drop the message without a log.
-    This is the same as `Store`: an unknown call does not make a `function_clause` report with
-    the call arguments. The process keeps the sweeper message as a clause before the
+  - Each has a catch-all `handle_call(_msg, _from, state)` that replies
+    `{:error, :unknown_call}` (fail closed) and keeps running. It has a catch-all
+    `handle_cast/2` and `handle_info/2` that drop the message and keep running. None of them
+    logs the message or the state. An unknown call does not make a `function_clause` report
+    with the call arguments. The process keeps the sweeper message as a clause before the
     catch-all `handle_info`.
+  - This differs from `Store` on purpose. A stop of `Store` loses only cached topics, so
+    `Store` stops on an unknown call. A stop of `Auth.Sessions` loses all sessions (every user
+    is logged out), and a stop of `Auth.Flows` loses all running logins. Thus these two
+    processes must survive an unknown call, cast or info.
   - A failed broadcast does not stop `Auth.Sessions` ([sessions](/features/sessions.md),
     "Socket lifetime (T12)"). Its log event has none of the values above.
   - The stack-frame arguments of a crash inside a call clause stay open until the global
