@@ -6,9 +6,9 @@ status: draft
 tags: [web-security, csp, xss]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-11T14:00:00Z
+  at: 2026-12-11T15:00:00Z
 x-mqttlens-source: docs/DESIGN.md §6
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1]
 ---
 
 # Web security
@@ -108,7 +108,7 @@ that is not on our origin.
 | LiveView events per socket | 20 per second (excess events ignored, then disconnect after 10 s of excess) |
 | LiveView sockets per session | 4 |
 | LiveView sockets in total | 200 |
-| WebSocket frame size | 64 KiB (`max_frame_size` in the `websocket` options of the `/live` socket). A larger frame closes the socket. |
+| WebSocket frame size | 64 KiB (`max_frame_size` in the `websocket` options of the `/live` socket). The limit is 65 536 bytes for the full frame on the wire (header, mask key and payload), as Bandit counts it. A larger frame closes the socket with code 1009. |
 | `/live` transport | WebSocket only. Long-poll is off: the `/live` socket has no `longpoll` option, and the client has no long-poll fallback. A request to `/live/longpoll` gets no long-poll session. |
 | Request body | 16 KiB (`Plug.Parsers` `length`) |
 | Event parameter length | 1 024 bytes |
