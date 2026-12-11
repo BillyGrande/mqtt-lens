@@ -62,8 +62,8 @@ defmodule MqttLens.ConfigOidcTest do
 
   # Helpers.
 
-  defp secret_file(dir, content \\ @client_secret) do
-    path = Path.join(dir, "oidc_client_secret")
+  defp secret_file(dir, content \\ @client_secret, name \\ "oidc_client_secret") do
+    path = Path.join(dir, name)
     File.write!(path, content)
     path
   end
@@ -100,7 +100,7 @@ defmodule MqttLens.ConfigOidcTest do
   defp loopback_url(host, port), do: [scheme: "http", host: host, port: port]
 
   defp unreadable_secret(dir) do
-    path = secret_file(dir, @client_secret <> "\n")
+    path = secret_file(dir, @client_secret <> "\n", "unreadable_secret")
     File.chmod!(path, 0o000)
     # The test is only valid when the file is really unreadable (not root).
     assert {:error, :eacces} = File.read(path)
@@ -353,7 +353,7 @@ defmodule MqttLens.ConfigOidcTest do
       @content content
 
       test "#{label} raises", %{tmp_dir: dir} do
-        path = secret_file(dir, @content)
+        path = secret_file(dir, @content, "bad_secret")
         assert load_error(Map.put(oidc_table(dir), "client_secret_file", path)) =~ "client_secret"
       end
     end
