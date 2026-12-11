@@ -147,6 +147,16 @@ check "bp allow role: grep claude" 0 "" $B "$(bja 'grep -rn claude lib' implemen
 check "bp allow role: cat CLAUDE.md" 0 "" $B "$(bja 'cat CLAUDE.md' implementer)"
 check "bp allow role: npx prettier" 0 "" $B "$(bja 'npx prettier --check .' implementer)"
 check "bp allow role: ls .claude" 0 "" $B "$(bja 'ls .claude/agents' reviewer)"
+# ml-3qc.1: a URL in a quoted gh argument or a heredoc body is not a command word.
+PRLINE='🤖 Generated with [Claude Code](https://claude.com/claude-code)'
+NL3=$'\n'
+check "bp allow implementer: gh pr create --body with claude-code URL" 0 "" $B "$(bja "gh pr create --title t --body \"Summary${NL3}${NL3}${PRLINE}\"" implementer)"
+check "bp allow implementer: gh pr create heredoc with claude-code URL" 0 "" $B "$(bja "gh pr create --title t --body \"\$(cat <<'EOF'${NL3}Summary${NL3}${NL3}${PRLINE}${NL3}${NL3}https://claude.ai/code/session_x${NL3}EOF${NL3})\"" implementer)"
+check "bp allow implementer: plain URL argument" 0 "" $B "$(bja "echo https://claude.com/claude-code" implementer)"
+for c in 'claude -p hi' 'claude-code -p hi' 'npx @anthropic-ai/claude-code -p hi' "bash -c \"claude -p hi\"" \
+  'echo https://claude.com/x; claude -p hi'; do
+  check "bp still block implementer after ml-3qc.1: $c" 2 "" $B "$(bja "$c" implementer)"
+done
 # Command-word finder (ml-1a7.12.1.1): shell keywords, redirections and wrapper options
 # that take a value must not hide the command word. Each form holds the slot @ for the
 # command. The CLI, force-push, push-to-main and merge rules must all see it.
