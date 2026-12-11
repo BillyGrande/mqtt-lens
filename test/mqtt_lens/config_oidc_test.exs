@@ -483,6 +483,44 @@ defmodule MqttLens.ConfigOidcTest do
         assert load_error(insecure(dir), url) =~ "redirect"
       end
     end
+
+    # OWNER decision (3), 2026-12-11: an https redirect URI with a port other
+    # than 443 or with a URL path is allowed. Startup does not stop.
+    test "an https url with a port other than 443 loads", %{tmp_dir: dir} do
+      url = [scheme: "https", host: "lens.example.org", port: 8443]
+      config = load(oidc_table(dir), url)
+      assert config.redirect_uri == "https://lens.example.org:8443/auth/callback"
+    end
+
+    test "an https url with the port 443 has no port in the redirect URI", %{tmp_dir: dir} do
+      url = [scheme: "https", host: "lens.example.org", port: 443, path: "/"]
+      assert load(oidc_table(dir), url).redirect_uri == "https://lens.example.org/auth/callback"
+    end
+
+    test "an https url with a path gives a redirect URI with that path", %{tmp_dir: dir} do
+      url = @prod_url ++ [path: "/lens"]
+      config = load(oidc_table(dir), url)
+      assert config.redirect_uri == "https://lens.example.org/lens/auth/callback"
+    end
+
+    test "an https url with a port and a path loads", %{tmp_dir: dir} do
+      url = [scheme: "https", host: "lens.example.org", port: 8443, path: "/lens"]
+      config = load(oidc_table(dir), url)
+      assert config.redirect_uri == "https://lens.example.org:8443/lens/auth/callback"
+    end
+
+    test "an https url with a port or a path loads also with the key true", %{tmp_dir: dir} do
+      url = [scheme: "https", host: "lens.example.org", port: 8443, path: "/lens"]
+      config = load(insecure(dir, @https_issuer), url)
+      assert config.redirect_uri == "https://lens.example.org:8443/lens/auth/callback"
+    end
+
+    test "an https redirect URI with a port or a path adds no check_origin entry",
+         %{tmp_dir: dir} do
+      url = [scheme: "https", host: "lens.example.org", port: 8443, path: "/lens"]
+      config = load(insecure(dir, @https_issuer), url)
+      assert Oidc.check_origin(@toml_origins, config) == @toml_origins
+    end
   end
 
   describe "criterion 5: check_origin" do

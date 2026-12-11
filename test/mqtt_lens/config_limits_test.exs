@@ -297,12 +297,19 @@ defmodule MqttLens.ConfigLimitsTest do
   describe "prod runtime.exs" do
     @describetag :tmp_dir
 
+    # ml-afc.3 (test data only): prod config/runtime.exs requires the [oidc]
+    # client keys. write_prod_files/2 writes a fake client secret to the temp
+    # dir and puts its path in place of @client_secret_file.
+    @client_secret_file "<oidc-client-secret-file>"
+
     @base_toml """
     public_host = "lens.example.org"
     check_origin = ["https://lens.example.org"]
 
     [oidc]
     issuer = "https://id.example.org/realms/lens"
+    client_id = "mqtt-lens"
+    client_secret_file = "#{@client_secret_file}"
 
     [broker]
     host = "broker.example.org"
@@ -311,7 +318,9 @@ defmodule MqttLens.ConfigLimitsTest do
 
     defp write_prod_files(dir, toml) do
       path = Path.join(dir, "mqtt-lens.toml")
-      File.write!(path, toml)
+      secret_path = Path.join(dir, "oidc_client_secret")
+      File.write!(secret_path, "fake-oidc-client-secret-limits-test\n")
+      File.write!(path, String.replace(toml, @client_secret_file, secret_path))
       File.write!(Path.join(dir, "secret_key_base"), String.duplicate("k", 80))
       File.write!(Path.join(dir, "signing_salt"), "signing-salt-from-file")
       File.write!(Path.join(dir, "encryption_salt"), "encryption-salt-from-file")
