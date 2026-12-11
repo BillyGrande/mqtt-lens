@@ -23,7 +23,8 @@ defmodule MqttLens.Config do
   end
 
   @top_keys ~w(public_host check_origin oidc roles broker limits)
-  @oidc_keys ~w(issuer insecure_http_issuer)
+  @oidc_keys ~w(issuer insecure_http_issuer client_id client_secret_file scopes groups_claim
+                groups_source logout)
   @secret_names ~w(secret_key_base signing_salt encryption_salt)
   @min_secret_key_base_bytes 64
   @min_salt_bytes 8
@@ -304,6 +305,11 @@ defmodule MqttLens.Config do
   end
 
   defp public_host_origin_errors(_, _), do: []
+
+  @doc false
+  # Checks of the [oidc] table (keys and issuer) that MqttLens.Config.Oidc shares.
+  @spec oidc_table_errors(map()) :: [String.t()]
+  def oidc_table_errors(settings), do: issuer_errors(settings)
 
   defp issuer_errors(%{"oidc" => %{} = oidc}) do
     insecure = Map.get(oidc, "insecure_http_issuer", false)
