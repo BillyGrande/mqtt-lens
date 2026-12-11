@@ -1050,6 +1050,26 @@ defmodule MqttLens.BrokerTest do
       for e <- events, do: refute_in(event_dump(e), [@exit_topic, @exit_payload, @exit_bytes])
     end
 
+    # ml-mna.5.3: emqtt stops with {shutdown, {frame_parse_error, frame_too_large}} when
+    # emqtt_frame raises frame_too_large (the max_packet_bytes limit).
+    test "a parser frame_too_large exit logs broker_disconnected with :frame_too_large" do
+      start_stack()
+      %{client: client} = start_connected()
+      _ = probe_events()
+
+      _log =
+        capture_log(fn ->
+          reason = {:shutdown, {:frame_parse_error, :frame_too_large}}
+          :ok = FakeMqttClient.exit_client(client, reason)
+          assert_receive {:fake_mqtt, :connect, _, _}, 1_500
+          Process.sleep(100)
+        end)
+
+      events = probe_events()
+      assert [event | _] = events_named(events, :broker_disconnected)
+      assert reasons_of(event) == [:frame_too_large]
+    end
+
     test "a broker DISCONNECT logs the reason atom and the reason code, no properties" do
       start_stack()
       %{client: client} = start_connected()
