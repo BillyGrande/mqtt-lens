@@ -44,7 +44,10 @@ x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5
   no topic, no payload and no password. `Auth.Sessions` and `Auth.Flows` implement it too, so
   their crash reports have no session token, `id_token`, `live_socket_id`, flow `state`,
   `nonce` or PKCE verifier ([supervision tree](/architecture/supervision-tree.md),
-  "Crash reports"). Their catch-all `handle_call`, `handle_cast` and `handle_info` do not log
+  "Crash reports"). The flow secrets are in the `Flows.put/1` call message, and
+  `format_status/1` reduces it to `{:put, :redacted}`. Residual risk: stack-frame arguments of
+  a crash inside `handle_call` can still show them until `MqttLens.LogFilter` (ml-mna.6)
+  merges, as for `Store`. Their catch-all `handle_call`, `handle_cast` and `handle_info` do not log
   the message or the state, and the processes keep running.
 - `handle_sasl_reports` stays `false`, so supervisor reports and `proc_lib` crash reports are
   not logged.
