@@ -54,24 +54,40 @@ defmodule MqttLens.Auth.Sessions do
 
   @doc "Creates a session. Returns the token, or `{:error, :full}`."
   @spec create(map()) :: {:ok, binary()} | {:error, :full}
-  def create(%{sub: _, email: _, name: _, roles: _, scope: _, id_token: _} = attrs) do
+  def create(%{sub: _, email: _, name: _, roles: _, scope: _, id_token: id_token} = attrs) do
     token = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
-    GenServer.call(__MODULE__, {:create, token, attrs})
+    # The id_token travels in a 0-arity function: inspect/1 and ~p do not show it.
+    id_token_fun = fn -> id_token end
+    attrs = Map.delete(attrs, :id_token)
+
+    with :ok <-
+           GenServer.call(
+             __MODULE__,
+             {:create, :crypto.hash(:sha256, token), attrs, id_token_fun}
+           ),
+         do: {:ok, token}
   end
 
   @doc "Returns the session if it is valid. Does not change the last activity."
   @spec lookup(term()) :: {:ok, Session.t()} | {:error, atom()}
-  def lookup(token) when is_binary(token), do: GenServer.call(__MODULE__, {:lookup, token})
+  def lookup(token) when is_binary(token),
+    do: GenServer.call(__MODULE__, {:lookup, :crypto.hash(:sha256, token)})
+
   def lookup(_), do: {:error, :invalid}
 
   @doc "Sets the last activity of a valid session to now."
   @spec touch(term()) :: :ok | {:error, atom()}
-  def touch(token) when is_binary(token), do: GenServer.call(__MODULE__, {:touch, token})
+  def touch(token) when is_binary(token),
+    do: GenServer.call(__MODULE__, {:touch, :crypto.hash(:sha256, token)})
+
   def touch(_), do: {:error, :invalid}
 
   @doc "Deletes a session (also an unknown one) and broadcasts \"disconnect\"."
-  @spec delete(binary()) :: :ok
-  def delete(token) when is_binary(token), do: GenServer.call(__MODULE__, {:delete, token})
+  @spec delete(term()) :: :ok | {:error, atom()}
+  def delete(token) when is_binary(token),
+    do: GenServer.call(__MODULE__, {:delete, :crypto.hash(:sha256, token)})
+
+  def delete(_), do: {:error, :invalid}
 
   # --- server ---------------------------------------------------------------
 
@@ -89,16 +105,16 @@ defmodule MqttLens.Auth.Sessions do
     }
 
     schedule(state)
-    {:ok, Map.put(state, :started_at, state.clock.())}
+    {:ok, state}
   end
 
   @impl true
-  def handle_call({:create, token, attrs}, _from, state) do
+  def handle_call({:create, hash, attrs, id_token_fun}, _from, state)
+      when is_binary(hash) and is_map(attrs) and is_function(id_token_fun, 0) do
     if :ets.info(state.sessions, :size) >= state.max_sessions do
       {:reply, {:error, :full}, state}
     else
       evict_oldest(state, attrs.sub)
-      hash = :crypto.hash(:sha256, token)
       now = state.clock.()
 
       session = %Session{
@@ -107,7 +123,7 @@ defmodule MqttLens.Auth.Sessions do
         name: attrs.name,
         roles: attrs.roles,
         scope: attrs.scope,
-        id_token: attrs.id_token,
+        id_token: id_token_fun.(),
         created_at: now,
         last_active_at: now,
         live_socket_id: "sessions:" <> Base.encode16(hash, case: :lower)
@@ -115,17 +131,15 @@ defmodule MqttLens.Auth.Sessions do
 
       :ets.insert(state.sessions, {hash, session})
       :ets.insert(state.by_sub, {attrs.sub, now, hash})
-      {:reply, {:ok, token}, state}
+      {:reply, :ok, state}
     end
   end
 
-  def handle_call({:lookup, token}, _from, state) do
-    {:reply, fetch_valid(state, :crypto.hash(:sha256, token)), state}
+  def handle_call({:lookup, hash}, _from, state) when is_binary(hash) do
+    {:reply, fetch_valid(state, hash), state}
   end
 
-  def handle_call({:touch, token}, _from, state) do
-    hash = :crypto.hash(:sha256, token)
-
+  def handle_call({:touch, hash}, _from, state) when is_binary(hash) do
     reply =
       with {:ok, session} <- fetch_valid(state, hash) do
         :ets.insert(state.sessions, {hash, %{session | last_active_at: state.clock.()}})
@@ -135,23 +149,65 @@ defmodule MqttLens.Auth.Sessions do
     {:reply, reply, state}
   end
 
-  def handle_call({:delete, token}, _from, state) do
-    remove(state, :crypto.hash(:sha256, token))
+  def handle_call({:delete, hash}, _from, state) when is_binary(hash) do
+    remove(state, hash)
     {:reply, :ok, state}
   end
+
+  # Fail closed. An unknown call gets a reply and no log. The process stays up.
+  def handle_call(_msg, _from, state), do: {:reply, {:error, :unexpected_call}, state}
+
+  @impl true
+  def handle_cast(_msg, state), do: {:noreply, state}
 
   @impl true
   def handle_info(:sweep, state) do
     now = state.clock.()
 
+    spec = [
+      {{:_, %{last_active_at: :"$1", created_at: :"$2"}},
+       [
+         {:orelse, {:>=, {:-, now, :"$1"}, state.idle_timeout_ms},
+          {:>=, {:-, now, :"$2"}, state.absolute_timeout_ms}}
+       ], [:"$_"]}
+    ]
+
     state.sessions
-    |> :ets.tab2list()
-    |> Enum.each(fn {hash, session} ->
-      if expired?(state, session, now), do: remove(state, hash)
-    end)
+    |> :ets.select(spec)
+    |> Enum.each(fn {hash, _session} -> remove(state, hash) end)
 
     schedule(state)
     {:noreply, state}
+  end
+
+  def handle_info(_msg, state), do: {:noreply, state}
+
+  @impl true
+  def format_status(status) do
+    status
+    |> Map.take([:state, :message, :reason, :log])
+    |> Map.new(fn {key, value} -> {key, redact(key, value)} end)
+  end
+
+  defguardp call?(msg) when is_tuple(msg) and tuple_size(msg) > 0 and is_atom(elem(msg, 0))
+
+  defp redact(:state, state), do: counts(state)
+  defp redact(:log, _), do: []
+  # Only the call name. A call holds a token hash or a secret, so no argument.
+  defp redact(:message, msg), do: if(call?(msg), do: {elem(msg, 0), :redacted}, else: :redacted)
+
+  defp redact(:reason, reason) do
+    name = if is_exception(reason), do: reason.__struct__, else: reason
+    if is_atom(name), do: name, else: :redacted
+  end
+
+  defp counts(%{sessions: table} = state) do
+    %{
+      sessions: :ets.info(table, :size),
+      max_sessions: state.max_sessions,
+      max_per_sub: state.max_per_sub,
+      sweep_interval_ms: state.sweep_interval_ms
+    }
   end
 
   # --- helpers --------------------------------------------------------------

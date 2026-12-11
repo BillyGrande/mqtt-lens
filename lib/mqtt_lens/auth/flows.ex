@@ -27,12 +27,17 @@ defmodule MqttLens.Auth.Flows do
     flow = %{state: random(), nonce: random(), pkce_verifier: random()}
     id = random()
 
-    with :ok <- GenServer.call(__MODULE__, {:put, id, flow}), do: {:ok, id, flow}
+    # The call holds the hash of the flow ID, never the flow ID. format_status/1
+    # reduces the message, so a crash report does not show the flow.
+    with :ok <- GenServer.call(__MODULE__, {:put, :crypto.hash(:sha256, id), flow}),
+         do: {:ok, id, flow}
   end
 
   @doc "Returns the flow one time and deletes it."
   @spec take(term()) :: {:ok, flow()} | {:error, atom()}
-  def take(id) when is_binary(id), do: GenServer.call(__MODULE__, {:take, id})
+  def take(id) when is_binary(id),
+    do: GenServer.call(__MODULE__, {:take, :crypto.hash(:sha256, id)})
+
   def take(_), do: {:error, :invalid}
 
   defp random, do: Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
@@ -50,22 +55,23 @@ defmodule MqttLens.Auth.Flows do
     }
 
     schedule(state)
-    {:ok, Map.put(state, :started_at, state.clock.())}
+    {:ok, state}
   end
 
   @impl true
-  def handle_call({:put, id, flow}, _from, state) do
+  def handle_call({:put, key, flow}, _from, state)
+      when is_binary(key) and is_map(flow) do
     if :ets.info(state.flows, :size) >= state.max_flows do
       {:reply, {:error, :full}, state}
     else
-      :ets.insert(state.flows, {:crypto.hash(:sha256, id), state.clock.(), flow})
+      :ets.insert(state.flows, {key, state.clock.(), flow})
       {:reply, :ok, state}
     end
   end
 
-  def handle_call({:take, id}, _from, state) do
+  def handle_call({:take, key}, _from, state) when is_binary(key) do
     reply =
-      case :ets.take(state.flows, :crypto.hash(:sha256, id)) do
+      case :ets.take(state.flows, key) do
         [{_, created_at, flow}] ->
           if expired?(state, created_at, state.clock.()),
             do: {:error, :expired},
@@ -78,18 +84,51 @@ defmodule MqttLens.Auth.Flows do
     {:reply, reply, state}
   end
 
+  # Fail closed. An unknown call gets a reply and no log. The process stays up.
+  def handle_call(_msg, _from, state), do: {:reply, {:error, :unexpected_call}, state}
+
+  @impl true
+  def handle_cast(_msg, state), do: {:noreply, state}
+
   @impl true
   def handle_info(:sweep, state) do
     now = state.clock.()
 
-    state.flows
-    |> :ets.tab2list()
-    |> Enum.each(fn {key, created_at, _} ->
-      if expired?(state, created_at, now), do: :ets.delete(state.flows, key)
-    end)
+    spec = [{{:_, :"$1", :_}, [{:>=, {:-, now, :"$1"}, state.ttl_ms}], [true]}]
+    :ets.select_delete(state.flows, spec)
 
     schedule(state)
     {:noreply, state}
+  end
+
+  def handle_info(_msg, state), do: {:noreply, state}
+
+  @impl true
+  def format_status(status) do
+    status
+    |> Map.take([:state, :message, :reason, :log])
+    |> Map.new(fn {key, value} -> {key, redact(key, value)} end)
+  end
+
+  defguardp call?(msg) when is_tuple(msg) and tuple_size(msg) > 0 and is_atom(elem(msg, 0))
+
+  defp redact(:state, state), do: counts(state)
+  defp redact(:log, _), do: []
+  # Only the call name. A call holds a token hash or a secret, so no argument.
+  defp redact(:message, msg), do: if(call?(msg), do: {elem(msg, 0), :redacted}, else: :redacted)
+
+  defp redact(:reason, reason) do
+    name = if is_exception(reason), do: reason.__struct__, else: reason
+    if is_atom(name), do: name, else: :redacted
+  end
+
+  defp counts(%{flows: table} = state) do
+    %{
+      flows: :ets.info(table, :size),
+      max_flows: state.max_flows,
+      ttl_ms: state.ttl_ms,
+      sweep_interval_ms: state.sweep_interval_ms
+    }
   end
 
   @doc false
