@@ -6,9 +6,9 @@ status: draft
 tags: [web-security, csp, xss]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-11T15:00:00Z
+  at: 2026-12-12T12:00:00Z
 x-mqttlens-source: docs/DESIGN.md §6
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1, ml-afc.12.2]
 ---
 
 # Web security
@@ -116,7 +116,50 @@ that is not on our origin.
 The `/auth/*` rate limit is part of M4 (owner decision 2026-12-09, D9, task ml-afc.11).
 
 The client IP comes from `X-Forwarded-For` **only** when the TCP peer is in the configured
-trusted proxy CIDRs (Traefik), using `remote_ip`. Otherwise the TCP peer address is used.
+trusted proxy CIDRs. Otherwise the TCP peer address is used. The rule is the same for each
+reverse proxy that appends the TCP peer address to `X-Forwarded-For`. The app has no rule for
+one specific proxy product.
+
+Client IP selection (T2, ml-afc.12.2):
+
+1. If the TCP peer is not in `trusted_proxies`, the client IP is the TCP peer address. The app
+   does not read a forwarding header.
+2. If the TCP peer is in `trusted_proxies`, the app reads `X-Forwarded-For` only. If the
+   request has more than one `X-Forwarded-For` header, the app joins their values in order.
+   The app reads the entries from right to left. The client IP is the first entry (from the
+   right) that is not in `trusted_proxies`.
+3. If all entries are in `trusted_proxies`, the client IP is the leftmost entry.
+4. If `X-Forwarded-For` is missing, or the entry that step 2 or 3 selects is not a valid IP
+   address, the client IP is the TCP peer address.
+5. The app ignores `Forwarded`, `X-Real-IP`, `X-Client-IP` and all other forwarding headers,
+   from all peers.
+6. Only the CIDRs in `trusted_proxies` are proxies. Loopback and private ranges (for example
+   `127.0.0.0/8`, `10.0.0.0/8`, `fc00::/7`) are not proxies by default. With
+   `trusted_proxies = []`, the app never reads `X-Forwarded-For`, also for a peer on
+   `127.0.0.1`.
+
+Reason: a proxy appends the address of its TCP peer at the right end of `X-Forwarded-For`. The
+entries to the left of it come from the client, and the client can set them to any value. If
+the app took the leftmost entry, each client could select its IP, avoid the per-IP limit, and
+fill `Auth.Flows` (A1).
+
+An implementation can use a library (for example `remote_ip`) only if the configuration gives
+this rule exactly. The library defaults are not sufficient: `remote_ip` 1.x reads more headers
+than `X-Forwarded-For` and treats reserved ranges as proxies. ml-afc.11 must check the library
+behavior with the tests below.
+
+Tests (ml-afc.11):
+
+- TCP peer `127.0.0.1`, `trusted_proxies = []`, `X-Forwarded-For: 203.0.113.7`: client IP is
+  `127.0.0.1`.
+- TCP peer in `trusted_proxies`, `X-Forwarded-For: 198.51.100.1, 203.0.113.7` (the client
+  sent the first entry, the proxy appended the second): client IP is `203.0.113.7`.
+- TCP peer in `trusted_proxies`, `X-Forwarded-For: 203.0.113.7, <a trusted proxy IP>`: client
+  IP is `203.0.113.7`.
+- `X-Real-IP`, `X-Client-IP` or `Forwarded` with an other address, from a trusted peer and
+  from an untrusted peer: the header has no effect on the client IP.
+- TCP peer in `trusted_proxies`, entry that is not a valid IP address: client IP is the TCP
+  peer address.
 
 The trusted proxy CIDRs come from the top-level config key `trusted_proxies` (owner decision
 2026-12-09, D9):
