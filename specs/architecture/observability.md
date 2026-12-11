@@ -6,9 +6,9 @@ status: draft
 tags: [logging, metrics, audit]
 generated:
   by: claude-sonnet-5-5
-  at: 2026-12-09T00:06:30Z
+  at: 2026-12-11T18:00:00Z
 x-mqttlens-source: docs/DESIGN.md §9
-x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2]
+x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1]
 ---
 
 # Logging, audit and metrics
@@ -41,7 +41,9 @@ x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2]
 ## Crash reports and library log events (T17)
 
 - `Broker`, `Store` and `Dispatcher` implement `format_status/1`, so their crash reports have
-  no topic, no payload and no password ([supervision tree](/architecture/supervision-tree.md),
+  no topic, no payload and no password. `Auth.Sessions` and `Auth.Flows` implement it too, so
+  their crash reports have no session token, `id_token`, `live_socket_id`, flow `state`,
+  `nonce` or PKCE verifier ([supervision tree](/architecture/supervision-tree.md),
   "Crash reports").
 - `handle_sasl_reports` stays `false`, so supervisor reports and `proc_lib` crash reports are
   not logged.
