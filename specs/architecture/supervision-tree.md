@@ -205,10 +205,16 @@ processes they can contain topics, payloads and the broker password. Thus:
     process. It sends `{:put, hash(flow_id), flow}` with the raw `state`, `nonce` and PKCE
     verifier in the call message (a frozen test requires them there; they are not in a 0-arity
     function). `format_status/1` reduces this message to `{:put, :redacted}`, so the crash
-    report has none of them. `take/1` sends only a hash of the flow ID, never the raw flow ID.
+    report of `Flows` has none of them. `take/1` sends only a hash of the flow ID, never the raw flow ID.
     Residual risk: the stack-frame arguments of a crash inside `handle_call` can still show
     the `state`, `nonce` and verifier until `MqttLens.LogFilter` (ml-mna.6) merges. This is
     the same residual as for `Store`.
+    A second accepted residual risk: when the `GenServer.call` to `Flows` fails in the caller
+    (timeout, noproc, server exit), the caller exit reason holds the call message with the raw
+    `state`, `nonce` and verifier, and the crash log of the caller shows them. Only the hash of
+    the flow ID is in the message and the browser never gets the flow cookie for that flow, so
+    the values cannot be used. ml-afc.5.7 closes it later (the client functions catch the exit
+    and exit with a fixed reason). `MqttLens.LogFilter` reduces it.
   - `Auth.Sessions` and `Auth.Flows` implement `format_status/1`. The `state` has only counts
     (sessions or flows in the table, limits, sweeper interval). The `message` is reduced to the
     call name and sizes, for example `{:create, :redacted}`; a message of an unknown
