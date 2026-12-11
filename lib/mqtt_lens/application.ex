@@ -10,6 +10,8 @@ defmodule MqttLens.Application do
     children = [
       MqttLensWeb.Telemetry,
       {Phoenix.PubSub, name: MqttLens.PubSub},
+      MqttLens.Auth.Sessions,
+      MqttLens.Auth.Flows,
       # Start a worker by calling: MqttLens.Worker.start_link(arg)
       # {MqttLens.Worker, arg},
       # Start to serve requests, typically the last entry
