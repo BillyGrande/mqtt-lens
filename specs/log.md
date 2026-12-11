@@ -2,6 +2,7 @@
 
 ## 2026-12-11
 
+- Owner decision 2026-12-11 (ml-66o, freeze rule reason 2, and reason 1 for the missing `max_frame_size`). The `/live` socket uses WebSocket only; long-poll is off. [Web security](/features/web-security.md) "Request limits": the 64 KiB `max_frame_size` is set in the `websocket` options, and a new row names the transport rule. [WebSocket, not SSE](/decisions/0002-websocket-not-sse.md) consequences and [threat model](/architecture/threat-model.md) T6 updated. The CSP `connect-src 'self' wss://<host>` does not change (long-poll uses `'self'`, so it was never needed).
 - As-built update for PR #79 (ml-hp6; freeze rule: code and spec disagree). Phoenix moved from 1.8.17 to 1.8.18 in `mix.lock` only, because `mix hex.audit` in `make check` reported EEF-CVE-2026-121807 (GHSA-mp48-9ff3-7rrv, high) for 1.8.17. No other dependency changed (plug stays 1.20.4). New test in `test/mqtt_lens/deps_advisory_test.exs`: the loaded phoenix must be 1.8.18 or later. [Overview](/architecture/overview.md): the stack row names Phoenix 1.8.18; `generated.at` moved to 2026-12-11T13:07:28Z; `status` did not change. Phoenix 1.8.18 adds a default `max_parse_heap_size` of 4_000_000 words for the `/live` socket. The 64 KiB `max_frame_size` of [web security](/features/web-security.md) is still not set in code; it stays open in ml-66o. [Decision 0009](/decisions/0009-toolchain-versions.md) is not changed: it records the versions that Spike S0 tested.
 
 ## 2026-12-09

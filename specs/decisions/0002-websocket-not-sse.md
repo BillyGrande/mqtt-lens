@@ -22,7 +22,8 @@ Use the LiveView WebSocket (WSS through Traefik) for live updates. The sources d
 
 - A cross-site WebSocket hijack is a threat (T9). The controls are `check_origin`, the CSRF token in the connect parameters and a SameSite cookie.
 - The CSP allows `connect-src 'self' wss://<host>`.
-- Limits: WebSocket frame size 64 KiB, 4 sockets per session, 200 sockets in total, 20 events per second per socket.
+- The `/live` socket uses WebSocket only. Long-poll is off (owner decision 2026-12-11, ml-66o). A client that cannot use WebSocket gets no live updates.
+- Limits: WebSocket frame size 64 KiB (`max_frame_size`), 4 sockets per session, 200 sockets in total, 20 events per second per socket.
 - The server closes the user's sockets at logout or session deletion.
 
 # Citations
