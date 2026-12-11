@@ -401,6 +401,7 @@ defmodule MqttLens.Broker do
   defp exit_reason(:tls_error), do: :tls_error
   defp exit_reason(:frame_too_large), do: :frame_too_large
   defp exit_reason(:frame_parse_error), do: :frame_parse_error
+  defp exit_reason({:frame_parse_error, :frame_too_large}), do: :frame_too_large
   defp exit_reason(:not_authorized), do: :not_authorized
   defp exit_reason(:unauthorized_client), do: :not_authorized
   defp exit_reason(:bad_username_or_password), do: :not_authorized
