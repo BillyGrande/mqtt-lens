@@ -51,6 +51,10 @@ if config_env() == :prod do
   secrets_dir = System.get_env("MQTT_LENS_SECRETS_DIR", "/run/secrets/mqtt-lens")
   app_config = MqttLens.Config.load!(settings, secrets_dir)
 
+  endpoint_url = [host: app_config.public_host, port: 443, scheme: "https"]
+  oidc = MqttLens.Config.Oidc.load!(settings, endpoint_url)
+
+  config :mqtt_lens, :oidc, oidc
   config :mqtt_lens, :oidc_origin, app_config.issuer_origin
   config :mqtt_lens, :oidc_insecure_http_issuer, app_config.insecure_http_issuer
   config :mqtt_lens, :roles, app_config.roles
@@ -58,12 +62,12 @@ if config_env() == :prod do
   config :mqtt_lens, :limits, MqttLens.Config.Limits.load!(settings)
 
   config :mqtt_lens, MqttLensWeb.Endpoint,
-    url: [host: app_config.public_host, port: 443, scheme: "https"],
+    url: endpoint_url,
     http: [
       # Enable IPv6 and bind on all interfaces.
       ip: {0, 0, 0, 0, 0, 0, 0, 0}
     ],
-    check_origin: app_config.check_origin,
+    check_origin: MqttLens.Config.Oidc.check_origin(app_config.check_origin, oidc),
     secret_key_base: app_config.secret_key_base,
     session_signing_salt: app_config.signing_salt,
     session_encryption_salt: app_config.encryption_salt,
