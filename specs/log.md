@@ -2,15 +2,18 @@
 
 ## 2026-12-11
 
-- Open question for the owner (ml-afc.5, test-author concern 3; freeze rule: no rule changes
-  without an owner decision). [Supervision tree](/architecture/supervision-tree.md): new section
-  "Concerns and open questions", concern 1. `Auth.Sessions` broadcasts on `Phoenix.PubSub`, but
-  the tree starts it before `Phoenix.PubSub`. The order works at startup, but not at shutdown
-  and not during a PubSub restart, because a broadcast on a stopped PubSub raises. The
-  architect recommends (a) `Phoenix.PubSub` before `Auth.Sessions` and (b) a broadcast failure
-  does not stop `Auth.Sessions` (delete first, then broadcast). The tree and the rules did not
-  change. `generated.at` moved to 2026-12-11T16:00:00Z and ml-afc.5 is in `x-mqttlens-beads`.
-  `status` did not change.
+- Owner decision 2026-12-11 (ml-afc.5, test-author concern 3; freeze rule: explicit owner
+  decision). The owner accepted (a) and (b) of the architect. [Supervision
+  tree](/architecture/supervision-tree.md): (a) the tree and "Start order" now give the child
+  order `MqttLensWeb.Telemetry`, `Phoenix.PubSub`, `Auth.Sessions`, `Auth.Flows`, `Auth.Oidc`,
+  `RateLimit`, the ingest supervisor, then the endpoints. Concern 1 is closed with the owner
+  decision. [Sessions](/features/sessions.md) "Socket lifetime (T12)": (b) new rule for a
+  failed broadcast: `Auth.Sessions` deletes the ETS row first, then broadcasts; a failed
+  broadcast does not stop `Auth.Sessions`; it logs one fixed event with no token, no token hash
+  and no `live_socket_id`; the 60 s LiveView check then closes the sockets. Owner-approved test
+  change: the criterion 9 test of ml-afc.5 uses the new order, and a new test covers a failed
+  broadcast. `generated.at` of both files moved to 2026-12-11T17:00:00Z and ml-afc.5 is in
+  `x-mqttlens-beads`. `status` did not change.
 - As-built update for PR #85 (ml-66o, ml-66o.1; freeze rule reason 1: code and spec differ in detail). Code matches the spec of the owner decision: `/live` is WebSocket only, `max_frame_size` is 65_536 in `endpoint.ex`, `longPollFallbackMs` is removed from `app.js`. [Web security](/features/web-security.md) "Request limits": the frame size row now says the 65 536 bytes count the full frame (header, mask key and payload), as Bandit does, and a larger frame closes the socket with code 1009 (ml-66o.1). `generated.at` moved to 2026-12-11T15:00:00Z and ml-66o and ml-66o.1 are in `x-mqttlens-beads`. [WebSocket, not SSE](/decisions/0002-websocket-not-sse.md) and [threat model](/architecture/threat-model.md) T6 match the code and did not change. `status` did not change.
 - As-built update for PR #81 (ml-afc.1, it replaced PR #77; freeze rule reason 1: code and spec disagree). The implementer's log note was removed from the PR by owner decision 2026-12-11. [OIDC login](/features/oidc-login.md): new "As built (ml-afc.1, PR #81)" under "Test and development exception: http issuer": the key is checked in `MqttLens.Config` (not yet `Config.Oidc`); `[oidc]` has only `issuer` and `insecure_http_issuer`; `:issuer_origin` has no path and no default port; the app env keys `:oidc_origin` and `:oidc_insecure_http_issuer` are set in production only, so the `INSECURE:` warning (`event: :oidc_insecure_http_issuer`, "may run without TLS") does not run in a non-production build until the `make integration` config sets the key (ml-afc.10). [Web security](/features/web-security.md): as-built line for `form-action` (issuer origin only; discovery origins are ml-afc.4; `check_origin` unchanged). `generated.at` of both files moved to 2026-12-11T14:00:00Z and ml-afc.1 is in `x-mqttlens-beads`. `status` did not change. Follow-up ml-y05.32 stays open.
 - Owner decision 2026-12-11 (ml-66o, freeze rule reason 2, and reason 1 for the missing `max_frame_size`). The `/live` socket uses WebSocket only; long-poll is off. [Web security](/features/web-security.md) "Request limits": the 64 KiB `max_frame_size` is set in the `websocket` options, and a new row names the transport rule. [WebSocket, not SSE](/decisions/0002-websocket-not-sse.md) consequences and [threat model](/architecture/threat-model.md) T6 updated. The CSP `connect-src 'self' wss://<host>` does not change (long-poll uses `'self'`, so it was never needed).
