@@ -58,6 +58,16 @@ defmodule MqttLens.ConfigReviewTest do
   username = "mqtt-lens"
   """
 
+  # ml-afc.3 (test data only): prod config/runtime.exs requires the [oidc]
+  # client keys. They go directly after the [oidc] table and before
+  # @broker_toml. write_toml/3 writes a fake client secret to the temp dir and
+  # puts its path in place of @client_secret_file.
+  @client_secret_file "<oidc-client-secret-file>"
+  @oidc_client_toml """
+  client_id = "mqtt-lens"
+  client_secret_file = "#{@client_secret_file}"
+  """
+
   defp valid_settings do
     %{
       "public_host" => "lens.example.org",
@@ -84,7 +94,9 @@ defmodule MqttLens.ConfigReviewTest do
 
   defp write_toml(dir, content, name \\ "mqtt-lens.toml") do
     path = Path.join(dir, name)
-    File.write!(path, content)
+    secret_path = Path.join(dir, "oidc_client_secret")
+    File.write!(secret_path, "fake-oidc-client-secret-review-test\n")
+    File.write!(path, String.replace(content, @client_secret_file, secret_path))
     path
   end
 
@@ -178,7 +190,7 @@ defmodule MqttLens.ConfigReviewTest do
           ~s(issuer = "https://kc.example;script-src *")
         )
 
-      config_path = write_toml(dir, toml <> "\n" <> @broker_toml)
+      config_path = write_toml(dir, toml <> @oidc_client_toml <> "\n" <> @broker_toml)
 
       assert_raise MqttLens.Config.Error, fn ->
         read_prod_runtime(config_path, write_secrets(dir))
@@ -285,7 +297,9 @@ defmodule MqttLens.ConfigReviewTest do
       config_path =
         write_toml(
           dir,
-          @valid_toml <> ~s(issuer = "https://b.example/realms/x"\n) <> "\n" <> @broker_toml
+          @valid_toml <>
+            ~s(issuer = "https://b.example/realms/x"\n) <>
+            @oidc_client_toml <> "\n" <> @broker_toml
         )
 
       assert_raise MqttLens.Config.Error, fn ->
@@ -298,7 +312,7 @@ defmodule MqttLens.ConfigReviewTest do
     test "the Endpoint gets the exact check_origin list and the secrets", %{tmp_dir: dir} do
       config =
         read_prod_runtime(
-          write_toml(dir, @valid_toml <> "\n" <> @broker_toml),
+          write_toml(dir, @valid_toml <> @oidc_client_toml <> "\n" <> @broker_toml),
           write_secrets(dir)
         )
 
@@ -337,7 +351,7 @@ defmodule MqttLens.ConfigReviewTest do
     test "differs from the session signing and encryption salts", %{tmp_dir: dir} do
       endpoint =
         dir
-        |> write_toml(@valid_toml <> "\n" <> @broker_toml)
+        |> write_toml(@valid_toml <> @oidc_client_toml <> "\n" <> @broker_toml)
         |> read_prod_runtime(write_secrets(dir))
         |> endpoint_config()
 
@@ -350,7 +364,7 @@ defmodule MqttLens.ConfigReviewTest do
     end
 
     test "comes from the secret files, not from a literal", %{tmp_dir: dir} do
-      config_path = write_toml(dir, @valid_toml <> "\n" <> @broker_toml)
+      config_path = write_toml(dir, @valid_toml <> @oidc_client_toml <> "\n" <> @broker_toml)
 
       salt_for = fn signing_salt ->
         sub = Path.join(dir, signing_salt)
