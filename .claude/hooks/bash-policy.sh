@@ -252,6 +252,10 @@ cli_block() {
 
 # The Claude CLI by name (any path) or by package name.
 is_cli() {
+  # ml-3qc.1: an http(s) URL is text (for example a PR body line), not a command path.
+  case "$1" in
+    http://* | https://*) return 1 ;;
+  esac
   case "${1##*/}" in
     claude | claude-code) return 0 ;;
   esac
@@ -477,6 +481,10 @@ check_tokens() {
 
 check_command() {
   local depth="$1" name="${2##*/}" t i
+  # ml-3qc.1: an http(s) URL in the command-word position is text, not a command.
+  case "$2" in
+    http://* | https://*) name="" ;;
+  esac
   shift 2
   local -a args=("$@")
   case "$name" in
