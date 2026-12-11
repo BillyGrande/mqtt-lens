@@ -898,4 +898,256 @@ defmodule MqttLens.Auth.SessionsTest do
       assert flows < endpoint
     end
   end
+
+  # --- ml-afc.5.1: crash reports and unknown messages (T17) ------------------
+
+  describe "crash reports and unknown messages (T17, ml-afc.5.1)" do
+    setup do
+      # A leak at any level counts, so the test lets each level through.
+      level = Logger.level()
+      Logger.configure(level: :debug)
+      on_exit(fn -> Logger.configure(level: level) end)
+      :ok
+    end
+
+    test "a crash in a create/1 call logs no token, token hash, id_token or socket ID",
+         %{clock: clock} do
+      {pid, fail} = start_failing_sessions(clock)
+
+      arm(fail)
+      {result, log, requests} = crash_call(pid, fn -> Sessions.create(attrs("alice")) end)
+
+      assert {:exit, _} = result, "the injected clock failure did not crash the call"
+      assert log =~ "terminating", "no crash report was captured: #{inspect(log)}"
+
+      secrets = long_binaries(requests)
+      assert secrets != [], "the create request held no secret: #{inspect(requests)}"
+
+      refute_leak(log, @id_token)
+      Enum.each(secrets, &refute_leak(log, &1))
+    end
+
+    test "a crash in a lookup/1 or touch/1 call logs no token, hash or socket ID",
+         %{clock: clock} do
+      for op <- [&Sessions.lookup/1, &Sessions.touch/1] do
+        {pid, fail} = start_failing_sessions(clock)
+        token = create!("alice")
+
+        arm(fail)
+        {result, log, requests} = crash_call(pid, fn -> op.(token) end)
+
+        assert {:exit, reason} = result, "the injected clock failure did not crash the call"
+        assert log =~ "terminating", "no crash report was captured: #{inspect(log)}"
+
+        for secret <- [token | long_binaries(requests)], do: refute_leak(log, secret)
+        refute_leak(log, @id_token)
+
+        # Fix (1) of ml-afc.5.1: the client sends no raw token to the process,
+        # so the exit reason of the caller (which holds the request) has none.
+        text = inspect(reason, limit: :infinity, printable_limit: :infinity)
+
+        for form <- token_forms(token) do
+          refute String.contains?(text, form), "the call request holds the raw token"
+          refute String.contains?(text, inspect(form)), "the call request holds the raw token"
+        end
+
+        stop_supervised!(Sessions)
+      end
+    end
+
+    test ":sys.get_status/1 shows no token, token hash, id_token or socket ID",
+         %{clock: clock} do
+      pid = start_sessions(clock)
+      tokens = for sub <- ["alice", "bob", "carol"], do: create!(sub)
+      Enum.each(tokens, fn t -> assert {:ok, _} = Sessions.lookup(t) end)
+
+      text = inspect(:sys.get_status(pid), limit: :infinity, printable_limit: :infinity)
+
+      refute_leak(text, @id_token)
+      Enum.each(tokens, &refute_leak(text, &1))
+    end
+
+    test "an unknown call, cast or info message does not stop Sessions and leaks nothing",
+         %{clock: clock} do
+      pid = start_sessions(clock)
+      token = create!("alice")
+      msg = {:unknown_request, token, @id_token, socket_id(token)}
+
+      {reply, call_log} =
+        with_log(fn -> exit_or_value(fn -> GenServer.call(Sessions, msg, 2_000) end) end)
+
+      assert {:returned, value} = reply, "an unknown call gave no reply: #{inspect(reply)}"
+      assert_alive(pid)
+
+      {_, cast_log} =
+        with_log(fn ->
+          GenServer.cast(Sessions, msg)
+          exit_or_value(fn -> :sys.get_state(pid) end)
+        end)
+
+      assert_alive(pid)
+
+      {_, info_log} =
+        with_log(fn ->
+          send(pid, msg)
+          exit_or_value(fn -> :sys.get_state(pid) end)
+        end)
+
+      assert_alive(pid)
+      assert {:ok, _} = Sessions.lookup(token)
+
+      reply_text = inspect(value, limit: :infinity, printable_limit: :infinity)
+
+      for text <- [reply_text, call_log, cast_log, info_log] do
+        refute_leak(text, token)
+        refute_leak(text, @id_token)
+      end
+    end
+  end
+
+  # A Sessions process whose clock raises one time after arm/1.
+  defp start_failing_sessions(clock, opts \\ []) do
+    fail = :atomics.new(1, signed: true)
+
+    clock_fn = fn ->
+      if :atomics.compare_exchange(fail, 1, 1, 0) == :ok, do: raise("injected clock failure")
+      :atomics.get(clock, 1)
+    end
+
+    {start_sessions(clock, Keyword.put(opts, :clock, clock_fn)), fail}
+  end
+
+  defp arm(fail), do: :atomics.put(fail, 1, 1)
+
+  defp assert_alive(pid) do
+    assert Process.alive?(pid), "the Sessions process stopped"
+    assert Process.whereis(Sessions) == pid, "the Sessions process was restarted"
+  end
+
+  defp exit_or_value(fun) do
+    {:returned, fun.()}
+  catch
+    :exit, reason -> {:exit, reason}
+  end
+
+  # Runs `fun` with a trace of the messages that `pid` receives. Returns the
+  # result, the captured log and the requests of the calls to `pid`.
+  defp crash_call(pid, fun) do
+    :erlang.trace(pid, true, [:receive])
+    {result, log} = with_log(fn -> exit_or_value(fun) end)
+
+    try do
+      :erlang.trace(pid, false, [:receive])
+    rescue
+      ArgumentError -> :ok
+    end
+
+    ref = :erlang.trace_delivered(pid)
+
+    receive do
+      {:trace_delivered, ^pid, ^ref} -> :ok
+    after
+      2_000 -> flunk("the trace messages were not delivered")
+    end
+
+    {result, log, traced_requests(pid, [])}
+  end
+
+  defp traced_requests(pid, acc) do
+    receive do
+      {:trace, ^pid, :receive, {:"$gen_call", _from, request}} ->
+        traced_requests(pid, [request | acc])
+
+      {:trace, ^pid, _, _} ->
+        traced_requests(pid, acc)
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
+  # All binaries of 32 bytes or more in a term (tokens, hashes, id_tokens).
+  defp long_binaries(term), do: term |> binaries() |> Enum.filter(&(byte_size(&1) >= 32))
+
+  defp binaries(b) when is_binary(b), do: [b]
+  defp binaries(t) when is_tuple(t), do: t |> Tuple.to_list() |> binaries()
+  defp binaries(l) when is_list(l), do: Enum.flat_map(l, &binaries/1)
+  defp binaries(%_{} = s), do: s |> Map.from_struct() |> binaries()
+  defp binaries(m) when is_map(m), do: m |> Map.to_list() |> binaries()
+  defp binaries(_), do: []
+
+  # The raw, hex and Base64 forms of a secret, of its decoded bytes, of its
+  # SHA-256 hash, and the socket ID of that hash.
+  defp leak_forms(secret) do
+    hash = :crypto.hash(:sha256, secret)
+
+    decoded =
+      case Base.url_decode64(secret, padding: false) do
+        {:ok, bytes} -> encodings(bytes)
+        :error -> []
+      end
+
+    encodings(secret) ++
+      decoded ++ encodings(hash) ++ ["sessions:" <> Base.encode16(hash, case: :lower)]
+  end
+
+  defp encodings(b) do
+    [
+      b,
+      Base.encode16(b, case: :lower),
+      Base.encode16(b, case: :upper),
+      Base.encode64(b),
+      Base.url_encode64(b),
+      Base.url_encode64(b, padding: false)
+    ]
+  end
+
+  defp refute_leak(text, secret) do
+    for form <- leak_forms(secret) do
+      refute String.contains?(text, form), "a secret (raw, hex or Base64) is in: #{text}"
+      refute String.contains?(text, inspect(form)), "a secret (inspect form) is in: #{text}"
+    end
+  end
+
+  # --- ml-afc.5.2: the default clock ----------------------------------------
+
+  describe "default clock (ml-afc.5.2)" do
+    test "with no :clock option, create, lookup, touch and delete work" do
+      start_supervised!({Sessions, []})
+      token = create!("alice")
+
+      assert {:ok, session} = Sessions.lookup(token)
+      assert is_integer(session.created_at)
+      assert session.last_active_at == session.created_at
+
+      assert :ok = Sessions.touch(token)
+      assert {:ok, touched} = Sessions.lookup(token)
+      assert touched.created_at == session.created_at
+      assert touched.last_active_at >= session.last_active_at
+
+      assert :ok = Sessions.delete(token)
+      assert {:error, _} = Sessions.lookup(token)
+    end
+  end
+
+  # --- ml-afc.5.3: delete/1 of a bad token ----------------------------------
+
+  describe "delete/1 of a bad token (ml-afc.5.3)" do
+    test "delete/1 of nil or a non-binary does not raise and fails closed as lookup/touch",
+         %{clock: clock} do
+      pid = start_sessions(clock)
+      token = create!("alice")
+      id = subscribe(token)
+
+      for bad <- [nil, 42, %{}, :token, [~c"x"], {:token}] do
+        expected = Sessions.lookup(bad)
+        assert {:error, _} = expected
+        assert Sessions.touch(bad) == expected
+        assert Sessions.delete(bad) == expected, "delete(#{inspect(bad)})"
+      end
+
+      assert_alive(pid)
+      assert {:ok, _} = Sessions.lookup(token)
+      refute_received %Broadcast{topic: ^id}
+    end
+  end
 end
