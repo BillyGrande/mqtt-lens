@@ -19,7 +19,7 @@ x-mqttlens-beads: [ml-6rc.2, ml-afc.2, ml-afc.12.1, ml-afc.5, ml-afc.5.1]
   so a heap dump does not give a usable token. The client functions hash the token before the
   `GenServer.call`, so the raw token is not in a call message, in `format_status/1` output or
   in a crash report ([supervision tree](/architecture/supervision-tree.md), "Crash reports
-  (T17)"). An unknown call to `Auth.Sessions` gets `{:error, :unknown_call}` and the process
+  (T17)"). An unknown call to `Auth.Sessions` gets `{:error, :unexpected_call}` and the process
   keeps running, so no sessions are lost. An unknown cast or info is dropped.
 - Cookie `__Host-mlens`: `Secure; HttpOnly; SameSite=Lax; Path=/`, no `Domain`.
   - `Lax`, not `Strict`: the first request after the OIDC provider redirect is cross-site.

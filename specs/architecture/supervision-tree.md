@@ -191,8 +191,9 @@ processes they can contain topics, payloads and the broker password. Thus:
   non-frame list item unchanged (not reachable).
 - `Auth.Sessions` and `Auth.Flows` follow the same rules (review finding on PR #88, ml-afc.5.1;
   freeze rule reason 3). A raw session token, an `id_token`, a `live_socket_id`, a flow
-  `state`, a `nonce` or a PKCE verifier is a usable credential. It must not be in a call
-  message, in the `format_status/1` output or in a crash report:
+  `state`, a `nonce` or a PKCE verifier is a usable credential. It must not be in the
+  `format_status/1` output or in a crash report (the flow secrets are in the `put/1` call
+  message, see below):
   - The client functions of `Auth.Sessions` (`create`, `lookup`, `touch`, `delete`) hash the
     session token with SHA-256 in the caller process, before the `GenServer.call`. The call
     message holds only the hash. `create/1` makes the token in the caller process, and it
@@ -201,8 +202,13 @@ processes they can contain topics, payloads and the broker password. Thus:
     owner process unwraps it only when it writes the ETS row. The live_socket_id is made from
     the hash in the owner process and is not in a call message.
   - `Auth.Flows.put/1` makes the flow ID, `state`, `nonce` and the PKCE verifier in the caller
-    process and wraps `state`, `nonce` and the verifier in one 0-arity function in the call
-    message. `take/1` sends only a hash of the flow ID, never the raw flow ID.
+    process. It sends `{:put, hash(flow_id), flow}` with the raw `state`, `nonce` and PKCE
+    verifier in the call message (a frozen test requires them there; they are not in a 0-arity
+    function). `format_status/1` reduces this message to `{:put, :redacted}`, so the crash
+    report has none of them. `take/1` sends only a hash of the flow ID, never the raw flow ID.
+    Residual risk: the stack-frame arguments of a crash inside `handle_call` can still show
+    the `state`, `nonce` and verifier until `MqttLens.LogFilter` (ml-mna.6) merges. This is
+    the same residual as for `Store`.
   - `Auth.Sessions` and `Auth.Flows` implement `format_status/1`. The `state` has only counts
     (sessions or flows in the table, limits, sweeper interval). The `message` is reduced to the
     call name and sizes, for example `{:create, :redacted}`; a message of an unknown
@@ -210,7 +216,7 @@ processes they can contain topics, payloads and the broker password. Thus:
     never raises. It never shows a token, a token hash, an `id_token`, a `live_socket_id`, a
     `state`, a `nonce`, a verifier or a flow ID.
   - Each has a catch-all `handle_call(_msg, _from, state)` that replies
-    `{:error, :unknown_call}` (fail closed) and keeps running. It has a catch-all
+    `{:error, :unexpected_call}` (fail closed) and keeps running. It has a catch-all
     `handle_cast/2` and `handle_info/2` that drop the message and keep running. None of them
     logs the message or the state. An unknown call does not make a `function_clause` report
     with the call arguments. The process keeps the sweeper message as a clause before the
