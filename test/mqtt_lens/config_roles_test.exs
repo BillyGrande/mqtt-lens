@@ -46,7 +46,16 @@ defmodule MqttLens.ConfigRolesTest do
   username = "mqtt-lens"
   """
 
-  @prod_base_toml @base_toml <> "\n" <> @broker_toml
+  # ml-afc.3 (test data only): prod config/runtime.exs requires the [oidc]
+  # client keys. write_toml/2 writes a fake client secret to the temp dir and
+  # puts its path in place of @client_secret_file.
+  @client_secret_file "<oidc-client-secret-file>"
+  @oidc_client_toml """
+  client_id = "mqtt-lens"
+  client_secret_file = "#{@client_secret_file}"
+  """
+
+  @prod_base_toml @base_toml <> @oidc_client_toml <> "\n" <> @broker_toml
 
   @two_roles """
   [[roles]]
@@ -74,7 +83,9 @@ defmodule MqttLens.ConfigRolesTest do
 
   defp write_toml(dir, content) do
     path = Path.join(dir, "mqtt-lens.toml")
-    File.write!(path, content)
+    secret_path = Path.join(dir, "oidc_client_secret")
+    File.write!(secret_path, "fake-oidc-client-secret-roles-test\n")
+    File.write!(path, String.replace(content, @client_secret_file, secret_path))
     path
   end
 

@@ -83,6 +83,17 @@ defmodule MqttLens.ConfigBrokerTest do
   anonymous = true
   """
 
+  # ml-afc.3 (test data only): prod config/runtime.exs requires the [oidc]
+  # client keys. write_prod_files/2 writes a fake client secret to the temp
+  # dir and puts its path in place of @client_secret_file. Only for the prod
+  # runtime.exs tests; [oidc] stays the last table.
+  @client_secret_file "<oidc-client-secret-file>"
+  @prod_base_toml @base_toml <>
+                    """
+                    client_id = "mqtt-lens"
+                    client_secret_file = "#{@client_secret_file}"
+                    """
+
   setup do
     saved = System.get_env("HOSTNAME")
 
@@ -512,7 +523,9 @@ defmodule MqttLens.ConfigBrokerTest do
   describe "prod runtime.exs" do
     defp write_prod_files(dir, toml) do
       path = Path.join(dir, "mqtt-lens.toml")
-      File.write!(path, toml)
+      secret_path = Path.join(dir, "oidc_client_secret")
+      File.write!(secret_path, "fake-oidc-client-secret-broker-test\n")
+      File.write!(path, String.replace(toml, @client_secret_file, secret_path))
       File.write!(Path.join(dir, "secret_key_base"), @secret_key_base)
       File.write!(Path.join(dir, "signing_salt"), "signing-salt-from-file")
       File.write!(Path.join(dir, "encryption_salt"), "encryption-salt-from-file")
@@ -537,7 +550,7 @@ defmodule MqttLens.ConfigBrokerTest do
     end
 
     test "puts the broker config in :mqtt_lens, :broker", %{tmp_dir: dir} do
-      path = write_prod_files(dir, @base_toml <> "\n" <> @broker_toml)
+      path = write_prod_files(dir, @prod_base_toml <> "\n" <> @broker_toml)
       config = read_prod_runtime(path, write_password(dir))
       broker = config |> Keyword.fetch!(:mqtt_lens) |> Keyword.fetch!(:broker)
 
@@ -551,7 +564,7 @@ defmodule MqttLens.ConfigBrokerTest do
     end
 
     test "missing [broker] stops startup with Config.Error", %{tmp_dir: dir} do
-      path = write_prod_files(dir, @base_toml)
+      path = write_prod_files(dir, @prod_base_toml)
 
       error =
         assert_raise Config.Error, fn -> read_prod_runtime(path, write_password(dir)) end
@@ -560,7 +573,7 @@ defmodule MqttLens.ConfigBrokerTest do
     end
 
     test "missing mqtt_password stops startup with Config.Error", %{tmp_dir: dir} do
-      path = write_prod_files(dir, @base_toml <> "\n" <> @broker_toml)
+      path = write_prod_files(dir, @prod_base_toml <> "\n" <> @broker_toml)
 
       error = assert_raise Config.Error, fn -> read_prod_runtime(path, dir) end
       assert Exception.message(error) =~ "mqtt_password"
@@ -581,7 +594,7 @@ defmodule MqttLens.ConfigBrokerTest do
 
       test "#{label}: #{what} mqtt_password stops prod startup with Config.Error",
            %{tmp_dir: dir} do
-        path = write_prod_files(dir, @base_toml <> "\n" <> @broker_toml <> @extra)
+        path = write_prod_files(dir, @prod_base_toml <> "\n" <> @broker_toml <> @extra)
         if @content, do: write_password(dir, @content)
 
         error = assert_raise Config.Error, fn -> read_prod_runtime(path, dir) end
@@ -590,7 +603,7 @@ defmodule MqttLens.ConfigBrokerTest do
     end
 
     test "anonymous = false with no username stops prod startup", %{tmp_dir: dir} do
-      toml = @base_toml <> "\n[broker]\nhost = \"broker.example.org\"\nanonymous = false\n"
+      toml = @prod_base_toml <> "\n[broker]\nhost = \"broker.example.org\"\nanonymous = false\n"
       path = write_prod_files(dir, toml)
 
       error =
@@ -601,7 +614,7 @@ defmodule MqttLens.ConfigBrokerTest do
 
     # Criterion 9a: the opt-in starts with no username and no mqtt_password.
     test "anonymous = true with no username and no mqtt_password starts", %{tmp_dir: dir} do
-      path = write_prod_files(dir, @base_toml <> "\n" <> @anon_broker_toml)
+      path = write_prod_files(dir, @prod_base_toml <> "\n" <> @anon_broker_toml)
       refute File.exists?(Path.join(dir, "mqtt_password"))
 
       broker = path |> read_prod_runtime(dir) |> prod_broker()
@@ -614,7 +627,7 @@ defmodule MqttLens.ConfigBrokerTest do
     end
 
     test "anonymous = true with an mqtt_password file stops prod startup", %{tmp_dir: dir} do
-      path = write_prod_files(dir, @base_toml <> "\n" <> @anon_broker_toml)
+      path = write_prod_files(dir, @prod_base_toml <> "\n" <> @anon_broker_toml)
 
       error =
         assert_raise Config.Error, fn -> read_prod_runtime(path, write_password(dir)) end

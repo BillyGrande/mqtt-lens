@@ -59,6 +59,11 @@ defmodule MqttLens.ConfigInsecureIssuerTest do
   username = "mqtt-lens"
   """
 
+  # ml-afc.3 (test data only): prod config/runtime.exs requires the [oidc]
+  # client keys. read_prod_runtime/2 writes a fake client secret to the temp
+  # dir and puts its path in place of @client_secret_file.
+  @client_secret_file "<oidc-client-secret-file>"
+
   defp settings(oidc) do
     %{
       "public_host" => "lens.example.org",
@@ -111,6 +116,8 @@ defmodule MqttLens.ConfigInsecureIssuerTest do
 
     [oidc]
     issuer = "#{issuer}"
+    client_id = "mqtt-lens"
+    client_secret_file = "#{@client_secret_file}"
     #{key_line}
     #{@broker_toml}
     """
@@ -118,7 +125,9 @@ defmodule MqttLens.ConfigInsecureIssuerTest do
 
   defp read_prod_runtime(dir, toml) do
     path = Path.join(dir, "mqtt-lens.toml")
-    File.write!(path, toml)
+    secret_path = Path.join(dir, "oidc_client_secret")
+    File.write!(secret_path, "fake-oidc-client-secret-insecure-issuer-test\n")
+    File.write!(path, String.replace(toml, @client_secret_file, secret_path))
     secrets_dir = write_secrets(dir)
 
     vars = ~w(MQTT_LENS_CONFIG MQTT_LENS_SECRETS_DIR PHX_SERVER)
