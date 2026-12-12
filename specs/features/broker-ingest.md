@@ -6,9 +6,9 @@ status: draft
 tags: [mqtt, broker]
 generated:
   by: claude-sonnet-5-5
-  at: 2026-12-09T00:06:30Z
+  at: 2026-12-12T18:00:00Z
 x-mqttlens-source: docs/DESIGN.md §7.1-7.2
-x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-mna.10, ml-mna.6]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-mna.10, ml-mna.6, ml-mna.5.2]
 ---
 
 # Broker requirements
@@ -108,7 +108,7 @@ out of range stops startup (fail closed).
 |---|---|---|---|
 | `host` | string | (required) | A host name or an IPv4 address (same pattern as `public_host`). |
 | `port` | integer | `1883`, or `8883` if `tls = true` | 1 to 65535. |
-| `tls` | boolean | `false` | `true`: TLS 1.2 or 1.3, `verify: :verify_peer`, SNI and hostname check against `host`. |
+| `tls` | boolean | `false` | `true`: TLS 1.2 or 1.3, `verify: :verify_peer`, SNI and hostname check against `host`. Ciphers are explicit (as built, ml-mna.5.2, PR #94): the OTP default suites for TLS 1.3 and TLS 1.2 (`:ssl.cipher_suites(:default, version)`). No RC4, DES or 3DES suite is offered. |
 | `ca_file` | string | (none) | Only with `tls = true`. A PEM file with the CA certificates. If it is not set, the app uses the system CA store (`:public_key.cacerts_get/0`). `ca_file` with `tls = false` stops startup. |
 | `anonymous` | boolean | `false` | `true`: the app connects with no username and no password. With `true`, `username` must not be set, and an entry with the name `mqtt_password` (a file, a directory or a symlink, also a broken symlink) must not exist in the secrets directory; either one stops startup (see "The `mqtt_password` entry"). A value that is not a boolean stops startup. See "Anonymous broker access (opt-in)". |
 | `username` | string | (required if `anonymous = false`) | 1 to 256 bytes, valid UTF-8, no control characters. Must not be set if `anonymous = true`. |

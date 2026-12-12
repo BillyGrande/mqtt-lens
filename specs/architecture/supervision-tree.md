@@ -6,9 +6,9 @@ status: draft
 tags: [architecture, otp]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-11T18:00:00Z
+  at: 2026-12-12T18:00:00Z
 x-mqttlens-source: docs/DESIGN.md §3
-x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1]
+x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1, ml-mna.6, ml-mna.1.12]
 ---
 
 # Supervision tree
@@ -21,12 +21,12 @@ The request path above the supervisor is in [architecture overview](/architectur
         ├─ Phoenix.PubSub             name MqttLens.PubSub
         ├─ MqttLens.Auth.Sessions     ETS: SHA-256(token) → session; sweeper
         ├─ MqttLens.Auth.Flows        ETS: login flow state (TTL 5 min)
-        ├─ MqttLens.Auth.Oidc         oidcc provider worker (discovery + JWKS cache)
-        ├─ MqttLens.RateLimit         Hammer (ETS backend)
-        ├─ ingest supervisor (rest_for_one, no module of its own)
+        ├─ MqttLens.Auth.Oidc         oidcc provider worker (only when :oidc env is set)
+        ├─ MqttLens.IngestSupervisor  (rest_for_one, no module of its own)
         │    ├─ MqttLens.Store        ETS ordered_set: topic tree, last value, history, byte budget
         │    ├─ MqttLens.Dispatcher   batches new messages every 250 ms → PubSub
         │    └─ MqttLens.Broker       emqtt client, subscribe-only, reconnect with backoff
+        │                          (not started when :start_broker is false)
         ├─ MqttLensWeb.Endpoint       :4000
         └─ MqttLensWeb.OpsEndpoint    :9090
                  │
@@ -186,8 +186,8 @@ processes they can contain topics, payloads and the broker password. Thus:
   `{:gen_statem, :terminate}`, `{:proc_lib, :crash}`). In each stack frame it puts the arity in
   place of the arguments. It keeps the reason only if it is an atom; an exception becomes its
   module name; any other reason becomes `:redacted`. It is added with
-  `:logger.add_primary_filter/2`, so it runs before `:logger_translator`. Until ml-mna.6 is
-  merged the risk stays open. Open nit ml-y05.14: `Store.format_reason/1` can pass a
+  `:logger.add_primary_filter/2`, so it runs before `:logger_translator`. ml-mna.6 (PR #102) merged
+  it, so the risk is closed. Open nit ml-y05.14: `Store.format_reason/1` can pass a
   non-frame list item unchanged (not reachable).
 - `Auth.Sessions` and `Auth.Flows` follow the same rules (review finding on PR #88, ml-afc.5.1;
   freeze rule reason 3). A raw session token, an `id_token`, a `live_socket_id`, a flow
@@ -208,7 +208,8 @@ processes they can contain topics, payloads and the broker password. Thus:
     report of `Flows` has none of them. `take/1` sends only a hash of the flow ID, never the raw flow ID.
     Residual risk: the stack-frame arguments of a crash inside `handle_call` can still show
     the `state`, `nonce` and verifier until `MqttLens.LogFilter` (ml-mna.6) merges. This is
-    the same residual as for `Store`.
+    the same residual as for `Store`. `LogFilter` is merged (PR #102): it puts the arity in
+    place of the arguments.
     A second accepted residual risk: when the `GenServer.call` to `Flows` fails in the caller
     (timeout, noproc, server exit), the caller exit reason holds the call message with the raw
     `state`, `nonce` and verifier, and the crash log of the caller shows them. Only the hash of
@@ -233,8 +234,8 @@ processes they can contain topics, payloads and the broker password. Thus:
     processes must survive an unknown call, cast or info.
   - A failed broadcast does not stop `Auth.Sessions` ([sessions](/features/sessions.md),
     "Socket lifetime (T12)"). Its log event has none of the values above.
-  - The stack-frame arguments of a crash inside a call clause stay open until the global
-    `MqttLens.LogFilter` (ml-mna.6) is merged (same residual risk as `Store`). A test must
+  - The stack-frame arguments of a crash inside a call clause are reduced by the global
+    `MqttLens.LogFilter` (ml-mna.6, merged in PR #102; same rule as for `Store`). A test must
     make a call clause raise and check that the crash report has no token, `id_token`,
     `live_socket_id`, `state`, `nonce` or verifier text for the paths that the code controls.
 - Elixir `Logger` keeps `handle_sasl_reports: false` (the default) in all envs. Thus the
@@ -248,10 +249,13 @@ processes they can contain topics, payloads and the broker password. Thus:
 
 ## Start order
 
-The application supervisor (one_for_one) starts its children in this order (owner decision
-2026-12-11, ml-afc.5): `MqttLensWeb.Telemetry`, `Phoenix.PubSub`, `Auth.Sessions`,
-`Auth.Flows`, `Auth.Oidc`, `RateLimit`, the ingest supervisor, then the endpoints
-(`MqttLensWeb.Endpoint`, `MqttLensWeb.OpsEndpoint`). This is the dependency order:
+The application supervisor (one_for_one, name `MqttLens.Supervisor`) starts its children in
+this order (owner decision 2026-12-11, ml-afc.5; as built in ml-mna.6, PR #102):
+`MqttLensWeb.Telemetry`, `Phoenix.PubSub`, `Auth.Sessions`, `Auth.Flows`, the `Auth.Oidc`
+children, the ingest supervisor `MqttLens.IngestSupervisor`, then the endpoints
+(`MqttLensWeb.Endpoint`, `MqttLensWeb.OpsEndpoint`). `Auth.Oidc` is a child only when the
+`:oidc` app env is set (production; tests start it with `start_supervised`). `RateLimit` is not
+a child yet. This is the dependency order:
 
 - `Phoenix.PubSub` starts before `Auth.Sessions`, because `Auth.Sessions` broadcasts on it.
   At shutdown the children stop in reverse order, so `Phoenix.PubSub` stops after
@@ -265,11 +269,23 @@ The order does not close the gap of a `Phoenix.PubSub` restart: the supervisor i
 broadcast must not stop `Auth.Sessions` ([sessions](/features/sessions.md), "Socket lifetime
 (T12)", rule for a failed broadcast).
 
-The ingest supervisor is a plain `Supervisor` child spec in `MqttLens.Application` with
-`strategy: :rest_for_one`, no module of its own. Its children: `Store`, then `Dispatcher`, then `Broker`. A crash of the `Broker` restarts only the `Broker`.
-A crash of the `Dispatcher` restarts the `Dispatcher` and the `Broker`. `Broker`, `Store` and
-`Dispatcher` set `:message_queue_data` to `:off_heap`. In the `:test` env the application does
-not start the `Broker`. Integration tests start it with their own options.
+The ingest supervisor is a plain `Supervisor` child spec in `MqttLens.Application`. Its id and
+name are `MqttLens.IngestSupervisor`. It has no module of its own. Its strategy is
+`:rest_for_one`. Its children, in this order: `Store`, then `Dispatcher`, then `Broker`. A crash
+of the `Broker` restarts only the `Broker`. A crash of the `Dispatcher` restarts the
+`Dispatcher` and the `Broker`. A crash of the `Store` restarts all three.
+
+Restart intensity (closes ml-mna.1.12): the ingest supervisor has no `max_restarts` or
+`max_seconds` option. It uses the OTP default, 3 restarts in 5 s. If the children exceed this
+rate, `MqttLens.IngestSupervisor` stops, and `MqttLens.Supervisor` (also with the OTP default)
+restarts it. A repeated failure can stop the application. The `Broker` does not crash on a
+connection error: it handles the exit of the emqtt client and reconnects with its own backoff
+([broker ingest](/features/broker-ingest.md), "Broker connection"). Thus the restart rate stays
+low in normal operation.
+
+`Broker`, `Store` and `Dispatcher` set `:message_queue_data` to `:off_heap`. The `Broker` child
+is not started when the app env `:start_broker` is `false`. `config/test.exs` sets it to
+`false`. Integration tests start the `Broker` with their own options.
 
 # Concerns and open questions
 

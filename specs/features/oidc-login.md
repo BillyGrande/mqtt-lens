@@ -6,9 +6,9 @@ status: draft
 tags: [auth, oidc, security]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-11T14:00:00Z
+  at: 2026-12-12T18:00:00Z
 x-mqttlens-source: docs/DESIGN.md §4.1-4.2
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2, ml-afc.12, ml-afc.1]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2, ml-afc.12, ml-afc.1, ml-afc.4]
 ---
 
 # OIDC login
@@ -110,6 +110,28 @@ Owner decision 2026-12-09 (D3, ml-afc.12, closes concern 3).
     sends no request to the provider endpoints.
 - Reason: a short provider outage and the image test (issuer `https://idp.test`, no network)
   must not give a crash loop.
+
+### As built (ml-afc.4, PR #101: D3 and D4)
+
+`MqttLens.Auth.Oidc` is the provider worker (a GenServer). The code agrees with the rules above:
+
+- The library is `oidcc` 3.9.2 only. The app does not use `oidcc_plug` (D4). The flow state
+  stays in `Auth.Flows`.
+- `MqttLens.Application` starts the worker only when the app env `:oidc` is set (production, by
+  `config/runtime.exs`). In the `:test` env the worker is not a child; tests start it with
+  `start_supervised`.
+- Bad discovery content (D3) stops the worker. The supervisor then shows the error and the
+  restart rules of OTP apply.
+- A discovery document that the app cannot reach (network error, timeout, HTTP error) does not
+  stop the worker. The worker tries again with backoff (1 s to 60 s by default). Until
+  discovery and the JWKS load succeed, `/readyz` returns 503.
+- The JWKS refresh on an unknown `kid` runs at most one time in 60 s. The 60 s count starts at
+  the last JWKS load, and the first load at startup counts as a load. A refresh inside the 60 s
+  gives no new request.
+- All provider requests (discovery and JWKS) use TLS with `verify: :verify_peer`, the OS CA
+  store (`:public_key.cacerts_get/0`) and a host name check
+  (`:public_key.pkix_verify_hostname_match_fun(:https)`). The request timeout is 10 s. The http
+  issuer exception below is the only case with no TLS.
 
 ## Test and development exception: http issuer
 
@@ -251,7 +273,7 @@ page"). `/` without a session redirects to `/login`.
    - Compare `state` with `Plug.Crypto.secure_compare/2`. If it does not match, return 400 and log `login_failed`.
    - Exchange the code at the `token_endpoint` with `oidcc` (back channel, TLS with certificate and host name checks, 10 s timeout).
    - Check the ID token:
-     - signature with JWKS from `jwks_uri` (TLS with certificate and host name checks; cached by the oidcc provider worker; refreshed on an unknown `kid`, max 1 refresh per minute)
+     - signature with JWKS from `jwks_uri` (TLS with certificate and host name checks; cached by the oidcc provider worker; refreshed on an unknown `kid`, at most one refresh in 60 s counted from the last load)
      - `alg` in {RS256, PS256, ES256}; never `none`, never HS*
      - `iss` = the configured issuer (exact match)
      - `aud` contains `client_id`; `azp` = `client_id` when present
