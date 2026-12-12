@@ -16,6 +16,7 @@ defmodule MqttLens.ApplicationTest do
 
   import ExUnit.CaptureLog
 
+  alias MqttLens.Config.Limits
   alias MqttLens.TestApp
 
   @moduletag :capture_log
@@ -62,7 +63,7 @@ defmodule MqttLens.ApplicationTest do
     MqttLens.Config.Broker.load!(%{"broker" => table}, dir)
   end
 
-  defp limits, do: MqttLens.Config.Limits.load!(%{})
+  defp limits, do: Limits.load!(%{})
 
   # Start the application as in :dev and :prod: with the Broker.
   defp start_with_broker(context, anonymous \\ false) do
@@ -230,7 +231,7 @@ defmodule MqttLens.ApplicationTest do
   # --- criterion 1c --------------------------------------------------------------------------
 
   test "Store.overhead_bytes/0 equals Config.Limits.overhead_bytes/0 (criterion 1c)" do
-    assert MqttLens.Store.overhead_bytes() == MqttLens.Config.Limits.overhead_bytes()
+    assert MqttLens.Store.overhead_bytes() == Limits.overhead_bytes()
   end
 
   # --- criterion 1d: anonymous warning (T19) -----------------------------------------------
