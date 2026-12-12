@@ -355,13 +355,20 @@ defmodule MqttLens.Broker do
            customize_hostname_check: [
              match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
            ],
-           cacerts: cacerts
+           cacerts: cacerts,
+           ciphers: ciphers()
          ]
        ]}
     end
   end
 
   defp tls_opts(_plain), do: {:ok, []}
+
+  # Without a :ciphers key emqtt offers ssl:cipher_suites(all, V), which for
+  # TLS 1.2 includes RC4, DES and 3DES. Give only the OTP default suites.
+  defp ciphers do
+    :ssl.cipher_suites(:default, :"tlsv1.3") ++ :ssl.cipher_suites(:default, :"tlsv1.2")
+  end
 
   defp cacerts(nil) do
     {:ok, :public_key.cacerts_get()}
