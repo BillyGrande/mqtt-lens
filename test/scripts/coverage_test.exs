@@ -6,9 +6,10 @@ defmodule MqttLens.CoverageScriptTest do
   # Without REPORT: it runs `mix test --cover` (the first `mix` on PATH) and reads its
   #   output. When mix test fails (exit not 0), the script fails.
   # The summary rows have the form `|    100.00% | MqttLens.Authz.Topic   |`.
-  # Exit 0 only when each of MqttLens.Authz, MqttLens.Authz.Scope, MqttLens.Authz.Role
-  # and MqttLens.Authz.Topic has a row with 100.00%. A module below 100% or without a
-  # row (missing from the report) fails (exit not 0), and the output names it.
+  # Exit 0 only when each of MqttLens.Authz, MqttLens.Authz.Scope, MqttLens.Authz.Role,
+  # MqttLens.Authz.Topic and MqttLens.Display (ml-dek.1) has a row with 100.00%. A module
+  # below 100% or without a row (missing from the report) fails (exit not 0), and the
+  # output names it.
   # Spec: features/authorization.md, architecture/testing.md. Task: ml-1qx.2.
   use ExUnit.Case, async: true
 
@@ -16,6 +17,8 @@ defmodule MqttLens.CoverageScriptTest do
   @makefile Path.expand("../../Makefile", __DIR__)
 
   @authz ["MqttLens.Authz", "MqttLens.Authz.Scope", "MqttLens.Authz.Role", "MqttLens.Authz.Topic"]
+  # ml-dek.1 criterion 9: the gate also checks MqttLens.Display.
+  @modules @authz ++ ["MqttLens.Display"]
 
   setup do
     dir = Path.join(System.tmp_dir!(), "coverage-#{System.unique_integer([:positive])}")
@@ -55,7 +58,7 @@ defmodule MqttLens.CoverageScriptTest do
       {"0.00", "MqttLensWeb.Router"},
       {"50.00", "MqttLens.Application"},
       {"80.00", "MqttLensWeb.Telemetry"}
-    ] ++ Enum.map(@authz, &{"100.00", &1})
+    ] ++ Enum.map(@modules, &{"100.00", &1})
   end
 
   defp set(rows, module, percent) do
@@ -119,7 +122,7 @@ defmodule MqttLens.CoverageScriptTest do
            "the check target does not run scripts/ci/coverage.sh: #{inspect(check)}"
   end
 
-  test "passes when all four Authz modules have 100%", %{dir: dir} do
+  test "passes when all gated modules have 100%", %{dir: dir} do
     assert {_out, 0} = run_report(dir, report(good_rows()))
   end
 
@@ -127,7 +130,7 @@ defmodule MqttLens.CoverageScriptTest do
     assert {_out, 0} = run_report(dir, report(Enum.reverse(good_rows())))
   end
 
-  for module <- @authz do
+  for module <- @modules do
     for percent <- ["99.99", "99.00", "50.00", "0.00", "10.00"] do
       test "fails when #{module} has #{percent}%", %{dir: dir} do
         rows = set(good_rows(), unquote(module), unquote(percent))
@@ -165,8 +168,8 @@ defmodule MqttLens.CoverageScriptTest do
     end
   end
 
-  test "fails when all four Authz modules are missing", %{dir: dir} do
-    {_out, code} = run_report(dir, report(Enum.reduce(@authz, good_rows(), &drop(&2, &1))))
+  test "fails when all gated modules are missing", %{dir: dir} do
+    {_out, code} = run_report(dir, report(Enum.reduce(@modules, good_rows(), &drop(&2, &1))))
     assert code != 0
   end
 
