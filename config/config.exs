@@ -65,6 +65,26 @@ config :logger, :default_formatter,
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
+# Parameters that Phoenix never logs (architecture/observability.md). Phoenix
+# filters each key that contains one of these strings.
+config :phoenix, :filter_parameters, [
+  "code",
+  "state",
+  "nonce",
+  "token",
+  "id_token",
+  "access_token",
+  "refresh_token",
+  "password",
+  "secret",
+  "client_secret",
+  "_csrf_token"
+]
+
+# The clock skew for the exp and nbf checks of oidcc: 60 s
+# (features/oidc-login.md "Login flow" step 2).
+config :oidcc, max_clock_skew: 60
+
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
 import_config "#{config_env()}.exs"

@@ -36,6 +36,10 @@ defmodule MqttLensWeb.Router do
 
     get "/login", PageController, :login
 
+    # The OIDC login flow (features/oidc-login.md "Login flow").
+    get "/auth/login", AuthController, :login
+    get "/auth/callback", AuthController, :callback
+
     # All LiveViews are in this live_session (features/routes.md). The
     # session comes from the cookie (static render) or from connect_info
     # (socket connect), never from a live_session :session option.

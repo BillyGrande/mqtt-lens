@@ -1,0 +1,162 @@
+defmodule MqttLensWeb.AuthController do
+  @moduledoc """
+  `GET /auth/login` and `GET /auth/callback` (features/oidc-login.md "Login
+  flow" steps 1 and 2, features/authorization.md "Scope at login").
+
+    * `login/2` makes a flow in `MqttLens.Auth.Flows`, puts the flow ID in
+      the `__Host-mlens-flow` cookie and redirects to the
+      `authorization_endpoint` of the provider (Authorization Code + PKCE).
+    * `callback/2` takes the flow of the cookie (one use), checks the state,
+      sends the code to the provider (`MqttLens.Auth.Oidc.exchange_code/4`),
+      maps the groups to roles and a Scope, and makes a session. No role
+      gives the generic 403 page and no session.
+
+  The config comes from the app env keys `:oidc` (the map of
+  `MqttLens.Config.Oidc.load!/2`) and `:roles`. The log events are
+  `login_success`, `login_denied` and `login_failed` (metadata `:event`).
+  A log line never has a token, a code, a state, a nonce, a verifier or a
+  cookie value.
+  """
+  use MqttLensWeb, :controller
+
+  require Logger
+
+  alias MqttLens.Auth.Flows
+  alias MqttLens.Auth.Oidc
+  alias MqttLens.Auth.Sessions
+  alias MqttLens.Authz
+  alias Plug.Conn.Status
+
+  @flow_cookie "__Host-mlens-flow"
+  @flow_cookie_opts [
+    http_only: true,
+    secure: true,
+    same_site: "Lax",
+    path: "/",
+    max_age: 300
+  ]
+
+  @doc "Starts the Authorization Code + PKCE flow."
+  def login(conn, _params) do
+    config = oidc_config()
+
+    with true <- Oidc.ready?() || {:error, :not_ready},
+         {:ok, flow_id, flow} <- Flows.put(%{}),
+         {:ok, url} <- Oidc.authorization_url(Oidc, flow, config) do
+      conn
+      |> put_resp_cookie(@flow_cookie, flow_id, @flow_cookie_opts)
+      |> redirect(external: url)
+    else
+      {:error, _reason} -> send_status(conn, 503)
+    end
+  end
+
+  @doc "Checks the provider response and makes the session."
+  def callback(conn, params) do
+    conn = delete_resp_cookie(conn, @flow_cookie, Keyword.delete(@flow_cookie_opts, :max_age))
+    config = oidc_config()
+
+    with {:ok, flow} <- take_flow(conn),
+         :ok <- check_state(params["state"], flow),
+         :ok <- check_groups_source(config),
+         {:ok, %{claims: claims, id_token: id_token}} <-
+           Oidc.exchange_code(Oidc, params["code"], flow, config) do
+      log_in(conn, claims, id_token, config)
+    else
+      {:error, :no_flow} -> send_status(conn, 400)
+      {:error, :not_ready} -> send_status(conn, 503)
+      {:error, :groups_source} -> conn |> login_failed(:groups_source) |> forbidden()
+      {:error, reason} -> conn |> login_failed(reason) |> send_status(400)
+    end
+  end
+
+  defp take_flow(conn) do
+    case Flows.take(conn.req_cookies[@flow_cookie]) do
+      {:ok, flow} -> {:ok, flow}
+      {:error, _reason} -> {:error, :no_flow}
+    end
+  end
+
+  defp check_state(state, flow) when is_binary(state) do
+    if Plug.Crypto.secure_compare(state, flow.state), do: :ok, else: {:error, :bad_state}
+  end
+
+  defp check_state(_state, _flow), do: {:error, :bad_state}
+
+  # groups_source = "userinfo" is not built yet: fail closed.
+  defp check_groups_source(%{groups_source: "id_token"}), do: :ok
+  defp check_groups_source(_config), do: {:error, :groups_source}
+
+  defp log_in(conn, claims, id_token, config) do
+    roles_config = Application.get_env(:mqtt_lens, :roles, [])
+    sub = claims["sub"]
+    groups = Oidc.groups(claims, config.groups_claim)
+
+    case Authz.roles_for_groups(roles_config, groups) do
+      [] ->
+        log_event(
+          :login_denied,
+          "sub=#{inspect(sub)} groups=#{inspect(groups)} reason=no_role"
+        )
+
+        forbidden(conn)
+
+      roles ->
+        attrs = %{
+          sub: sub,
+          email: claims["email"],
+          name: claims["name"],
+          roles: roles,
+          scope: Authz.compile(roles_config, groups),
+          id_token: id_token
+        }
+
+        create_session(conn, attrs)
+    end
+  end
+
+  defp create_session(conn, attrs) do
+    case Sessions.create(attrs) do
+      {:ok, token} ->
+        log_event(
+          :login_success,
+          "sub=#{inspect(attrs.sub)} email=#{inspect(attrs.email)} roles=#{inspect(attrs.roles)}"
+        )
+
+        conn
+        |> MqttLensWeb.Auth.log_in(token)
+        |> redirect(to: ~p"/")
+
+      {:error, _reason} ->
+        conn |> login_failed(:sessions_full) |> send_status(503)
+    end
+  end
+
+  # `reason` is always an atom: it holds no token, code or claim value.
+  defp login_failed(conn, reason) do
+    log_event(:login_failed, "reason=#{reason}")
+    conn
+  end
+
+  # The text starts with the event name, because the console format does not
+  # print the event key. The key is for log handlers.
+  defp log_event(event, text) do
+    # credo:disable-for-next-line Credo.Check.Warning.MissedMetadataKeyInLoggerConfig
+    Logger.info("#{event} " <> text, event: event)
+  end
+
+  defp forbidden(conn) do
+    conn
+    |> put_status(403)
+    |> put_view(html: MqttLensWeb.AuthHTML)
+    |> render(:forbidden)
+  end
+
+  defp send_status(conn, status) do
+    conn
+    |> put_resp_content_type("text/plain")
+    |> send_resp(status, Status.reason_phrase(status))
+  end
+
+  defp oidc_config, do: Application.fetch_env!(:mqtt_lens, :oidc)
+end
