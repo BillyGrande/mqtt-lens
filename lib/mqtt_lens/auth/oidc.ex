@@ -1,0 +1,342 @@
+defmodule MqttLens.Auth.Oidc do
+  @moduledoc """
+  The OIDC provider worker (specs: features/oidc-login.md "Provider
+  requirements", "Discovery at startup", "Token endpoint authentication";
+  features/web-security.md form-action; architecture/supervision-tree.md).
+
+  The worker reads the discovery document of the configured issuer with
+  `oidcc`, checks it (`check_discovery/2`), and then loads the JWKS from
+  `jwks_uri`. Every provider request uses `request_opts/1` (TLS with
+  `verify_peer`, a CA store and a host name check).
+
+  Decision D3 (owner, 2026-12-09):
+
+    * Wrong discovery content stops the worker with
+      `{:bad_discovery, reason}` (fail closed). The supervisor then stops the
+      app.
+    * Discovery that cannot be read does not stop the worker. The worker
+      tries again with backoff. Until discovery passed the checks, the API
+      gives `{:error, :not_ready}` and `/readyz` gives 503.
+
+  The checked data is in a protected ETS table that the worker owns. The
+  table has the name of the worker. When the worker stops, the table and thus
+  the form-action origins are gone.
+  """
+  use GenServer
+
+  require Logger
+
+  @endpoint_keys ~w(authorization_endpoint token_endpoint userinfo_endpoint jwks_uri end_session_endpoint)
+  @required_endpoint_keys ~w(authorization_endpoint token_endpoint jwks_uri)
+  @form_action_keys ~w(authorization_endpoint end_session_endpoint)
+
+  # oidcc errors that are about the content of a document, not about the
+  # transport. They stop the worker (D3). All other errors cause a retry.
+  @content_errors [
+    :invalid_issuer,
+    :invalid_document,
+    :missing_config_property,
+    :invalid_config_property
+  ]
+
+  @jwks_refresh_interval_ms 60_000
+  @default_backoff {1_000, 60_000}
+  @request_timeout_ms 10_000
+  @host_pattern ~r/\A[A-Za-z0-9.\-:]+\z/
+
+  @type config :: %{issuer: String.t(), insecure_http_issuer: boolean()}
+  @type auth_method :: :client_secret_basic | :client_secret_post
+  @type check_error ::
+          {:issuer_mismatch, term()}
+          | :insecure_issuer
+          | {:insecure_endpoint, String.t()}
+          | {:missing_endpoint, String.t()}
+          | {:unsupported_token_endpoint_auth_methods, term()}
+
+  # -- API --------------------------------------------------------------------
+
+  @doc """
+  Start the worker. Options: `:name` (default `#{inspect(__MODULE__)}`),
+  `:issuer`, `:insecure_http_issuer`, `:backoff` (`{min_ms, max_ms}`) and
+  `:clock` (0-arity function, monotonic milliseconds).
+  """
+  @spec start_link(keyword()) :: GenServer.on_start()
+  def start_link(opts) do
+    GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
+  end
+
+  @doc "True when discovery passed the checks and the JWKS is loaded."
+  @spec ready?(atom()) :: boolean()
+  def ready?(name \\ __MODULE__), do: match?({:ok, _}, lookup(name, :provider))
+
+  @doc "The checked provider data: issuer, oidcc configuration, auth method, origins."
+  @spec provider_configuration(atom()) :: {:ok, map()} | {:error, :not_ready}
+  def provider_configuration(name \\ __MODULE__), do: lookup(name, :provider)
+
+  @doc "The cached JWKS (a `JOSE.JWK` key set)."
+  @spec jwks(atom()) :: {:ok, term()} | {:error, :not_ready}
+  def jwks(name \\ __MODULE__), do: lookup(name, :jwks)
+
+  @doc "The token endpoint authentication method that discovery selected."
+  @spec token_endpoint_auth_method(atom()) :: {:ok, auth_method()} | {:error, :not_ready}
+  def token_endpoint_auth_method(name) do
+    with {:ok, provider} <- lookup(name, :provider),
+         do: {:ok, provider.token_endpoint_auth_method}
+  end
+
+  @doc "The CSP form-action origins from the checked discovery document."
+  @spec form_action_origins(atom()) :: {:ok, [String.t()]} | {:error, :not_ready}
+  def form_action_origins(name \\ __MODULE__) do
+    with {:ok, provider} <- lookup(name, :provider), do: {:ok, provider.form_action_origins}
+  end
+
+  @doc """
+  Load the JWKS again because a token has an unknown `kid`. The worker loads
+  the JWKS at most one time per minute, counted from the last load (the first
+  load included). Inside that minute, or when the load fails, it gives the
+  cached JWKS.
+  """
+  @spec refresh_jwks_for_unknown_kid(atom(), String.t()) :: {:ok, term()} | {:error, :not_ready}
+  def refresh_jwks_for_unknown_kid(name, kid) do
+    if ready?(name), do: GenServer.call(name, {:refresh_jwks, kid}), else: {:error, :not_ready}
+  end
+
+  @doc """
+  Check a discovery document (string keys) against the config. Pure, no
+  network.
+  """
+  @spec check_discovery(map(), config()) ::
+          {:ok, %{token_endpoint_auth_method: auth_method(), form_action_origins: [String.t()]}}
+          | {:error, check_error()}
+  def check_discovery(doc, config) when is_map(doc) do
+    with :ok <- check_issuer(config),
+         :ok <- check_issuer_match(doc, config),
+         :ok <- check_endpoints(doc, config),
+         {:ok, method} <- select_auth_method(doc) do
+      {:ok, %{token_endpoint_auth_method: method, form_action_origins: origins(doc, config)}}
+    end
+  end
+
+  @doc """
+  The oidcc request options: TLS with `verify_peer`, the OS CA store and a
+  host name check that accepts wildcard certificates. For the http exception
+  (`insecure_http_issuer`) `httpc` does not use the TLS options.
+  """
+  @spec request_opts(config()) :: map()
+  def request_opts(_config) do
+    %{
+      timeout: @request_timeout_ms,
+      ssl: [
+        verify: :verify_peer,
+        cacerts: :public_key.cacerts_get(),
+        customize_hostname_check: [
+          match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
+        ]
+      ]
+    }
+  end
+
+  # -- worker -----------------------------------------------------------------
+
+  @impl true
+  def init(opts) do
+    name = Keyword.get(opts, :name, __MODULE__)
+
+    config = %{
+      issuer: Keyword.fetch!(opts, :issuer),
+      insecure_http_issuer: Keyword.get(opts, :insecure_http_issuer, false) == true
+    }
+
+    case check_issuer(config) do
+      :ok ->
+        Process.flag(:trap_exit, true)
+        {min_ms, max_ms} = Keyword.get(opts, :backoff, @default_backoff)
+
+        state = %{
+          table: :ets.new(name, [:named_table, :protected, read_concurrency: true]),
+          config: config,
+          delay: min_ms,
+          max_delay: max_ms,
+          clock: Keyword.get(opts, :clock, fn -> System.monotonic_time(:millisecond) end),
+          jwks_uri: nil,
+          jwks: nil,
+          jwks_fetched_at: nil
+        }
+
+        {:ok, state, {:continue, :load}}
+
+      {:error, reason} ->
+        {:stop, bad_discovery(config, reason)}
+    end
+  end
+
+  @impl true
+  def handle_continue(:load, state), do: load(state)
+
+  @impl true
+  def handle_info(:load, state), do: load(state)
+
+  @impl true
+  def handle_call({:refresh_jwks, _kid}, _from, state) do
+    now = state.clock.()
+    due? = now - state.jwks_fetched_at >= @jwks_refresh_interval_ms
+    state = if due?, do: %{state | jwks_fetched_at: now}, else: state
+
+    with true <- due?,
+         {:ok, jwks} <- fetch_jwks(state.jwks_uri, state.config) do
+      true = :ets.insert(state.table, {:jwks, jwks})
+      {:reply, {:ok, jwks}, %{state | jwks: jwks}}
+    else
+      _ -> {:reply, {:ok, state.jwks}, state}
+    end
+  end
+
+  @impl true
+  def terminate(_reason, state) do
+    :ets.delete(state.table)
+    :ok
+  end
+
+  defp load(state) do
+    case discover(state.config) do
+      {:ok, provider, jwks_uri, jwks} ->
+        true = :ets.insert(state.table, [{:jwks, jwks}, {:provider, provider}])
+        Logger.info("OIDC discovery of #{state.config.issuer} passed the checks")
+
+        {:noreply, %{state | jwks_uri: jwks_uri, jwks: jwks, jwks_fetched_at: state.clock.()}}
+
+      {:error, {:bad, reason}} ->
+        {:stop, bad_discovery(state.config, reason), state}
+
+      {:error, {:retry, reason}} ->
+        Logger.warning(
+          "OIDC discovery of #{state.config.issuer} cannot be read, " <>
+            "next try in #{state.delay} ms: #{inspect(reason)}"
+        )
+
+        Process.send_after(self(), :load, state.delay)
+        {:noreply, %{state | delay: min(state.delay * 2, state.max_delay)}}
+    end
+  end
+
+  defp discover(config) do
+    # The quirks give the decision to check_discovery/2: it is stricter than
+    # oidcc (https for each endpoint, exact issuer) and gives clear reasons.
+    opts = %{
+      request_opts: request_opts(config),
+      quirks: %{allow_unsafe_http: true, allow_issuer_mismatch: true}
+    }
+
+    with {:ok, {configuration, _expiry, doc}} <-
+           config.issuer
+           |> :oidcc_provider_configuration.load_configuration_raw(opts)
+           |> classify(),
+         {:ok, checked} <- doc |> check_discovery(config) |> as_bad(),
+         {:ok, jwks} <- fetch_jwks(doc["jwks_uri"], config) do
+      provider =
+        Map.merge(checked, %{issuer: config.issuer, configuration: configuration})
+
+      {:ok, provider, doc["jwks_uri"], jwks}
+    end
+  end
+
+  defp fetch_jwks(jwks_uri, config) do
+    with {:ok, {jwks, _expiry}} <-
+           jwks_uri
+           |> :oidcc_provider_configuration.load_jwks(%{request_opts: request_opts(config)})
+           |> classify(),
+         do: {:ok, jwks}
+  end
+
+  defp classify({:ok, _} = ok), do: ok
+  defp classify({:error, reason}), do: {:error, {error_kind(reason), reason}}
+
+  defp error_kind(reason),
+    do: if(match?({tag, _} when tag in @content_errors, reason), do: :bad, else: :retry)
+
+  defp as_bad({:error, reason}), do: {:error, {:bad, reason}}
+  defp as_bad(ok), do: ok
+
+  defp bad_discovery(config, reason) do
+    Logger.error(
+      "OIDC discovery of #{config.issuer} failed the checks, the provider worker stops: " <>
+        inspect(reason)
+    )
+
+    {:bad_discovery, reason}
+  end
+
+  defp lookup(name, key) do
+    case :ets.lookup(name, key) do
+      [{^key, value}] -> {:ok, value}
+      [] -> {:error, :not_ready}
+    end
+  rescue
+    ArgumentError -> {:error, :not_ready}
+  end
+
+  # -- checks -----------------------------------------------------------------
+
+  defp check_issuer(%{issuer: issuer, insecure_http_issuer: insecure?}) do
+    case URI.parse(issuer).scheme do
+      "https" -> :ok
+      "http" when insecure? -> :ok
+      _ -> {:error, :insecure_issuer}
+    end
+  end
+
+  defp check_issuer_match(doc, %{issuer: issuer}) do
+    if doc["issuer"] == issuer, do: :ok, else: {:error, {:issuer_mismatch, doc["issuer"]}}
+  end
+
+  defp check_endpoints(doc, config) do
+    # check_issuer/1 passed: an http issuer implies insecure_http_issuer = true.
+    schemes = if URI.parse(config.issuer).scheme == "http", do: ~w(https http), else: ~w(https)
+
+    Enum.find_value(@endpoint_keys, :ok, &check_endpoint(doc, &1, schemes))
+  end
+
+  # nil when the endpoint is good or optional and absent, else the error.
+  defp check_endpoint(doc, key, schemes) do
+    case Map.fetch(doc, key) do
+      {:ok, url} -> check_url(key, url, schemes)
+      :error -> if key in @required_endpoint_keys, do: {:error, {:missing_endpoint, key}}
+    end
+  end
+
+  defp check_url(key, url, schemes) do
+    uri = is_binary(url) && URI.parse(url)
+
+    if uri && uri.scheme in schemes && is_binary(uri.host) && uri.host =~ @host_pattern,
+      do: nil,
+      else: {:error, {:insecure_endpoint, key}}
+  end
+
+  # "Token endpoint authentication", rules 1 to 3. No list means the default
+  # of RFC 8414: client_secret_basic.
+  defp select_auth_method(doc) do
+    methods = Map.get(doc, "token_endpoint_auth_methods_supported", ["client_secret_basic"])
+
+    cond do
+      "client_secret_basic" in methods -> {:ok, :client_secret_basic}
+      "client_secret_post" in methods -> {:ok, :client_secret_post}
+      true -> {:error, {:unsupported_token_endpoint_auth_methods, methods}}
+    end
+  end
+
+  defp origins(doc, config) do
+    [config.issuer | Enum.map(@form_action_keys, &doc[&1])]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.map(&origin/1)
+    |> Enum.uniq()
+  end
+
+  defp origin(url) do
+    %URI{scheme: scheme, host: host, port: port} = URI.parse(url)
+    host = if String.contains?(host, ":"), do: "[#{host}]", else: host
+
+    if port == URI.default_port(scheme),
+      do: "#{scheme}://#{host}",
+      else: "#{scheme}://#{host}:#{port}"
+  end
+end

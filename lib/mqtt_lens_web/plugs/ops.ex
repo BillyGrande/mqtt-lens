@@ -5,6 +5,8 @@ defmodule MqttLensWeb.Plugs.Ops do
   """
   use Plug.Router
 
+  alias MqttLens.Auth.Oidc
+
   plug :match
   plug :dispatch
 
@@ -12,8 +14,11 @@ defmodule MqttLensWeb.Plugs.Ops do
     send_text(conn, "ok\n")
   end
 
+  # 503 until the OIDC discovery document passed the checks (D3, ml-afc.4).
   get "/readyz" do
-    send_text(conn, "ok\n")
+    if Oidc.ready?(),
+      do: send_text(conn, "ok\n"),
+      else: send_text(conn, "not ready\n", 503)
   end
 
   # Placeholder; the content comes with the observability task.

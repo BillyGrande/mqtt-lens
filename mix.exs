@@ -65,6 +65,7 @@ defmodule MqttLens.MixProject do
       {:jason, "~> 1.2"},
       {:bandit, "~> 1.5"},
       {:emqtt, "~> 1.16.2"},
+      {:oidcc, "~> 3.9.2"},
       {:quicer, ">= 0.0.0", only: :never_env, override: true},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:sobelow, "~> 0.13", only: [:dev, :test], runtime: false},
