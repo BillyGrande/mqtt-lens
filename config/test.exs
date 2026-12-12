@@ -28,3 +28,7 @@ config :phoenix_live_view,
 # Sort query params output of verified routes for robust url comparisons
 config :phoenix,
   sort_verified_routes_query_params: true
+
+# The application starts the ingest supervisor with Store and Dispatcher, but no Broker
+# (no broker in the unit tests). The integration tests start the Broker with their own env.
+config :mqtt_lens, :start_broker, false
