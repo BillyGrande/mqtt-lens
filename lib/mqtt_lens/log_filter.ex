@@ -3,7 +3,7 @@ defmodule MqttLens.LogFilter do
   The global primary logger filter for crash reports and emqtt log events (T17).
 
   The application adds the filter with `install/0`. `:logger.add_primary_filter/2` puts it
-  first in the list, so it runs before the Elixir `:logger_translator` and sees the raw
+  first in the list, so it runs before the Elixir `:logger_translator` and sees the unformatted
   `{:report, map}` messages.
 
     * A log event whose `mfa` module name starts with `emqtt` keeps the `msg` text (and other
