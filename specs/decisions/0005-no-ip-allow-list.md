@@ -5,9 +5,10 @@ description: The app is public from the first deployment with no IP allow-list.
 status: draft
 tags: [security, exposure]
 generated:
-  by: claude-sonnet-5-5
-  at: 2026-11-24T10:19:47Z
+  by: claude-opus-5-5
+  at: 2026-12-12T14:00:00Z
 x-mqttlens-source: docs/DESIGN.md header, §8.2, §14 (D2)
+x-mqttlens-beads: [ml-muf]
 ---
 
 # Context
@@ -20,7 +21,7 @@ D2: No IP allow-list. The app is public from the first deployment. The security 
 
 # Consequences
 
-- A Traefik rate-limit middleware is still recommended in front of `/auth/*`.
+- A rate limit in the reverse proxy in front of `/auth/*` is still recommended. The app limit is the control; the proxy limit is an extra layer ("Reverse proxy contract" in [deployment](/architecture/deployment.md)).
 - The security review ([MVP plan](/architecture/mvp-plan.md), step 7) is a hard gate before the first public route exists.
 
 # Citations

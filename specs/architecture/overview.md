@@ -6,9 +6,9 @@ status: draft
 tags: [architecture, overview]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-11T13:07:28Z
+  at: 2026-12-12T14:00:00Z
 x-mqttlens-source: docs/DESIGN.md §1, §3
-x-mqttlens-beads: [ml-6rc.1, ml-gc6, ml-afc.12, ml-hp6]
+x-mqttlens-beads: [ml-6rc.1, ml-gc6, ml-afc.12, ml-hp6, ml-muf]
 ---
 
 # Overview
@@ -86,6 +86,8 @@ mqtt-lens pod (one replica, one BEAM node, distribution OFF)
    └─ Application supervisor (see supervision tree)
 ```
 
+The diagram shows the reference deployment with Traefik. The app has no rule for one specific proxy. Each reverse proxy that obeys the "Reverse proxy contract" in [deployment](/architecture/deployment.md) is correct.
+
 The process tree below the pod is in [supervision tree](/architecture/supervision-tree.md).
 
 # Stack
@@ -99,7 +101,7 @@ The process tree below the pod is in [supervision tree](/architecture/supervisio
 | MQTT | `emqtt` 1.16.2 (EMQ) with `BUILD_WITHOUT_QUIC=1` **and** `{:quicer, ">= 0.0.0", only: :never_env, override: true}` | S0: the env var alone is not enough — Mix still compiles `quicer` (msquic, C). With the override, `_build` contains no `.so` file. CI fails if any `.so` appears in `_build`. Other deps: `gun`, `cowlib`, `getopt`. |
 | JSON | Built-in `JSON` module for decoding (string keys); `Jason` (already a Phoenix dependency) for pretty print | No atoms from payloads. |
 | Rate limit | `hammer` with the ETS backend | Per-IP and per-session limits. |
-| Client IP | `remote_ip` with a trusted-proxy list | Correct client IP behind Traefik only. |
+| Client IP | `remote_ip` with a trusted-proxy list | Correct client IP behind the reverse proxy. The proxy is in `trusted_proxies`. The rule is in [web security](/features/web-security.md), "Request limits". |
 | Logs | `logger_json` | Structured JSON logs. |
 | Metrics | Open (step 1): `telemetry_metrics_prometheus_core` had its last release in 2024-03. Compare with a maintained exporter, or write a small exporter (telemetry handlers + ETS + text format, ~150 lines). | Prometheus text format on the ops endpoint. |
 | CSS / JS build | Tailwind 4.3.3 (GitHub release) and esbuild 0.25.4 (npm registry) standalone binaries, through the `tailwind` / `esbuild` Hex packages | No npm dependency tree. CI checks the SHA-256 of both binaries against values committed in the repo. `heroicons` is a git dependency: pin it by commit SHA, not by tag. |
