@@ -34,7 +34,14 @@ defmodule MqttLensWeb.Router do
   scope "/", MqttLensWeb do
     pipe_through :browser
 
-    get "/", PageController, :home
+    get "/login", PageController, :login
+
+    # All LiveViews are in this live_session (features/routes.md). The
+    # session comes from the cookie (static render) or from connect_info
+    # (socket connect), never from a live_session :session option.
+    live_session :authenticated, on_mount: [{MqttLensWeb.Auth, :require_session}] do
+      live "/", TopicsLive, :index
+    end
   end
 
   # Other scopes may use custom stacks.
