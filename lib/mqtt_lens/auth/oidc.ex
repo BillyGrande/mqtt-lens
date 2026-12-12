@@ -25,6 +25,27 @@ defmodule MqttLens.Auth.Oidc do
   use GenServer
 
   require Logger
+  require Record
+
+  Record.defrecordp(
+    :provider_config,
+    :oidcc_provider_configuration,
+    Record.extract(:oidcc_provider_configuration,
+      from_lib: "oidcc/include/oidcc_provider_configuration.hrl"
+    )
+  )
+
+  Record.defrecordp(
+    :token,
+    :oidcc_token,
+    Record.extract(:oidcc_token, from_lib: "oidcc/include/oidcc_token.hrl")
+  )
+
+  Record.defrecordp(
+    :token_id,
+    :oidcc_token_id,
+    Record.extract(:oidcc_token_id, from_lib: "oidcc/include/oidcc_token.hrl")
+  )
 
   @endpoint_keys ~w(authorization_endpoint token_endpoint userinfo_endpoint jwks_uri end_session_endpoint)
   @required_endpoint_keys ~w(authorization_endpoint token_endpoint jwks_uri)
@@ -43,6 +64,14 @@ defmodule MqttLens.Auth.Oidc do
   @default_backoff {1_000, 60_000}
   @request_timeout_ms 10_000
   @host_pattern ~r/\A[A-Za-z0-9.\-:]+\z/
+
+  # The ID token checks of features/oidc-login.md "Login flow" step 2.
+  @allowed_algs ["RS256", "PS256", "ES256"]
+  @max_skew_s 60
+
+  # {:error, {tag, ...}} with an atom tag. A guard that raises is false.
+  defguardp tagged_error?(result)
+            when elem(result, 0) == :error and is_atom(elem(elem(result, 1), 0))
 
   @type config :: %{issuer: String.t(), insecure_http_issuer: boolean()}
   @type auth_method :: :client_secret_basic | :client_secret_post
@@ -134,6 +163,155 @@ defmodule MqttLens.Auth.Oidc do
         ]
       ]
     }
+  end
+
+  @doc """
+  The URL of the `authorization_endpoint` of the checked discovery with the
+  query of the login redirect (features/oidc-login.md "Login flow" step 1).
+  `flow` is a flow of `MqttLens.Auth.Flows`, `config` the map of
+  `MqttLens.Config.Oidc.load!/2`.
+  """
+  @spec authorization_url(atom(), map(), map()) :: {:ok, String.t()} | {:error, :not_ready}
+  def authorization_url(name, flow, config) do
+    with {:ok, provider} <- lookup(name, :provider) do
+      query =
+        URI.encode_query([
+          {"response_type", "code"},
+          {"client_id", config.client_id},
+          {"redirect_uri", config.redirect_uri},
+          {"scope", Enum.join(config.scopes, " ")},
+          {"state", flow.state},
+          {"nonce", flow.nonce},
+          {"code_challenge", pkce_challenge(flow.pkce_verifier)},
+          {"code_challenge_method", "S256"}
+        ])
+
+      uri = URI.parse(provider_config(provider.configuration, :authorization_endpoint))
+      query = Enum.join(Enum.reject([uri.query, query], &is_nil/1), "&")
+      {:ok, URI.to_string(%{uri | query: query})}
+    end
+  end
+
+  @doc """
+  Send the authorization `code` to the `token_endpoint` (oidcc, the selected
+  token endpoint authentication method, the PKCE verifier of the flow, the
+  `redirect_uri` of the config, a 10 s timeout) and check the ID token.
+
+  The result has only the checked claims (string keys) and the compact ID
+  token, never the access token or the refresh token. An error reason is an
+  atom: it never holds a token, a claim value or a code.
+  """
+  @spec exchange_code(atom(), term(), map(), map()) ::
+          {:ok, %{claims: map(), id_token: binary()}} | {:error, atom()}
+  def exchange_code(name, code, flow, config) do
+    with {:ok, provider} <- lookup(name, :provider),
+         {:ok, jwks} <- lookup(name, :jwks),
+         :ok <- check_code(code),
+         {:ok, id_token, claims} <- retrieve(name, provider, jwks, code, flow, config),
+         :ok <- check_alg(id_token),
+         :ok <- check_claims(claims, flow, config) do
+      {:ok, %{claims: claims, id_token: id_token}}
+    end
+  end
+
+  @doc """
+  The groups of the `groups_claim` value (features/oidc-login.md "Group
+  claim values"): a list of strings or one string gives groups. Each other
+  value (a number, a map, a list with a non-string item, no claim) gives no
+  groups.
+  """
+  @spec groups(map(), String.t()) :: [String.t()]
+  def groups(claims, groups_claim) do
+    case Map.get(claims, groups_claim) do
+      group when is_binary(group) -> [group]
+      list when is_list(list) -> if Enum.all?(list, &is_binary/1), do: list, else: []
+      _other -> []
+    end
+  end
+
+  defp pkce_challenge(verifier),
+    do: :sha256 |> :crypto.hash(verifier) |> Base.url_encode64(padding: false)
+
+  defp check_code(code) when is_binary(code) and code != "", do: :ok
+  defp check_code(_code), do: {:error, :missing_code}
+
+  defp retrieve(name, provider, jwks, code, flow, config) do
+    # Only the algs of the allow list that discovery also lists. HS* and
+    # none are never in the list, so oidcc adds no client secret key.
+    algs =
+      Enum.filter(
+        provider_config(provider.configuration, :id_token_signing_alg_values_supported),
+        &(&1 in @allowed_algs)
+      )
+
+    # The app always sends a PKCE verifier (S256), also when discovery does
+    # not list code_challenge_methods_supported.
+    configuration =
+      provider_config(provider.configuration,
+        id_token_signing_alg_values_supported: algs,
+        code_challenge_methods_supported: ["S256"]
+      )
+
+    context =
+      :oidcc_client_context.from_manual(
+        configuration,
+        jwks,
+        config.client_id,
+        config.client_secret.()
+      )
+
+    # An unknown kid loads the JWKS again (at most one time per minute).
+    refresh_jwks = fn _jwks, kid -> refresh_jwks_for_unknown_kid(name, kid) end
+
+    opts = %{
+      redirect_uri: config.redirect_uri,
+      nonce: flow.nonce,
+      pkce_verifier: flow.pkce_verifier,
+      require_pkce: true,
+      preferred_auth_methods: [provider.token_endpoint_auth_method],
+      request_opts: request_opts(config),
+      refresh_jwks: refresh_jwks
+    }
+
+    case :oidcc_token.retrieve(code, context, opts) do
+      {:ok, token(id: token_id(token: id_token, claims: claims))} -> {:ok, id_token, claims}
+      result -> {:error, reason_name(result)}
+    end
+  end
+
+  # An oidcc error can hold the claims or the token response. Keep only its
+  # name: an atom, or the first atom of a tuple. Each other result (for
+  # example a token response with no ID token) gives :token_error.
+  defp reason_name({:error, reason}) when is_atom(reason), do: reason
+
+  defp reason_name(result),
+    do: if(tagged_error?(result), do: elem(elem(result, 1), 0), else: :token_error)
+
+  # oidcc gets only the algs of the allow list. This check is a second guard.
+  defp check_alg(id_token) do
+    alg = id_token |> JOSE.JWS.peek_protected() |> Jason.decode!() |> Map.get("alg")
+    if alg in @allowed_algs, do: :ok, else: {:error, :alg_not_allowed}
+  end
+
+  # oidcc does most of these checks too. The app does them again with the
+  # values of the spec (exact issuer, 60 s skew, iat in the future).
+  defp check_claims(claims, flow, config) do
+    now = System.system_time(:second)
+
+    checks = [
+      bad_iss: claims["iss"] == config.issuer,
+      bad_aud: config.client_id in List.wrap(claims["aud"]),
+      bad_azp: Map.get(claims, "azp", config.client_id) == config.client_id,
+      bad_exp: is_integer(claims["exp"]) and claims["exp"] + @max_skew_s >= now,
+      bad_iat: is_integer(claims["iat"]) and claims["iat"] - @max_skew_s <= now,
+      bad_nonce:
+        is_binary(claims["nonce"]) and Plug.Crypto.secure_compare(claims["nonce"], flow.nonce)
+    ]
+
+    case Enum.find(checks, fn {_reason, ok?} -> not ok? end) do
+      nil -> :ok
+      {reason, false} -> {:error, reason}
+    end
   end
 
   # -- worker -----------------------------------------------------------------
