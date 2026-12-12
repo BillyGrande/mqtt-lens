@@ -8,6 +8,8 @@ defmodule MqttLensWeb.Plugs.SecurityHeaders do
   """
   @behaviour Plug
 
+  alias MqttLens.Auth.Oidc
+
   @doc """
   `@before_compile` hook for an endpoint. It wraps `call/2` outside of the
   Phoenix error rendering, because `RenderErrors` renders with the conn from
@@ -37,7 +39,7 @@ defmodule MqttLensWeb.Plugs.SecurityHeaders do
     end)
   end
 
-  @doc "The header map. The CSP depends on the public host and the Keycloak origin."
+  @doc "The header map. The CSP depends on the public host and the OIDC provider origins."
   @spec headers() :: %{String.t() => String.t()}
   def headers do
     %{
@@ -55,7 +57,6 @@ defmodule MqttLensWeb.Plugs.SecurityHeaders do
 
   defp csp do
     host = MqttLensWeb.Endpoint.host()
-    keycloak = Application.fetch_env!(:mqtt_lens, :oidc_origin)
 
     Enum.join(
       [
@@ -66,10 +67,19 @@ defmodule MqttLensWeb.Plugs.SecurityHeaders do
         "connect-src 'self' wss://#{host}",
         "font-src 'self'",
         "base-uri 'none'",
-        "form-action 'self' #{keycloak}",
+        Enum.join(["form-action", "'self'" | form_action_origins()], " "),
         "frame-ancestors 'none'"
       ],
       "; "
     )
+  end
+
+  # The origins from the checked discovery document (ml-afc.4). Until the
+  # provider worker is ready (and after it stops): the configured issuer origin.
+  defp form_action_origins do
+    case Oidc.form_action_origins() do
+      {:ok, origins} -> origins
+      {:error, :not_ready} -> [Application.fetch_env!(:mqtt_lens, :oidc_origin)]
+    end
   end
 end
