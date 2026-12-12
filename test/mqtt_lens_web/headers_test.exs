@@ -365,3 +365,124 @@ defmodule MqttLensWeb.HeadersInsecureIssuerTest do
     assert form_action(conn) == ["'self'", "https://kc.example"]
   end
 end
+
+defmodule MqttLensWeb.HeadersDiscoveryOriginsTest do
+  @moduledoc """
+  CSP form-action from the checked discovery document (ml-afc.4,
+  criterion 7).
+
+  Specs: features/web-security.md (form-action: the issuer origin and the
+  origins of `authorization_endpoint` and `end_session_endpoint`),
+  features/oidc-login.md "Test and development exception: http issuer".
+
+  The tests start the provider worker under its default name
+  `MqttLens.Auth.Oidc` against `MqttLens.Auth.FakeProvider` (http, so the
+  key `insecure_http_issuer` is true). Not async: the worker name and the app
+  env are global.
+  """
+  use MqttLensWeb.ConnCase, async: false
+
+  alias MqttLens.Auth.FakeProvider
+  alias MqttLens.Auth.Oidc
+
+  setup do
+    saved =
+      for key <- [:oidc_origin, :oidc_insecure_http_issuer], into: %{} do
+        {key, Application.fetch_env(:mqtt_lens, key)}
+      end
+
+    on_exit(fn ->
+      Enum.each(saved, fn
+        {key, {:ok, value}} -> Application.put_env(:mqtt_lens, key, value)
+        {key, :error} -> Application.delete_env(:mqtt_lens, key)
+      end)
+    end)
+
+    :ok
+  end
+
+  defp form_action(conn) do
+    conn = conn |> put_req_header("accept", "text/html") |> get(~p"/")
+    assert html_response(conn, 200)
+    assert [csp] = get_resp_header(conn, "content-security-policy")
+
+    csp
+    |> String.split(";")
+    |> Enum.map(&String.trim/1)
+    |> Enum.find_value(fn directive ->
+      case String.split(directive, ~r/\s+/) do
+        ["form-action" | sources] -> sources
+        _ -> nil
+      end
+    end)
+  end
+
+  defp wait_ready do
+    Enum.reduce_while(1..300, nil, fn _, _ ->
+      if Oidc.ready?(Oidc) do
+        {:halt, :ok}
+      else
+        Process.sleep(10)
+        {:cont, nil}
+      end
+    end) || flunk("the provider worker did not become ready")
+  end
+
+  defp start_provider_and_worker(discovery_fun) do
+    fp = FakeProvider.start!()
+    FakeProvider.put_discovery(fp, discovery_fun)
+
+    # As prod config/runtime.exs does for this issuer.
+    Application.put_env(:mqtt_lens, :oidc_origin, fp.origin)
+    Application.put_env(:mqtt_lens, :oidc_insecure_http_issuer, true)
+
+    start_supervised!({Oidc, issuer: fp.issuer, insecure_http_issuer: true, backoff: {10, 50}})
+
+    wait_ready()
+    fp
+  end
+
+  test "form-action has the issuer origin and the authorization and end-session origins",
+       %{conn: conn} do
+    fp =
+      start_provider_and_worker(fn doc ->
+        doc
+        |> Map.put("authorization_endpoint", "http://localhost:18080/realms/test/auth")
+        |> Map.put("end_session_endpoint", "http://127.0.0.2:18081/realms/test/logout")
+      end)
+
+    assert ["'self'" | origins] = form_action(conn)
+
+    assert Enum.sort(origins) ==
+             Enum.sort([fp.origin, "http://localhost:18080", "http://127.0.0.2:18081"])
+  end
+
+  test "token_endpoint and jwks_uri origins are not in form-action", %{conn: conn} do
+    fp =
+      start_provider_and_worker(fn doc ->
+        Map.put(doc, "token_endpoint", "http://localhost:18082/realms/test/token")
+      end)
+
+    assert form_action(conn) == ["'self'", fp.origin]
+  end
+
+  test "same origin for all endpoints: form-action has the issuer origin one time",
+       %{conn: conn} do
+    fp = start_provider_and_worker(& &1)
+
+    assert form_action(conn) == ["'self'", fp.origin]
+  end
+
+  test "after the worker stops, form-action has only 'self' and the configured issuer origin",
+       %{conn: conn} do
+    start_provider_and_worker(fn doc ->
+      Map.put(doc, "authorization_endpoint", "http://localhost:18080/realms/test/auth")
+    end)
+
+    :ok = stop_supervised(Oidc)
+    Application.put_env(:mqtt_lens, :oidc_origin, "https://keycloak.localhost")
+    Application.put_env(:mqtt_lens, :oidc_insecure_http_issuer, false)
+
+    assert form_action(conn) == ["'self'", "https://keycloak.localhost"]
+  end
+end
