@@ -6,9 +6,9 @@ status: draft
 tags: [resource-safety, beam, dos]
 generated:
   by: claude-sonnet-5-5
-  at: 2026-12-09T11:52:14Z
+  at: 2026-12-12T16:00:00Z
 x-mqttlens-source: docs/DESIGN.md §7.3-7.5
-x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10]
+x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10, ml-dek.5]
 ---
 
 # Store limits (T6)
@@ -38,6 +38,12 @@ the store and at most one `byte_budget` for the `Broker` mailbox (see "Ingest by
   After budget step 2 the stored payload is `nil` and its size is 0.
 - The cost of one topic row is `overhead_bytes + byte_size(topic)`. This cost also covers the
   rows of the topic in the eviction indexes (see "Eviction index").
+- The topic row also keeps the total message count of the topic (owner decision 2026-12-12,
+  D2, ml-dek.5; `Store.count/1` in [supervision tree](/architecture/supervision-tree.md)). The
+  count is a small integer (an immediate term below 2^59 on a 64-bit VM). It adds one word
+  (8 bytes) to the ETS row and no off-heap data. The cost rule of the topic row does not change:
+  the measured topic row with its index row was 194 to 274 bytes, and the counted cost is
+  640 + topic bytes (concern 6), so the spare bytes cover the new field.
 - The store total is the sum of the cost of all topic rows and all history entries. Thus a
   flood of many small messages is in the budget too, not only big payloads.
 - When a new message makes the total cost higher than `byte_budget`, the store evicts in two
