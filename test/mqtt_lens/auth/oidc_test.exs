@@ -88,7 +88,15 @@ defmodule MqttLens.Auth.OidcTest do
     end
   end
 
-  defp wait_ready(name), do: wait_until(fn -> Oidc.ready?(name) end)
+  # The worker can show ready? before it ends the callback that loaded
+  # discovery (for example before it notes the JWKS load time). The
+  # :sys.get_state/1 call returns only after that callback ended, so a test
+  # does not change the clock or the provider during the load.
+  defp wait_ready(name) do
+    wait_until(fn -> Oidc.ready?(name) end)
+    _ = :sys.get_state(name)
+    :ok
+  end
 
   # Starts the worker unsupervised and gives the reason why it stopped.
   defp expect_stop(opts) do

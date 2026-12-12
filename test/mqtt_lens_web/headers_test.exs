@@ -402,7 +402,7 @@ defmodule MqttLensWeb.HeadersDiscoveryOriginsTest do
   end
 
   defp form_action(conn) do
-    conn = conn |> put_req_header("accept", "text/html") |> get(~p"/")
+    conn = conn |> put_req_header("accept", "text/html") |> get(~p"/login")
     assert html_response(conn, 200)
     assert [csp] = get_resp_header(conn, "content-security-policy")
 
