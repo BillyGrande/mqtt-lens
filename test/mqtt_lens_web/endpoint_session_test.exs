@@ -22,6 +22,7 @@ defmodule MqttLensWeb.EndpointSessionTest do
 
   alias MqttLensWeb.Auth
   alias MqttLensWeb.Endpoint
+  alias Plug.Session.COOKIE
 
   @cookie "__Host-mlens"
 
@@ -43,11 +44,11 @@ defmodule MqttLensWeb.EndpointSessionTest do
   defp cookie_opts(drop) do
     Endpoint.session_options()
     |> Keyword.drop([:store | drop])
-    |> Plug.Session.COOKIE.init()
+    |> COOKIE.init()
   end
 
   defp decode(conn, value, drop \\ []) do
-    {_sid, term} = Plug.Session.COOKIE.get(conn, value, cookie_opts(drop))
+    {_sid, term} = COOKIE.get(conn, value, cookie_opts(drop))
     term
   end
 

@@ -81,8 +81,8 @@ defmodule MqttLensWeb.PageControllerTest do
                "inline script: #{LazyHTML.to_html(script)}"
       end
 
-      assert Enum.count(LazyHTML.query(doc, "style")) == 0
-      assert Enum.count(LazyHTML.query(doc, "[style]")) == 0
+      assert Enum.empty?(LazyHTML.query(doc, "style"))
+      assert Enum.empty?(LazyHTML.query(doc, "[style]"))
     end
 
     test "shows no user data, also with a valid session" do
