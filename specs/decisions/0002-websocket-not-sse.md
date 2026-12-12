@@ -5,9 +5,10 @@ description: Live updates use the LiveView WebSocket.
 status: draft
 tags: [websocket, liveview]
 generated:
-  by: claude-sonnet-5-5
-  at: 2026-11-24T10:19:47Z
+  by: claude-opus-5-5
+  at: 2026-12-12T14:00:00Z
 x-mqttlens-source: docs/DESIGN.md §3, §4.4, §6
+x-mqttlens-beads: [ml-muf]
 ---
 
 # Context
@@ -16,7 +17,7 @@ The UI shows live updates of new messages for the selected subtree. LiveView run
 
 # Decision
 
-Use the LiveView WebSocket (WSS through Traefik) for live updates. The sources do not give a comparison with SSE.
+Use the LiveView WebSocket (WSS through the reverse proxy) for live updates. The sources do not give a comparison with SSE.
 
 # Consequences
 
@@ -25,6 +26,7 @@ Use the LiveView WebSocket (WSS through Traefik) for live updates. The sources d
 - The `/live` socket uses WebSocket only. Long-poll is off (owner decision 2026-12-11, ml-66o). A client that cannot use WebSocket gets no live updates.
 - Limits: WebSocket frame size 64 KiB (`max_frame_size`), 4 sockets per session, 200 sockets in total, 20 events per second per socket.
 - The server closes the user's sockets at logout or session deletion.
+- The reverse proxy must forward the WebSocket upgrade and must not close an idle `/live` connection too early. See "Reverse proxy contract" in [deployment](/architecture/deployment.md).
 
 # Citations
 

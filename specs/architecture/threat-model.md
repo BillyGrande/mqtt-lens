@@ -6,9 +6,9 @@ status: draft
 tags: [security, threat-model]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-11T18:00:00Z
+  at: 2026-12-12T14:00:00Z
 x-mqttlens-source: docs/DESIGN.md §2
-x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.8, ml-afc.2, ml-afc.5.1]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.8, ml-afc.2, ml-afc.5.1, ml-muf]
 ---
 
 # Threat model
@@ -38,7 +38,7 @@ x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.
 | # | Threat | Control (section) |
 |---|---|---|
 | T1 | A1 reads data without login | Deny by default. Every route and every LiveView needs a valid session ([routes](/features/routes.md)). |
-| T2 | A1 brute-forces or floods login | Rate limits per IP. Traefik limits in front ([web security](/features/web-security.md)). |
+| T2 | A1 brute-forces or floods login | Rate limits per client IP in the app ([web security](/features/web-security.md), "Request limits"). The client IP is correct only if the reverse proxy obeys the "Reverse proxy contract" in [deployment](/architecture/deployment.md). A rate limit in the reverse proxy is recommended as an extra layer. |
 | T3 | A2 sees topics outside their role | Server-side filtering of the tree, the counts, the history and the live updates. Deny wins over allow ([authorization](/features/authorization.md)). |
 | T4 | **A2 sends a forged LiveView event** (for example, a forbidden topic name) | Authorization in `mount`, `handle_params` **and every** `handle_event` ([authorization](/features/authorization.md)). |
 | T5 | **A3 stores XSS in a topic name or payload** | HEEx escaping, ban on `raw/1`, strict CSP ([web security](/features/web-security.md)). |

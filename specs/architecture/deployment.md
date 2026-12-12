@@ -6,9 +6,9 @@ status: draft
 tags: [deployment, kubernetes, security]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-09T16:01:10Z
+  at: 2026-12-12T14:00:00Z
 x-mqttlens-source: docs/DESIGN.md §8
-x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12]
+x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12, ml-muf]
 ---
 
 # Kubernetes
@@ -37,17 +37,38 @@ x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-m
   - If discovery gives a back-channel endpoint (`token_endpoint`, `userinfo_endpoint`,
     `jwks_uri`) on another origin, the egress also allows that origin (host and port).
 - HTTPRoute on the Traefik Gateway (HTTP and WebSocket). TLS certificate from cert-manager.
+  This is the reference deployment. Another reverse proxy is correct if it obeys the
+  [reverse proxy contract](#reverse-proxy-contract).
 - No IP allow-list (decision [D2](/decisions/0005-no-ip-allow-list.md)): the app is public from the first deployment. A Traefik
   rate-limit middleware is still recommended in front of `/auth/*`.
 - Because there is no allow-list, the security review ([MVP plan](/architecture/mvp-plan.md) step 7) is a hard gate before
   the first public route exists.
+
+## Reverse proxy contract
+
+The app has no rule for one specific proxy product. The app is correct behind each reverse
+proxy that obeys all rules in this section. Traefik is only the reference deployment
+([network](#network)).
+
+| # | Rule | Reason |
+|---|---|---|
+| P1 | The proxy terminates TLS for the public host. The proxy sends plain HTTP to port 4000 of the pod, on the cluster network only. | The app has no TLS listener. The browser sees only `https://` and `wss://`. |
+| P2 | The proxy forwards a WebSocket upgrade on `/live/websocket`. It keeps the `Upgrade` and `Connection` request headers, and it forwards the upgrade to port 4000 with HTTP/1.1. | LiveView needs the WebSocket. Long-poll is off ([web security](/features/web-security.md), "Request limits"), so a proxy that drops the upgrade gives no live updates. |
+| P3 | The proxy keeps the `Origin` request header unchanged. It does not remove, add or rewrite it. | `check_origin` compares `Origin` with the exact `https://` origin (T9, [web security](/features/web-security.md)). |
+| P4 | The proxy appends the address of its TCP peer at the right end of `X-Forwarded-For`. The proxy pod addresses are in `trusted_proxies`, and no other address is. | The app reads `X-Forwarded-For` only from a peer in `trusted_proxies`. The full client IP rule is in [web security](/features/web-security.md), "Request limits". A wrong value gives a wrong client IP for the per-IP limit (T2). |
+| P5 | The idle timeout and the read timeout of the proxy for `/live/websocket` are 90 s or more. The proxy does not buffer WebSocket frames. | The Phoenix client sends a heartbeat each 30 s. The server closes a socket with no heartbeat after 60 s. A proxy limit below 60 s closes healthy sockets. 90 s gives a margin of one heartbeat. |
+| P6 | The public route has no path to port 9090. `/healthz`, `/readyz` and `/metrics` are not in the public route. | These paths are on `OpsEndpoint`, port 9090 only ([routes](/features/routes.md)). The NetworkPolicy also blocks port 9090 from the proxy. |
+| P7 | Recommended, not required: a rate limit in the proxy in front of `/auth/*`. | An extra layer. The app limit per client IP is the control (T2, [no IP allow-list](/decisions/0005-no-ip-allow-list.md)). |
+
+The security review ([MVP plan](/architecture/mvp-plan.md) step 7) checks P1 to P6 on the
+deployment before the first public route exists.
 
 ## Configuration and secrets
 
 - Non-secret config: a ConfigMap with `mqtt-lens.toml` (roles, broker host, broker `client_id`,
   limits, public host, trusted proxy CIDRs). The `client_id` is not a secret.
 - Trusted proxies (owner decision 2026-12-09, D9): the top-level key `trusted_proxies` is a
-  list of CIDR strings of the proxies (Traefik) that the app trusts for `X-Forwarded-For`.
+  list of CIDR strings of the reverse proxies that the app trusts for `X-Forwarded-For`.
   The default is `[]` (trust no proxy). A bad value stops startup. Details: "Request limits"
   in [web security](/features/web-security.md).
 - Secrets: a Kubernetes Secret (the deployment chooses the source, for example External Secrets), mounted as files:
@@ -86,6 +107,14 @@ x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-m
    issuer host of a hosted OIDC provider can change its IP addresses. Open: does the deployment
    use a CNI with DNS-based egress rules, or an egress proxy? This is a deployment choice.
 
+2. **Proxy timeout value (P5).** The architect chose 90 s (60 s server timeout plus one
+   30 s heartbeat). Open for the owner: confirm 90 s, or give an other value. The value
+   depends on the Phoenix socket `timeout` (default 60 s). If the app changes that timeout,
+   P5 must change too.
+3. **WebSocket over HTTP/2 (RFC 8441).** P2 asks for HTTP/1.1 to port 4000. This spec does
+   not say if Bandit accepts an extended CONNECT on HTTP/2. A proxy that can send only HTTP/2
+   to the backend is out of scope until a test shows that it works.
+
 # Citations
 
 1. [Threat model](/architecture/threat-model.md)
@@ -93,3 +122,4 @@ x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-m
 3. [OIDC login](/features/oidc-login.md)
 4. [Web security](/features/web-security.md)
 5. [Broker and provider agnostic, publish-ready roles](/decisions/0013-broker-and-provider-agnostic.md)
+6. [Routes](/features/routes.md)
