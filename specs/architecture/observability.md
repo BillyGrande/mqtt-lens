@@ -6,9 +6,9 @@ status: draft
 tags: [logging, metrics, audit]
 generated:
   by: claude-sonnet-5-5
-  at: 2026-12-11T18:00:00Z
+  at: 2026-12-12T18:00:00Z
 x-mqttlens-source: docs/DESIGN.md §9
-x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1]
+x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6]
 ---
 
 # Logging, audit and metrics
@@ -26,7 +26,7 @@ x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5
   only metadata key that the app adds is `event`. Thus the log entry has only the level, the
   `event` metadata and the fixed text (and the metadata that the logger adds to each entry,
   for example the time). The source is
-  `MqttLens.Config.Broker.log_startup_warning/1` (built in ml-mna.2; `application.ex` does not call it yet, ml-mna.6; the console format does not print the `event` key yet, ml-mna.2.2). See [broker ingest](/features/broker-ingest.md),
+  `MqttLens.Config.Broker.log_startup_warning/1` (built in ml-mna.2; `application.ex` calls it before the ingest supervisor starts since ml-mna.6; the console format does not print the `event` key yet, ml-mna.2.2). See [broker ingest](/features/broker-ingest.md),
   "Anonymous broker access (opt-in)", and [decision 0014](/decisions/0014-anonymous-broker-opt-in.md).
 - `filter_parameters`: `code`, `state`, `token`, `id_token`, `password`, `secret`, `_csrf_token`.
 - Never logged: tokens, codes, cookies, session tokens, payloads, secrets. Topic names from
@@ -37,6 +37,12 @@ x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5
   logins by result, rate-limit hits, broker connection state, atom count, process count,
   VM memory. The ingest `:telemetry` event names are in
   [resource safety](/architecture/resource-safety.md), "Telemetry events".
+- Ingest metrics as built (ml-mna.6, PR #102, `MqttLensWeb.Telemetry`):
+  `mqtt_lens.ingest.stored.count` and `.bytes` (sum), `mqtt_lens.ingest.dropped.count` (sum,
+  tag `reason`), `mqtt_lens.store.evicted.entries` and `.bytes` (sum, tag `kind`),
+  `mqtt_lens.dispatcher.resync.count` (sum), `mqtt_lens.broker.connection.count` (sum, tag
+  `state`) and `vm.system_counts.atom_count` (last value). A tag value is a fixed atom, never a
+  topic or a payload.
 
 ## Crash reports and library log events (T17)
 
@@ -47,22 +53,29 @@ x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5
   "Crash reports"). The flow secrets are in the `Flows.put/1` call message, and
   `format_status/1` reduces it to `{:put, :redacted}` in the crash report of `Flows`. Residual
   risk: stack-frame arguments of a crash inside `handle_call` can still show them until
-  `MqttLens.LogFilter` (ml-mna.6) merges, as for `Store`. A second residual risk is the caller
+  `MqttLens.LogFilter` (ml-mna.6) merges, as for `Store`. `LogFilter` is merged (PR #102) and
+  reduces them. A second residual risk is the caller
   exit reason of a failed `Flows.put/1` call (timeout, noproc, server exit): it holds the call
   message with the raw values, and the crash log of the caller shows them. ml-afc.5.7 closes
   it later (the client functions catch the exit and exit with a fixed reason).
-  `MqttLens.LogFilter` reduces it. Their catch-all `handle_call`, `handle_cast` and `handle_info` do not log
-  the message or the state, and the processes keep running.
+  `MqttLens.LogFilter` reduces it. Their catch-all `handle_call`, `handle_cast` and
+  `handle_info` do not log the message or the state, and the processes keep running.
 - `handle_sasl_reports` stays `false`, so supervisor reports and `proc_lib` crash reports are
   not logged.
-- The MQTT client (emqtt) logs some events with packet bytes (for example `frame_parse_error`
-  with the key `data`, at level `error`). It has no `format_status`. Thus the application adds
-  a primary logger filter `MqttLens.LogFilter` when it starts (before the ingest supervisor).
-  For each log event with an `mfa` module whose name starts with `emqtt`, and for each OTP
-  error report (`gen_statem` terminate, `proc_lib` crash) of a process whose callback module
-  or initial call is such a module, the filter keeps only the level, the
-  event name (`msg`, a fixed string from the library code) and the `mfa`. It removes all other
-  keys (`data`, `reason`, `stacktrace`, `event`, the state, the last message). The filter
-  never raises; on an error it drops the event.
-- The filter never changes other log events. Its tests send events with a known topic, payload
-  and password and check the output.
+- `MqttLens.LogFilter` (ml-mna.6, PR #102; owner decision 2026-12-09, ml-mna.3.6). The
+  application adds it as a primary logger filter in `MqttLens.Application.start/2`, before the
+  ingest supervisor starts (`:logger.add_primary_filter/2`, one time; it runs before
+  `:logger_translator`). It has this scope:
+  - It rewrites the OTP crash reports of **all** processes (`{:gen_server, :terminate}`,
+    `{:gen_statem, :terminate}`, `{:gen_event, :terminate}`, `{:proc_lib, :crash}` and the
+    supervisor reports). In each stack frame the arity replaces the arguments. The reason stays
+    only if it is an atom; an exception becomes its module name; any other reason becomes
+    `:redacted`. The last message, the state, the queue and the process dictionary are removed.
+    The module names in the frames stay, so the crash stays visible.
+  - It redacts the event values of the emqtt client (a log event with an `mfa` module whose name
+    starts with `emqtt`). The event keeps its `msg` text. The values of `data`, `reason`,
+    `stacktrace` and all other keys become `:redacted`. This covers `frame_parse_error` with
+    packet bytes (the emqtt client has no `format_status`).
+  - It leaves all other log events unchanged. The filter never raises: an event of an unknown
+    shape stays unchanged, or the filter drops it when the rewrite fails. Its tests send events
+    with a known topic, payload and password and check the output.
