@@ -25,6 +25,7 @@ defmodule MqttLens.Integration.BrokerEmqxTest do
 
   import ExUnit.CaptureLog
 
+  alias MqttLens.Config.Limits
   alias MqttLens.Dispatcher
   alias MqttLens.Store
   alias MqttLens.TestApp
@@ -69,7 +70,7 @@ defmodule MqttLens.Integration.BrokerEmqxTest do
     MqttLens.Config.Broker.load!(%{"broker" => table}, secrets_dir())
   end
 
-  defp limits(overrides \\ %{}), do: MqttLens.Config.Limits.load!(%{"limits" => overrides})
+  defp limits(overrides \\ %{}), do: Limits.load!(%{"limits" => overrides})
 
   # Start the application with the Broker for this test. The Broker connects to EMQX.
   defp start_app(root, broker_overrides \\ %{}, limit_overrides \\ %{}) do
