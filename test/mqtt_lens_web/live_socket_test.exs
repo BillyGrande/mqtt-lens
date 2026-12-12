@@ -189,13 +189,13 @@ defmodule MqttLensWeb.LiveSocketTest do
     socket
   end
 
-  # A GET / gives the session cookie and the CSRF token of that session.
+  # A GET /login gives the session cookie and the CSRF token of that session.
   defp session_and_csrf!(port) do
     socket = tcp_connect!(port)
 
     :ok =
       :gen_tcp.send(socket, [
-        "GET / HTTP/1.1\r\n",
+        "GET /login HTTP/1.1\r\n",
         "host: localhost:#{port}\r\n",
         "accept: text/html\r\n",
         "connection: close\r\n\r\n"
@@ -205,7 +205,7 @@ defmodule MqttLensWeb.LiveSocketTest do
     :gen_tcp.close(socket)
 
     [head, body] = String.split(response, "\r\n\r\n", parts: 2)
-    assert head =~ ~r{\AHTTP/1\.1 200}, "GET / failed: #{head}"
+    assert head =~ ~r{\AHTTP/1\.1 200}, "GET /login failed: #{head}"
 
     cookie =
       head
@@ -218,10 +218,10 @@ defmodule MqttLensWeb.LiveSocketTest do
       end)
       |> Enum.join("; ")
 
-    assert cookie != "", "GET / set no session cookie"
+    assert cookie != "", "GET /login set no session cookie"
 
     assert [_, csrf] = Regex.run(~r/<meta name="csrf-token" content="([^"]+)"/, body),
-           "GET / has no csrf-token meta tag"
+           "GET /login has no csrf-token meta tag"
 
     {cookie, csrf}
   end
