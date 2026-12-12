@@ -69,3 +69,19 @@ config :phoenix_live_view,
   debug_attributes: true,
   # Enable helpful, but potentially expensive runtime checks
   enable_expensive_runtime_checks: true
+
+# The ingest Broker connects to the local EMQX of deploy/docker-compose.yml with the example
+# subscribe-only user (deploy/emqx/). Example values only. In prod, config/runtime.exs reads
+# the [broker] table and the mqtt_password secret file.
+config :mqtt_lens, :broker, %{
+  host: "127.0.0.1",
+  port: 1883,
+  tls: false,
+  ca_file: nil,
+  anonymous: false,
+  username: "mqtt-lens",
+  password: fn -> "mqtt-lens-example-only" end,
+  protocol_version: "5.0",
+  client_id: "mqtt-lens-dev",
+  subscribe_roots: ["#"]
+}

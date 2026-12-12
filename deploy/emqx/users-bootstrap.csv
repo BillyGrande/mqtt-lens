@@ -1,0 +1,3 @@
+user_id,password,is_superuser
+mqtt-lens,mqtt-lens-example-only,false
+test-publisher,test-publisher-example-only,false
