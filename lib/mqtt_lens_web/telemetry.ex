@@ -56,7 +56,19 @@ defmodule MqttLensWeb.Telemetry do
       summary("vm.memory.total", unit: {:byte, :kilobyte}),
       summary("vm.total_run_queue_lengths.total"),
       summary("vm.total_run_queue_lengths.cpu"),
-      summary("vm.total_run_queue_lengths.io")
+      summary("vm.total_run_queue_lengths.io"),
+      # Atom table growth (architecture/resource-safety.md): the default poller of
+      # telemetry_poller sends [:vm, :system_counts].
+      last_value("vm.system_counts.atom_count"),
+
+      # Ingest metrics (architecture/resource-safety.md, "Telemetry events")
+      sum("mqtt_lens.ingest.stored.count"),
+      sum("mqtt_lens.ingest.stored.bytes", unit: :byte),
+      sum("mqtt_lens.ingest.dropped.count", tags: [:reason]),
+      sum("mqtt_lens.store.evicted.entries", tags: [:kind]),
+      sum("mqtt_lens.store.evicted.bytes", tags: [:kind], unit: :byte),
+      sum("mqtt_lens.dispatcher.resync.count"),
+      sum("mqtt_lens.broker.connection.count", tags: [:state])
     ]
   end
 

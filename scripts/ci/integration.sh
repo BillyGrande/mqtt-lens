@@ -31,6 +31,9 @@ conf="$(curl -fsS --max-time 20 http://127.0.0.1:8080/realms/example/.well-known
 printf '%s' "$conf" | grep -q '"issuer"' || { echo "integration: no issuer in OIDC configuration" >&2; exit 1; }
 printf '%s' "$conf" | grep -q '/realms/example' || { echo "integration: wrong realm in OIDC configuration" >&2; exit 1; }
 
+echo "integration: ingest tests (:emqx, subscribe-only user against EMQX)"
+mix test --only emqx
+
 echo "integration: image tests (:docker, builds and runs the container image)"
 mix test --only docker
 
