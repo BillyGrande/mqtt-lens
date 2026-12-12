@@ -7,17 +7,30 @@ defmodule MqttLensWeb.Endpoint do
 
   # The session is a cookie that is signed and encrypted. The salts come from
   # secret files at runtime (config/runtime.exs), never from source code.
-  @session_key "_mqtt_lens_key"
+  # The __Host- prefix needs Secure, Path=/ and no Domain (features/sessions.md).
+  @session_key "__Host-mlens"
 
   @doc false
   def session_options do
     [
       store: :cookie,
       key: @session_key,
-      signing_salt: config(:session_signing_salt),
-      encryption_salt: config(:session_encryption_salt),
-      same_site: "Lax"
+      signing_salt: fetch_salt!(:session_signing_salt),
+      encryption_salt: fetch_salt!(:session_encryption_salt),
+      secure: true,
+      http_only: true,
+      same_site: "Lax",
+      path: "/"
     ]
+  end
+
+  # Fail closed: a missing or empty salt raises. No path gives a signed-only
+  # cookie (ml-1a7.2.13).
+  defp fetch_salt!(key) do
+    case config(key) do
+      salt when is_binary(salt) and salt != "" -> salt
+      _ -> raise ArgumentError, "#{inspect(__MODULE__)}: #{key} is not set"
+    end
   end
 
   # WebSocket only (no long-poll). Bandit counts the full frame, header included.
