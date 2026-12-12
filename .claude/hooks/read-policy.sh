@@ -62,10 +62,39 @@ set_nosecrets() {
   return 0
 }
 
+# ml-3qc.2: a fake test fixture is not protected. All must be true for the resolved
+# path: it is one regular file directly in a secrets/ directory under test/support/,
+# its name is not .env*, *.pem or *.key, it is at most 256 bytes, and its content
+# starts with "fake-". A symlink is resolved first, so a link to a real secret fails.
+# Limit: "git add <dir>" of a directory with a secrets/ path is not checked here.
+is_fake_fixture() {
+  local p="$1" abs real base head
+  case "$p" in
+    /*) abs="$p" ;;
+    "~"* | '$'*) return 1 ;;
+    *) abs="$cwd/$p" ;;
+  esac
+  real="$(realpath -e -- "$abs" 2>/dev/null)" || return 1
+  case "$real" in
+    */test/support/*/secrets/*/*) return 1 ;;
+    */test/support/*/secrets/?*) ;;
+    *) return 1 ;;
+  esac
+  base="${real##*/}"
+  case "$base" in
+    .env* | *.pem | *.key) return 1 ;;
+  esac
+  [ -f "$real" ] && [ ! -L "$real" ] || return 1
+  [ "$(wc -c <"$real")" -le 256 ] || return 1
+  head="$(head -c 5 -- "$real")"
+  [ "$head" = "fake-" ]
+}
+
 # True when a path (any form) is protected.
 is_protected() {
   local p="$1" e abs real
   [ -n "$p" ] || return 1
+  is_fake_fixture "$p" && return 1
   match_one "$p" && return 0
   e="$p"
   case "$e" in
