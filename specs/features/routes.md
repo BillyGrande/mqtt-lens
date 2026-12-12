@@ -6,9 +6,9 @@ status: draft
 tags: [routes, liveview]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-09T16:01:10Z
+  at: 2026-12-12T16:00:00Z
 x-mqttlens-source: docs/DESIGN.md §4.4
-x-mqttlens-beads: [ml-6rc.2, ml-afc.12]
+x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6]
 ---
 
 # Routes and LiveViews
@@ -19,7 +19,7 @@ x-mqttlens-beads: [ml-6rc.2, ml-afc.12]
 | `/auth/login`, `/auth/callback` | none | Rate-limited per IP. |
 | `/auth/logout` | session | DELETE with CSRF token. |
 | `/auth/logged-out` (local logout page) | none | GET only. Static page. See "Local logout page". |
-| `/` (LiveView `TopicsLive`) | session | Tree, topic detail, live updates. |
+| `/` (LiveView `TopicsLive`) | session | Tree, topic detail (with the message count), live updates. See "TopicsLive". |
 | `/live` (LiveView socket) | session | `check_origin` on. Session from `connect_info`. |
 | `/assets/*` | none | Static, digested files only. |
 | `/healthz`, `/readyz`, `/metrics` | none | `OpsEndpoint` on port 9090 only. Not in the HTTPRoute. |
@@ -30,6 +30,28 @@ All LiveViews are in one `live_session :authenticated` with
 `on_mount: [{MqttLensWeb.Auth, :require_session}]`. A LiveView outside this `live_session`
 is a CI failure (a test lists the router's live routes). A request to a live route without a
 valid session redirects to `/login`. This applies to `/` and to the LiveView socket connect.
+
+# TopicsLive
+
+## Message count (owner decision 2026-12-12, D2, ml-dek.5)
+
+- The topic detail shows the message count of the selected topic. The value comes from
+  `Store.count/1` ([supervision tree](/architecture/supervision-tree.md), "Store").
+- The count is the total number of messages that the `Store` stored for the topic since the
+  `Store` started. It is not the number of stored history entries. It can be larger than
+  `history_per_topic`.
+- The count goes back to 0 when the `Store` restarts (also at app restart).
+- `TopicsLive` reads and shows the count only after `Authz.visible?/2` is true for the topic.
+  A forbidden topic gives no count in the render.
+- The M6 task ml-dek.5 shows the count in the topic detail only. See concern 3 for the tree.
+
+## Socket limit (owner decision 2026-12-12, D3, ml-dek.6)
+
+Above the socket limit (4 sockets per session or 200 sockets in total), `TopicsLive` mounts and
+shows only the fixed text `Too many open tabs. Close a tab and reload.` It does not subscribe
+to the `Dispatcher`, reads no `Store` data and does not redirect. There is no new route. The
+full rule is in [web security](/features/web-security.md), "LiveView limits: what the user
+sees".
 
 # Login page
 
@@ -75,9 +97,20 @@ Owner decision 2026-12-09 (D5, ml-afc.12). The MVP has its own simple login page
 2. **`post_logout_redirect_uri` (closed, owner decision 2026-12-09, D7).** The value is
    `<app base URL>/auth/logged-out`. The page text is correct after both kinds of logout.
    OIDC login step 3 states this.
+3. **Message counts in the tree.** [Overview](/architecture/overview.md) goal 3 says "topic
+   tree with message counts". D2 and ml-dek.5 put the count in the topic detail only. Open:
+   must each tree node also show a count? A count on each node changes on each message, so
+   each batch updates more of the tree. Proposal: the detail only for the MVP; the owner
+   confirms.
+4. **Reset of the count (D2).** After a `Store` restart the count starts at 0, and the user
+   sees a smaller number than before. Retained messages arrive again at the next subscribe,
+   so the count after a restart can start above 0.
 
 # Citations
 
 1. [Threat model](/architecture/threat-model.md)
 2. [OIDC login](/features/oidc-login.md)
 3. [Web security](/features/web-security.md)
+4. [Supervision tree and data flow](/architecture/supervision-tree.md)
+5. [Authorization](/features/authorization.md)
+6. [Architecture overview](/architecture/overview.md)

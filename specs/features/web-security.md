@@ -6,9 +6,9 @@ status: draft
 tags: [web-security, csp, xss]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-12T12:00:00Z
+  at: 2026-12-12T16:00:00Z
 x-mqttlens-source: docs/DESIGN.md §6
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1, ml-afc.12.2]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1, ml-afc.12.2, ml-dek, ml-dek.1, ml-dek.6]
 ---
 
 # Web security
@@ -30,7 +30,8 @@ Cache-Control: public, max-age=31536000, immutable   (digested assets only)
 ```
 
 - No inline scripts and no inline `<style>`. Templates do not use the `style` attribute.
-  (A browser test checks that the console has no CSP violations.)
+  (A browser test checks that the console has no CSP violations. It is a Playwright test in
+  M6, owner decision 2026-12-12, D4; see [tests](/architecture/testing.md).)
 - `<issuer-origin>` is the origin of the configured OIDC `issuer`
   ([OIDC login](/features/oidc-login.md)): the scheme, the host and the port. The port is in the
   origin when it is not the default port of the scheme (for example `http://<host>:8080`). It is
@@ -68,6 +69,42 @@ Topic names and payloads come from A3. They are hostile input.
   U+202A–U+202E, U+2066–U+2069, U+FEFF) are shown as visible escapes like `⟨U+202E⟩`
   by `MqttLens.Display.sanitize/1`, before HEEx escaping.
 - Display limit 64 KiB per payload. Bigger payloads are cut, with the original size shown.
+
+### Escape rule and cut rule (owner decision 2026-12-12, D1, ml-dek.1)
+
+The escape is `⟨U+XXXX⟩`: the code point in 4 or more upper-case hex digits. The escape set
+is different for topic names and for payload views:
+
+| Character | Topic names | Payload views (text and JSON) |
+|---|---|---|
+| LF (U+000A), TAB (U+0009) | Escape | Keep as is |
+| All other C0 (U+0000–U+001F), also CR (U+000D) | Escape | Escape |
+| DEL (U+007F) | Escape | Escape |
+| C1 (U+0080–U+009F) | Escape | Escape |
+| U+200B–U+200F, U+202A–U+202E, U+2066–U+2069, U+FEFF | Escape | Escape |
+| All other characters | Keep as is | Keep as is |
+
+- Reason for LF and TAB in payload views: the JSON view is pretty-printed, and text payloads
+  can have more than one line. If the app escaped LF, each line break would show as
+  `⟨U+000A⟩`. A `<pre>` element shows LF and TAB as white space only, so they cannot hide or
+  reorder text.
+- Reason for the escape of LF and TAB in topic names: a topic name is one line in the tree and
+  in the detail. A line break or a tab in a topic name can make two topics look the same.
+- CR is escaped in payload views too. CR can move the text position in some views and hide
+  text.
+- The hex view shows only the characters `0`–`9`, `a`–`f`, space and LF. It needs no escape.
+
+The 64 KiB display cut:
+
+- The cut of the text view and of the JSON view is at a UTF-8 code point boundary. The cut
+  never splits a code point. Thus the shown text is always valid UTF-8, and at most
+  65 536 bytes of payload data.
+- The `Store` cuts a payload at `max_payload_bytes` ([resource safety](/architecture/resource-safety.md))
+  at a byte position, so a `Store`-cut payload (`truncated: true`) can end in an incomplete
+  UTF-8 sequence. Such a payload counts as text when all bytes before the incomplete last
+  sequence are valid UTF-8. Display removes the incomplete last sequence. All other payloads
+  that are not valid UTF-8 show as hex only.
+- The result of the cut tells the original size and that a cut occurred.
 
 Trusted Types: LiveView's client applies server HTML with DOM patching, so
 `trusted-types 'none'` would break the app. Server-side escaping is the main control. The CSP
@@ -114,6 +151,25 @@ that is not on our origin.
 | Event parameter length | 1 024 bytes |
 
 The `/auth/*` rate limit is part of M4 (owner decision 2026-12-09, D9, task ml-afc.11).
+
+### LiveView limits: what the user sees (owner decision 2026-12-12, D3, ml-dek.6)
+
+- Socket limit. When a connected socket is above the limit (the fifth socket of one session,
+  or socket 201 in total), the LiveView mounts and shows only this fixed text:
+  `Too many open tabs. Close a tab and reload.` The text contains no user data and no config
+  value.
+  - The LiveView does not subscribe to the `Dispatcher`. It reads no `Store` data.
+  - No redirect. A redirect to `/` loops, because the next mount is above the limit too.
+  - No new route.
+  - The static render (not connected) does not count as a socket.
+  - When a socket of the session closes, a new socket of the session can mount.
+- Event limit. The events above 20 in one second do not reach `handle_event`. When the excess
+  continues for 10 s, the app logs `rate_limited` with `sub`
+  ([observability](/architecture/observability.md)) and stops the LiveView process. The log has
+  no event parameter value. The LiveView client then reconnects as normal.
+- The `live_session` `on_mount` list does not change ([routes](/features/routes.md)).
+  `MqttLensWeb.Auth.on_mount` does the limit check after the session check, only for a
+  connected socket.
 
 The client IP comes from `X-Forwarded-For` **only** when the TCP peer is in the configured
 trusted proxy CIDRs. Otherwise the TCP peer address is used. The rule is the same for each
@@ -181,9 +237,17 @@ The trusted proxy CIDRs come from the top-level config key `trusted_proxies` (ow
    names `GET /auth/login`, `GET /auth/callback` and `DELETE /auth/logout`. Open: does the limit
    also apply to the static page `GET /auth/logged-out`? A limit on this page gives no security
    value, but it is a simple prefix rule.
+2. **Reconnect after the event limit stop (D3).** After the LiveView stops, the client
+   reconnects and gets a new socket with a new event window. A client that sends events in a
+   loop can repeat the cycle: 10 s of excess, stop, reconnect. Each cycle has one `rate_limited`
+   log line and one mount. The socket limits (4 per session, 200 in total) still apply. Open:
+   is a block for some time after the stop necessary? Proposal: no for the MVP.
 
 # Citations
 
 1. [Threat model](/architecture/threat-model.md)
 2. [No Trusted Types](/decisions/0003-no-trusted-types.md)
 3. [OIDC login](/features/oidc-login.md)
+4. [Routes and LiveViews](/features/routes.md)
+5. [Observability](/architecture/observability.md)
+6. [BEAM resource safety](/architecture/resource-safety.md)

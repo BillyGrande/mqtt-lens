@@ -6,9 +6,9 @@ status: draft
 tags: [architecture, otp]
 generated:
   by: claude-opus-5-5
-  at: 2026-12-11T18:00:00Z
+  at: 2026-12-12T16:00:00Z
 x-mqttlens-source: docs/DESIGN.md §3
-x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1]
+x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1, ml-dek, ml-dek.5]
 ---
 
 # Supervision tree
@@ -85,10 +85,17 @@ start options, so tests can use small limits.
   - `Store.history(topic)`: the entries of the topic, newest first, at most
     `history_per_topic`.
   - `Store.stats()`: a map with `topics`, `entries`, `bytes` and `byte_budget`.
-- A read with a non-binary topic returns `nil` or `[]`. It never raises.
+  - `Store.count(topic)`: the total message count of the topic, a non-negative integer (owner
+    decision 2026-12-12, D2, ml-dek.5). It is the number of `put/1` calls that stored a message
+    for the topic since this `Store` process started. Eviction and `history_per_topic` do not
+    make it smaller. A `put/1` that returns `{:dropped, _}` does not count. The topic row keeps
+    the count as one more integer field. A `Store` restart sets all counts to 0, because the
+    `Store` makes new ETS tables in `init/1`.
+- A read with a non-binary topic returns `nil` or `[]`, and `count/1` returns `0`. It never
+  raises. `count/1` returns `0` for an unknown topic too.
 - A read when the ETS table does not exist (the `Store` is not running or restarts) returns
-  `nil`, `[]`, or for `stats()` a map with `topics: 0`, `entries: 0`, `bytes: 0` and the
-  configured `byte_budget`. It never raises (for example it catches `ArgumentError` or uses
+  `nil`, `[]`, `0` for `count/1`, or for `stats()` a map with `topics: 0`, `entries: 0`,
+  `bytes: 0` and the configured `byte_budget`. It never raises (for example it catches `ArgumentError` or uses
   `:ets.whereis/1`).
 - Entry: `%MqttLens.Store.Entry{topic, payload, size, truncated, evicted, retain, qos, seq,
   received_at}`. `size` is the original payload size. `truncated` is `true` when the payload
