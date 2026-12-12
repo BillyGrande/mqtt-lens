@@ -8,6 +8,20 @@ services:
     ports:
       - "127.0.0.1:1883:1883"
       - "127.0.0.1:18083:18083"
+    environment:
+      # Authentication on: built-in database with the bootstrap users of deploy/emqx/.
+      # With an authenticator in the chain, a client without credentials cannot connect
+      # (anonymous off).
+      EMQX_AUTHENTICATION: >-
+        [{mechanism = password_based, backend = built_in_database, user_id_type = username,
+        bootstrap_type = plain, bootstrap_file = "/opt/emqx/etc/mqtt-lens/users-bootstrap.csv"}]
+      # File authorization: the app user may only subscribe; the test publisher may publish.
+      EMQX_AUTHORIZATION__NO_MATCH: deny
+      EMQX_AUTHORIZATION__CACHE__ENABLE: "false"
+      EMQX_AUTHORIZATION__SOURCES: >-
+        [{type = file, enable = true, path = "/opt/emqx/etc/mqtt-lens/acl.conf"}]
+    volumes:
+      - ./emqx:/opt/emqx/etc/mqtt-lens:ro
     healthcheck:
       test: ["CMD", "emqx", "ctl", "status"]
       interval: 5s

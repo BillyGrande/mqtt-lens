@@ -5,11 +5,31 @@ defmodule MqttLens.Application do
 
   use Application
 
+  alias MqttLens.Config.Limits
+
+  @store_keys [
+    :byte_budget,
+    :max_payload_bytes,
+    :max_topics,
+    :max_topic_bytes,
+    :history_per_topic
+  ]
+
   @impl true
   def start(_type, _args) do
+    # The log filter runs before the logger translator (T17). It is added only one time.
+    :ok = MqttLens.LogFilter.install()
+
+    broker = Application.get_env(:mqtt_lens, :broker)
+    limits = Application.get_env(:mqtt_lens, :limits) || Limits.load!(%{})
+
+    # The anonymous broker warning (T19) goes out before the ingest supervisor starts.
+    MqttLens.Config.Broker.log_startup_warning(broker || %{})
+
     children = [
       MqttLensWeb.Telemetry,
       {Phoenix.PubSub, name: MqttLens.PubSub},
+      ingest_spec(broker, limits),
       MqttLens.Auth.Sessions,
       MqttLens.Auth.Flows,
       # Start a worker by calling: MqttLens.Worker.start_link(arg)
@@ -28,6 +48,36 @@ defmodule MqttLens.Application do
     # for other strategies and supported options
     opts = [strategy: :one_for_one, name: MqttLens.Supervisor]
     Supervisor.start_link(children, opts)
+  end
+
+  # The ingest supervisor (architecture/supervision-tree.md, "Start order"): Store, Dispatcher
+  # and Broker with strategy :rest_for_one. A crash of the Store restarts the Dispatcher and the
+  # Broker. The restart intensity is the OTP default (3 restarts in 5 s). The Broker is not
+  # started when :start_broker is false (the :test env).
+  defp ingest_spec(broker, limits) do
+    store_opts = Map.to_list(Map.take(limits, @store_keys))
+    dispatcher_opts = Map.to_list(Map.take(limits, [:batch_max, :batch_interval_ms]))
+
+    broker_child =
+      if Application.get_env(:mqtt_lens, :start_broker, true) do
+        [
+          {MqttLens.Broker,
+           broker: broker, limits: limits, store: MqttLens.Store, dispatcher: MqttLens.Dispatcher}
+        ]
+      else
+        []
+      end
+
+    children =
+      [{MqttLens.Store, store_opts}, {MqttLens.Dispatcher, dispatcher_opts}] ++ broker_child
+
+    %{
+      id: MqttLens.IngestSupervisor,
+      type: :supervisor,
+      start:
+        {Supervisor, :start_link,
+         [children, [strategy: :rest_for_one, name: MqttLens.IngestSupervisor]]}
+    }
   end
 
   # Tell Phoenix to update the endpoint configuration
