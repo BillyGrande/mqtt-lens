@@ -86,8 +86,8 @@ defmodule MqttLensWeb.HeadersTest do
   defp html_conn(conn), do: put_req_header(conn, "accept", "text/html")
 
   describe "HTML response" do
-    test "GET / has every security header and Cache-Control: no-store", %{conn: conn} do
-      conn = conn |> html_conn() |> get(~p"/")
+    test "GET /login has every security header and Cache-Control: no-store", %{conn: conn} do
+      conn = conn |> html_conn() |> get(~p"/login")
 
       assert html_response(conn, 200)
       assert_security_headers(conn.resp_headers)
@@ -177,10 +177,10 @@ defmodule MqttLensWeb.HeadersTest do
 
   describe "session cookie" do
     test "the session cookie is encrypted, not only signed", %{conn: conn} do
-      conn = conn |> html_conn() |> get(~p"/")
+      conn = conn |> html_conn() |> get(~p"/login")
 
       assert html_response(conn, 200)
-      assert map_size(conn.resp_cookies) > 0, "GET / must set the session cookie"
+      assert map_size(conn.resp_cookies) > 0, "GET /login must set the session cookie"
 
       for {name, %{value: value}} <- conn.resp_cookies do
         plain_parts =
@@ -307,7 +307,7 @@ defmodule MqttLensWeb.HeadersInsecureIssuerTest do
   end
 
   defp form_action(conn) do
-    conn = conn |> put_req_header("accept", "text/html") |> get(~p"/")
+    conn = conn |> put_req_header("accept", "text/html") |> get(~p"/login")
     assert html_response(conn, 200)
     assert [csp] = get_resp_header(conn, "content-security-policy")
 
