@@ -12,6 +12,12 @@ defmodule MqttLensWeb.TopicsLive do
   def mount(_params, _session, socket), do: {:ok, socket}
 
   @impl true
+  def render(%{limit_reached: true} = assigns) do
+    ~H"""
+    <p>Too many open tabs. Close a tab and reload.</p>
+    """
+  end
+
   def render(assigns) do
     ~H"""
     <p>Signed in as {@current_user.name}</p>
