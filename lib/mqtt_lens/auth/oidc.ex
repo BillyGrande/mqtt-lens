@@ -47,6 +47,12 @@ defmodule MqttLens.Auth.Oidc do
     Record.extract(:oidcc_token_id, from_lib: "oidcc/include/oidcc_token.hrl")
   )
 
+  Record.defrecordp(
+    :token_access,
+    :oidcc_token_access,
+    Record.extract(:oidcc_token_access, from_lib: "oidcc/include/oidcc_token.hrl")
+  )
+
   @endpoint_keys ~w(authorization_endpoint token_endpoint userinfo_endpoint jwks_uri end_session_endpoint)
   @required_endpoint_keys ~w(authorization_endpoint token_endpoint jwks_uri)
   @form_action_keys ~w(authorization_endpoint end_session_endpoint)
@@ -228,20 +234,31 @@ defmodule MqttLens.Auth.Oidc do
   token endpoint authentication method, the PKCE verifier of the flow, the
   `redirect_uri` of the config, a 10 s timeout) and check the ID token.
 
-  The result has only the checked claims (string keys) and the compact ID
-  token, never the access token or the refresh token. An error reason is an
-  atom: it never holds a token, a claim value or a code.
+  With `groups_source = "userinfo"` it then calls `userinfo_endpoint` one time
+  with the access token. The result then also has `:group_claims`: only the
+  `groups_claim` of the userinfo response (an empty map when it has none).
+
+  The result has only checked claims (string keys) and the compact ID token,
+  never the access token or the refresh token. An error reason is an atom, or
+  `{:userinfo, atom}` for the userinfo step: it never holds a token, a claim
+  value or a code.
   """
   @spec exchange_code(atom(), term(), map(), map()) ::
-          {:ok, %{claims: map(), id_token: binary()}} | {:error, atom()}
+          {:ok,
+           %{
+             required(:claims) => map(),
+             required(:id_token) => binary(),
+             optional(:group_claims) => map()
+           }}
+          | {:error, atom() | {:userinfo, atom()}}
   def exchange_code(name, code, flow, config) do
     with {:ok, provider} <- lookup(name, :provider),
          {:ok, jwks} <- lookup(name, :jwks),
          :ok <- check_code(code),
-         {:ok, id_token, claims} <- retrieve(name, provider, jwks, code, flow, config),
+         {:ok, id_token, claims, access} <- retrieve(name, provider, jwks, code, flow, config),
          :ok <- check_alg(id_token),
          :ok <- check_claims(claims, flow, config) do
-      {:ok, %{claims: claims, id_token: id_token}}
+      add_group_claims(%{claims: claims, id_token: id_token}, provider, access, config)
     end
   end
 
@@ -305,8 +322,11 @@ defmodule MqttLens.Auth.Oidc do
     }
 
     case :oidcc_token.retrieve(code, context, opts) do
-      {:ok, token(id: token_id(token: id_token, claims: claims))} -> {:ok, id_token, claims}
-      result -> {:error, reason_name(result)}
+      {:ok, token(id: token_id(token: id_token, claims: claims), access: access)} ->
+        {:ok, id_token, claims, access}
+
+      result ->
+        {:error, reason_name(result)}
     end
   end
 
@@ -342,6 +362,94 @@ defmodule MqttLens.Auth.Oidc do
     case Enum.find(checks, fn {_reason, ok?} -> not ok? end) do
       nil -> :ok
       {reason, false} -> {:error, reason}
+    end
+  end
+
+  # -- userinfo ---------------------------------------------------------------
+
+  defp add_group_claims(result, provider, access, %{groups_source: "userinfo"} = config) do
+    case userinfo(provider, access, result.claims["sub"], config) do
+      {:ok, userinfo} ->
+        {:ok, Map.put(result, :group_claims, Map.take(userinfo, [config.groups_claim]))}
+
+      {:error, reason} ->
+        {:error, {:userinfo, reason}}
+    end
+  end
+
+  defp add_group_claims(result, _provider, _access, %{groups_source: "id_token"}),
+    do: {:ok, result}
+
+  # Fails closed with no userinfo_endpoint or no access token.
+  defp userinfo(provider, access, sub, config) do
+    case {provider_config(provider.configuration, :userinfo_endpoint), access} do
+      {url, token_access(token: access_token)}
+      when is_binary(url) and is_binary(access_token) ->
+        url |> get_userinfo(access_token, config) |> read_userinfo(sub)
+
+      _other ->
+        {:error, :userinfo_unavailable}
+    end
+  end
+
+  # Not oidcc_userinfo: it accepts 201, application/jwt and each `+json` type,
+  # sends the request again after a dpop-nonce header, follows claim
+  # references and raises for JSON that is not a map. This is one GET with the
+  # TLS options of request_opts/1 and:
+  #
+  #   * no redirect (autoredirect) and no second try after a 503 (autoretry),
+  #   * socket_opts: a new connection, so httpc does not send the request
+  #     again when a kept connection closes,
+  #   * one deadline for the full call (the `after` clause).
+  #
+  # The result and the request hold the access token: do not log them.
+  defp get_userinfo(url, access_token, config) do
+    %{ssl: ssl, timeout: timeout} = request_opts(config)
+
+    headers = [
+      {~c"authorization", ~c"Bearer " ++ :binary.bin_to_list(access_token)},
+      {~c"accept", ~c"application/json"}
+    ]
+
+    http_options = [ssl: ssl, connect_timeout: timeout, autoredirect: false, autoretry: 0]
+    options = [sync: false, body_format: :binary, socket_opts: [nodelay: true]]
+
+    with {:ok, ref} <- :httpc.request(:get, {url, headers}, http_options, options) do
+      receive do
+        {:http, {^ref, response}} -> response
+      after
+        timeout ->
+          :ok = :httpc.cancel_request(ref)
+          {:error, :timeout}
+      end
+    end
+  end
+
+  # Only status 200, one JSON content type, a JSON object and the sub of the
+  # ID token.
+  defp read_userinfo({{_version, 200, _phrase}, headers, body}, sub) do
+    with :ok <- check_content_type(headers),
+         {:ok, %{} = userinfo} <- Jason.decode(body),
+         %{"sub" => ^sub} when is_binary(sub) <- userinfo do
+      {:ok, userinfo}
+    else
+      {:error, :userinfo_content_type} = error -> error
+      %{} -> {:error, :userinfo_sub}
+      _not_an_object -> {:error, :userinfo_body}
+    end
+  end
+
+  defp read_userinfo({:error, _reason}, _sub), do: {:error, :userinfo_request}
+  defp read_userinfo(_response, _sub), do: {:error, :userinfo_status}
+
+  # Exactly application/json, with or without parameters.
+  defp check_content_type(headers) do
+    with [value] <- for({~c"content-type", value} <- headers, do: List.to_string(value)),
+         [type | _parameters] = String.split(value, ";"),
+         "application/json" <- type |> String.trim() |> String.downcase() do
+      :ok
+    else
+      _other -> {:error, :userinfo_content_type}
     end
   end
 
