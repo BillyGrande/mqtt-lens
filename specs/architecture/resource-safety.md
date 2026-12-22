@@ -279,6 +279,23 @@ The log event `store_limit` is rate-limited: at most one line per minute for eac
    with 20 000 topics. Options for the owner: a larger `byte_budget` with a larger
    `ingest_queue_max`, or a smaller default `max_payload_bytes` (for example 64 KiB gives
    `max_packet_bytes = 67 584` and allows `ingest_queue_max` up to 3 971).
+
+   **Measured (ml-mna.14, PR #107; EMQX 6.2.2 with its default limits). This concern stays open:
+   the options are a decision of the owner.**
+   - The first runs gave only about 1 300 Store topics with no `:queue_full` drop. The cause was
+     the publish rate limit of the EMQX retainer (`retainer.max_publish_rate`, default
+     1 000/s). The test published faster. EMQX accepted each PUBLISH, did not retain most of the
+     messages (log: `retain_failed_for_rate_exceeded_limit`) and gave the publisher no error.
+     Thus there was no burst of 20 001 retained messages. The app stored each message that EMQX
+     retained.
+   - The 9a test now publishes the retained messages at 800/s and asserts that EMQX retains all
+     20 001. It asserts the full account: Store topics + app drops (all reasons) + EMQX
+     `delivery.dropped` = 20 001 retained messages.
+   - With `ingest_queue_max = 1 000`, the app stored all 20 001 topics and had no `:queue_full`
+     drop. EMQX delivered the retained messages at its default delivery rate (about 1 000/s),
+     and the `Broker` mailbox held at most 64 messages in 2 probe runs (a sample each 10 ms).
+   - Limit of this evidence: it does not show the behavior with a broker that has no delivery
+     limit, or a much higher one. With such a broker the queue can still fill.
 5. **Big messages are not visible.** With MQTT 5 a message with a packet above
    `max_packet_bytes` does not arrive, so its topic does not show it. With MQTT 3.1.1 it gives a
    disconnect ([broker ingest](/features/broker-ingest.md), concern 6). Proposal: accept for the

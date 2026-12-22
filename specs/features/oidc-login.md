@@ -5,10 +5,10 @@ description: Provider requirements, OIDC config values and the Authorization Cod
 status: draft
 tags: [auth, oidc, security]
 generated:
-  by: claude-opus-5-5
-  at: 2026-12-12T18:00:00Z
+  by: claude-sonnet-5-6
+  at: 2026-12-22T16:53:07Z
 x-mqttlens-source: docs/DESIGN.md §4.1-4.2
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2, ml-afc.12, ml-afc.1, ml-afc.4]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2, ml-afc.12, ml-afc.1, ml-afc.4, ml-afc.7]
 ---
 
 # OIDC login
@@ -305,6 +305,35 @@ page"). `/` without a session redirects to `/login`.
    - The page `/auth/logged-out` tells the user that the mqtt-lens session has ended and that
      the provider session can still be active ([routes](/features/routes.md), "Local logout
      page"). This text is true after both kinds of logout.
+
+## As built (ml-afc.7, PR #105: login flow steps 1 and 2)
+
+`MqttLensWeb.AuthController` has `GET /auth/login` and `GET /auth/callback`.
+`MqttLens.Auth.Oidc.exchange_code/4` sends the code and checks the ID token. `GET /login`,
+logout and `groups_source = "userinfo"` are not part of this change.
+
+| Case | Status | Log event |
+|---|---|---|
+| Login: the provider is not ready, or `Auth.Flows` is full | 503 | none |
+| Callback: no flow cookie, or the flow is unknown, expired or used | 400 | none |
+| Callback: no `state` or a wrong `state`, or no `code` | 400 | `login_failed` |
+| Callback: error of the token endpoint (also a token response with no ID token) | 400 | `login_failed` |
+| Callback: the ID token is refused (signature, `alg`, `iss`, `aud`, `azp`, `exp`, `iat`, `nonce`) | 400 | `login_failed` |
+| Callback: the provider is not ready (after the flow and `state` checks) | 503 | none |
+| Callback: `groups_source = "userinfo"` (until ml-afc.8) | 403 page | `login_failed` |
+| Callback: no role | 403 page | `login_denied` |
+| Callback: `Auth.Sessions` is full | 503 | `login_failed` |
+
+- A 400 or 503 response has a `text/plain` body with only the reason phrase.
+- Each callback response deletes the `__Host-mlens-flow` cookie. A flow is used up also when a
+  later check fails.
+- With `groups_source = "userinfo"` the app does not send the code to the token endpoint.
+- "Discovery at startup" says that `/auth/callback` returns 503 when the provider is not ready.
+  As built, the flow and `state` checks come first, so a request that fails them gets 400.
+- The `login_failed` reason is an atom. It has no token, code or claim value.
+- `oidcc` gets only the algorithms that are in the discovery document and in {RS256, PS256,
+  ES256}. The app always sends the PKCE verifier. It checks `alg`, `iss`, `aud`, `azp`, `exp`,
+  `iat` and `nonce` itself too. `config/config.exs` sets the `oidcc` clock skew to 60 s.
 
 # Reference setup: Keycloak
 
