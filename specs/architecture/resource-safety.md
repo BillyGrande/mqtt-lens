@@ -5,8 +5,8 @@ description: Store limits, process limits and atom safety.
 status: draft
 tags: [resource-safety, beam, dos]
 generated:
-  by: claude-sonnet-5-5
-  at: 2026-12-12T16:00:00Z
+  by: claude-sonnet-5-6
+  at: 2026-12-22T16:53:07Z
 x-mqttlens-source: docs/DESIGN.md §7.3-7.5
 x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10, ml-dek.5]
 ---
