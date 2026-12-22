@@ -11,7 +11,9 @@ defmodule MqttLensWeb.AuthController do
     * `callback/2` takes the flow of the cookie (one use), checks the state,
       sends the code to the provider (`MqttLens.Auth.Oidc.exchange_code/4`),
       maps the groups to roles and a Scope, and makes a session. No role
-      gives the generic 403 page and no session.
+      gives the generic 403 page and no session. With
+      `groups_source = "userinfo"` the groups come from the userinfo
+      response; a failure of that step also gives the 403 page.
     * `logout/2` deletes the session (this closes its sockets) and drops the
       cookie. Then it does RP-initiated logout (`logout = "auto"` and a known
       `end_session_endpoint`), else local logout. With no valid session it
@@ -68,14 +70,12 @@ defmodule MqttLensWeb.AuthController do
 
     with {:ok, flow} <- take_flow(conn),
          :ok <- check_state(params["state"], flow),
-         :ok <- check_groups_source(config),
-         {:ok, %{claims: claims, id_token: id_token}} <-
-           Oidc.exchange_code(Oidc, params["code"], flow, config) do
-      log_in(conn, claims, id_token, config)
+         {:ok, result} <- Oidc.exchange_code(Oidc, params["code"], flow, config) do
+      log_in(conn, result, config)
     else
       {:error, :no_flow} -> send_status(conn, 400)
       {:error, :not_ready} -> send_status(conn, 503)
-      {:error, :groups_source} -> conn |> login_failed(:groups_source) |> forbidden()
+      {:error, {:userinfo, reason}} -> conn |> login_failed(reason) |> forbidden()
       {:error, reason} -> conn |> login_failed(reason) |> send_status(400)
     end
   end
@@ -140,14 +140,11 @@ defmodule MqttLensWeb.AuthController do
 
   defp check_state(_state, _flow), do: {:error, :bad_state}
 
-  # groups_source = "userinfo" is not built yet: fail closed.
-  defp check_groups_source(%{groups_source: "id_token"}), do: :ok
-  defp check_groups_source(_config), do: {:error, :groups_source}
-
-  defp log_in(conn, claims, id_token, config) do
+  defp log_in(conn, %{claims: claims, id_token: id_token} = result, config) do
     roles_config = Application.get_env(:mqtt_lens, :roles, [])
     sub = claims["sub"]
-    groups = Oidc.groups(claims, config.groups_claim)
+    # :group_claims is there only with groups_source = "userinfo".
+    groups = result |> Map.get(:group_claims, claims) |> Oidc.groups(config.groups_claim)
 
     case Authz.roles_for_groups(roles_config, groups) do
       [] ->
