@@ -1,7 +1,40 @@
 defmodule MqttLensWeb.Router do
   use MqttLensWeb, :router
 
+  require Logger
+
+  alias MqttLensWeb.ClientIp
   alias MqttLensWeb.Plugs.SecurityHeaders
+
+  # The rate limit of /auth/* per client IP (features/web-security.md, "Request
+  # limits"). It is the first pipeline of these routes, so a refused request
+  # reads no session and changes no state.
+  pipeline :auth_rate_limit do
+    plug :limit_auth
+  end
+
+  # 10 per minute, burst 5: 1 token per second, 30 tokens, 6 for each request.
+  # One bucket per client IP for all routes. It raises when the limiter does not
+  # run (fail closed).
+  defp limit_auth(conn, _opts) do
+    ip = ClientIp.client_ip(conn, Application.get_env(:mqtt_lens, :trusted_proxies, []))
+
+    case MqttLens.RateLimit.hit({:auth, ip}, 1, 30, 6) do
+      {:allow, _tokens} ->
+        conn
+
+      {:deny, _wait_ms} ->
+        # The text has the event name, because the console format does not
+        # print the event key. The key is for log handlers.
+        # credo:disable-for-next-line Credo.Check.Warning.MissedMetadataKeyInLoggerConfig
+        Logger.info("rate_limited ip=#{:inet.ntoa(ip)}", event: :rate_limited)
+
+        conn
+        |> put_resp_content_type("text/plain")
+        |> send_resp(429, "Too many requests.")
+        |> halt()
+    end
+  end
 
   pipeline :browser do
     plug :accepts, ["html"]
@@ -53,11 +86,6 @@ defmodule MqttLensWeb.Router do
 
     get "/login", PageController, :login
 
-    # The OIDC login flow (features/oidc-login.md "Login flow").
-    get "/auth/login", AuthController, :login
-    get "/auth/callback", AuthController, :callback
-    delete "/auth/logout", AuthController, :logout
-
     # All LiveViews are in this live_session (features/routes.md). The
     # session comes from the cookie (static render) or from connect_info
     # (socket connect), never from a live_session :session option.
@@ -66,10 +94,19 @@ defmodule MqttLensWeb.Router do
     end
   end
 
-  scope "/", MqttLensWeb do
-    pipe_through :static_page
+  # The OIDC login flow (features/oidc-login.md "Login flow").
+  scope "/auth", MqttLensWeb do
+    pipe_through [:auth_rate_limit, :browser]
 
-    get "/auth/logged-out", AuthController, :logged_out
+    get "/login", AuthController, :login
+    get "/callback", AuthController, :callback
+    delete "/logout", AuthController, :logout
+  end
+
+  scope "/auth", MqttLensWeb do
+    pipe_through [:auth_rate_limit, :static_page]
+
+    get "/logged-out", AuthController, :logged_out
   end
 
   # Other scopes may use custom stacks.

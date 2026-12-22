@@ -35,6 +35,8 @@ defmodule MqttLens.Application do
       ] ++
         oidc_children() ++
         [
+          # The rate limit buckets of /auth/* (T2). Idle buckets go after 5 min.
+          {MqttLens.RateLimit, key_older_than: :timer.minutes(5)},
           ingest_spec(broker, limits),
           # Start to serve requests, typically the last entry
           MqttLensWeb.Endpoint,

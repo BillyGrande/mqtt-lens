@@ -11,6 +11,8 @@ defmodule MqttLens.Config do
 
   require Logger
 
+  import Bitwise
+
   alias MqttLens.Authz.Role
   alias MqttLens.Config.Files
 
@@ -22,7 +24,7 @@ defmodule MqttLens.Config do
     def exception(message) when is_binary(message), do: %__MODULE__{message: message}
   end
 
-  @top_keys ~w(public_host check_origin oidc roles broker limits)
+  @top_keys ~w(public_host check_origin trusted_proxies oidc roles broker limits)
   @oidc_keys ~w(issuer insecure_http_issuer client_id client_secret_file scopes groups_claim
                 groups_source logout)
   @secret_names ~w(secret_key_base signing_salt encryption_salt)
@@ -37,8 +39,9 @@ defmodule MqttLens.Config do
   Validate `settings` and read the secrets from `secrets_dir`.
 
   Returns a map with `:secret_key_base`, `:signing_salt`, `:encryption_salt`,
-  `:check_origin`, `:public_host`, `:issuer`, `:issuer_origin` and
-  `:insecure_http_issuer` (boolean, default `false`). An `http://` issuer is
+  `:check_origin`, `:public_host`, `:trusted_proxies` (list of
+  `{network_address, prefix_length}`, default `[]`), `:issuer`, `:issuer_origin`
+  and `:insecure_http_issuer` (boolean, default `false`). An `http://` issuer is
   valid only when `oidc.insecure_http_issuer` is `true`.
   """
   @spec load!(map(), Path.t()) :: map()
@@ -47,10 +50,13 @@ defmodule MqttLens.Config do
 
     {roles, role_errors} = build_roles(settings["roles"])
 
+    {trusted_proxies, proxy_errors} = build_trusted_proxies(settings)
+
     errors =
       unknown_key_errors(settings, @top_keys, "") ++
         public_host_errors(settings) ++
         check_origin_errors(settings) ++
+        proxy_errors ++
         issuer_errors(settings) ++
         secret_errors ++
         role_errors
@@ -63,6 +69,7 @@ defmodule MqttLens.Config do
           live_view_salt: live_view_salt(secrets.signing_salt),
           check_origin: settings["check_origin"],
           public_host: settings["public_host"],
+          trusted_proxies: trusted_proxies,
           issuer: issuer,
           issuer_origin: origin(issuer),
           insecure_http_issuer: settings["oidc"]["insecure_http_issuer"] == true,
@@ -305,6 +312,59 @@ defmodule MqttLens.Config do
   end
 
   defp public_host_origin_errors(_, _), do: []
+
+  # The reverse proxies that are trusted for X-Forwarded-For
+  # (features/web-security.md, "Request limits"). The default trusts no proxy.
+  defp build_trusted_proxies(settings) do
+    case Map.get(settings, "trusted_proxies", []) do
+      list when is_list(list) ->
+        results = Enum.map(list, &parse_cidr/1)
+
+        {for({:ok, cidr} <- results, do: cidr), for({:error, message} <- results, do: message)}
+
+      _ ->
+        {[], ["trusted_proxies must be a list of CIDR strings"]}
+    end
+  end
+
+  defp parse_cidr(entry) do
+    with true <- is_binary(entry),
+         [address, prefix_text] <- :binary.split(entry, "/"),
+         # No zone ID ("%"): a network has none.
+         true <- Regex.match?(~r/\A[0-9A-Fa-f:.]+\z/, address),
+         {:ok, ip} <- :inet.parse_strict_address(String.to_charlist(address)),
+         true <- Regex.match?(~r/\A[0-9]{1,3}\z/, prefix_text),
+         prefix = String.to_integer(prefix_text),
+         :ok <- check_network(ip, prefix) do
+      {:ok, {ip, prefix}}
+    else
+      {:error, reason} when is_binary(reason) -> cidr_error(entry, reason)
+      _ -> cidr_error(entry, "is not a CIDR (<IP address>/<prefix length>)")
+    end
+  end
+
+  defp cidr_error(entry, reason),
+    do: {:error, "trusted_proxies entry #{inspect(entry)} #{reason}"}
+
+  # A mapped network is an other form of an IPv4 network (::ffff:0:0/96 is
+  # 0.0.0.0/0), and the client IP rule sees mapped addresses as IPv4.
+  defp check_network({0, 0, 0, 0, 0, 0xFFFF, _, _}, _prefix),
+    do: {:error, "is an IPv4-mapped IPv6 network; write the IPv4 CIDR"}
+
+  defp check_network(_ip, 0), do: {:error, "has the prefix 0, which trusts each client"}
+
+  defp check_network(ip, prefix) do
+    {part_bits, bits} = if tuple_size(ip) == 4, do: {8, 32}, else: {16, 128}
+
+    value =
+      ip |> Tuple.to_list() |> Enum.reduce(0, fn part, acc -> acc <<< part_bits ||| part end)
+
+    cond do
+      prefix > bits -> {:error, "has a prefix length above #{bits}"}
+      (value &&& (1 <<< (bits - prefix)) - 1) != 0 -> {:error, "has host bits that are not 0"}
+      true -> :ok
+    end
+  end
 
   @doc false
   # Checks of the [oidc] table (keys and issuer) that MqttLens.Config.Oidc shares.
