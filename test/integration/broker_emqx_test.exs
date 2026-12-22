@@ -101,22 +101,85 @@ defmodule MqttLens.Integration.BrokerEmqxTest do
     on_exit(fn -> :telemetry.detach(id) end)
   end
 
+  # The drop reasons of architecture/resource-safety.md ("Telemetry events"). A reason that is
+  # not in the list counts as :other, so that no drop is lost from the account.
+  @drop_reasons [
+    :queue_full,
+    :topic_too_long,
+    :topic_invalid,
+    :max_topics,
+    :store_timeout,
+    :store_down,
+    :other
+  ]
+
+  # Count the app drops by reason. The result is a function that reads the counters.
   defp count_drops do
     id = "it-drops-#{uniq()}"
-    counter = :counters.new(1, [:atomics])
+    counter = :counters.new(length(@drop_reasons), [:atomics])
+    other = length(@drop_reasons)
 
     :telemetry.attach(
       id,
       [:mqtt_lens, :ingest, :dropped],
-      fn
-        _event, %{count: n}, %{reason: :queue_full}, c -> :counters.add(c, 1, n)
-        _event, _measurements, _meta, _c -> :ok
+      fn _event, %{count: n}, meta, _config ->
+        index = Enum.find_index(@drop_reasons, &(&1 == meta[:reason]))
+        :counters.add(counter, if(index, do: index + 1, else: other), n)
       end,
-      counter
+      nil
     )
 
     on_exit(fn -> :telemetry.detach(id) end)
-    counter
+
+    fn ->
+      for {reason, i} <- Enum.with_index(@drop_reasons, 1),
+          into: %{},
+          do: {reason, :counters.get(counter, i)}
+    end
+  end
+
+  # The emqx CLI in the container that scripts/ci/integration.sh started. The exit status has no
+  # meaning: `emqx ctl broker metrics` of EMQX 6.2.2 ends with status 1 also when it prints the
+  # counters. The callers check the output.
+  defp emqx_ctl(args) do
+    compose = ~w(compose -f deploy/docker-compose.yml exec -T emqx emqx ctl)
+    {out, _status} = System.cmd("docker", compose ++ args, stderr_to_stdout: true)
+    String.split(out, "\n", trim: true)
+  end
+
+  # The number of retained messages in EMQX below `root` (not $SYS, not other tests).
+  defp emqx_retained(root) do
+    ~w(retainer topics 1 10000000)
+    |> emqx_ctl()
+    |> Enum.uniq()
+    |> Enum.count(&String.starts_with?(&1, root <> "/"))
+  end
+
+  # The EMQX counters `delivery.dropped` (all reasons) and `delivery.dropped.<reason>`:
+  # messages that EMQX had for a subscriber and did not send.
+  defp emqx_drops do
+    lines = emqx_ctl(~w(broker metrics))
+
+    drops =
+      for line <- lines,
+          [_, name, n] <- [Regex.run(~r/^(delivery\.dropped\S*)\s*:\s*(\d+)$/, line)],
+          into: %{},
+          do: {name, String.to_integer(n)}
+
+    assert is_map_key(drops, "delivery.dropped"), "no delivery.dropped counter: #{inspect(lines)}"
+    drops
+  end
+
+  # Publish 20 000 retained messages at 800 messages/s. The EMQX retainer has the default
+  # `max_publish_rate = "1000/s"`: above this rate EMQX accepts a PUBLISH but does not retain
+  # it (log: retain_failed_for_rate_exceeded_limit), and the publisher gets no error.
+  defp publish_retained_paced(pub, root) do
+    start = System.monotonic_time(:millisecond)
+
+    for {chunk, k} <- Enum.with_index(Enum.chunk_every(1..20_000, 400)) do
+      Process.sleep(max(0, start + k * 500 - System.monotonic_time(:millisecond)))
+      for i <- chunk, do: :ok = publish(pub, "#{root}/burst/#{i}", "r", qos: 0, retain: true)
+    end
   end
 
   defp client(user, password, extra) do
@@ -391,25 +454,41 @@ defmodule MqttLens.Integration.BrokerEmqxTest do
     root = root()
     pub = publisher()
 
-    for i <- 1..20_000, do: :ok = publish(pub, "#{root}/burst/#{i}", "r", qos: 0, retain: true)
+    publish_retained_paced(pub, root)
     # The broker handles the messages of one connection in order.
     assert {:ok, _} = publish(pub, "#{root}/burst/last", "r", qos: 1, retain: true)
 
-    drops = count_drops()
+    retained = emqx_retained(root)
+    emqx_before = emqx_drops()
+    app_drops = count_drops()
     attach_connection_events()
     start_app(root)
     wait_connected()
 
-    stats = wait_quiet(2_000, 60_000)
-    queue_full = :counters.get(drops, 1)
+    # EMQX sends retained messages in batches (default limit 1 000/s, measured gap between
+    # two batches 0.3 s). The end is 5 s with no change in the Store and an empty mailbox. An
+    # end that comes too early cannot pass: the account below is then not complete.
+    stats = wait_quiet(5_000, 120_000)
+    app = app_drops.()
+    emqx = Map.new(emqx_drops(), fn {name, n} -> {name, n - Map.get(emqx_before, name, 0)} end)
+    app_total = app |> Map.values() |> Enum.sum()
+    emqx_total = Map.fetch!(emqx, "delivery.dropped")
 
     IO.puts(
       "\nMEASUREMENT 9a retained burst: messages=20001 ingest_queue_max=#{limits().ingest_queue_max} " <>
-        "queue_full_drops=#{queue_full} stats_topics=#{stats.topics}"
+        "emqx_retained=#{retained} stats_topics=#{stats.topics}\n" <>
+        "  app_drops=#{app_total} #{inspect(app)}\n" <>
+        "  emqx_drops=#{emqx_total} #{inspect(emqx)}"
     )
 
-    # A measurement for the owner: drops do not fail the test.
-    assert stats.topics + queue_full > 0
+    assert retained == 20_001, "EMQX retained only #{retained} of 20001 messages"
+
+    # A reconnect delivers the retained messages again: the account is then not exact.
+    refute_received {:connection, :down}
+
+    # A measurement for the owner: drops do not fail the test, but each message has a place.
+    assert stats.topics + app.queue_full > 0
+    assert stats.topics + app_total + emqx_total == retained
   end
 
   # --- criterion 9b: maximum packet size, MQTT 5 ----------------------------------------------
