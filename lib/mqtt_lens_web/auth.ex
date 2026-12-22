@@ -17,11 +17,13 @@ defmodule MqttLensWeb.Auth do
           `:mqtt_lens, MqttLensWeb.Auth`, default 60 000),
         - calls `Sessions.touch/1` on each user event (not on server
           messages),
-        - stops on the "disconnect" broadcast on its `live_socket_id`.
+        - stops on the "disconnect" broadcast on its `live_socket_id`,
+        - has the socket and event limits of `MqttLensWeb.LiveLimits`.
   """
   import Plug.Conn
 
   alias MqttLens.Auth.Sessions
+  alias MqttLensWeb.LiveLimits
   alias Phoenix.LiveView
   alias Phoenix.Socket.Broadcast
 
@@ -58,7 +60,7 @@ defmodule MqttLensWeb.Auth do
           socket
           |> Phoenix.Component.assign(:current_user, current_user(user_session))
           |> Phoenix.Component.assign(:scope, user_session.scope)
-          |> watch(token, user_session.live_socket_id)
+          |> watch(token, user_session)
 
         {:cont, socket}
 
@@ -74,12 +76,14 @@ defmodule MqttLensWeb.Auth do
     do: "sessions:" <> Base.encode16(:crypto.hash(:sha256, token), case: :lower)
 
   # The hooks hold the token in a closure, so the token is not in the assigns.
-  defp watch(socket, token, live_socket_id) do
+  defp watch(socket, token, %{live_socket_id: live_socket_id, sub: sub}) do
     if LiveView.connected?(socket) do
       :ok = Phoenix.PubSub.subscribe(MqttLens.PubSub, live_socket_id)
       schedule_check()
 
+      # The limit hook is first, so an ignored event runs no other hook.
       socket
+      |> LiveLimits.attach(live_socket_id, sub)
       |> LiveView.attach_hook(:mqtt_lens_session_touch, :handle_event, &touch(&1, &2, &3, token))
       |> LiveView.attach_hook(:mqtt_lens_session_check, :handle_info, &check(&1, &2, token))
     else

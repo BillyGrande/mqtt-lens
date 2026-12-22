@@ -31,7 +31,9 @@ defmodule MqttLens.Application do
         MqttLensWeb.Telemetry,
         {Phoenix.PubSub, name: MqttLens.PubSub},
         MqttLens.Auth.Sessions,
-        MqttLens.Auth.Flows
+        MqttLens.Auth.Flows,
+        # The socket slots of MqttLensWeb.LiveLimits (before the endpoint).
+        {Registry, keys: :unique, name: MqttLensWeb.LiveLimits.Registry}
       ] ++
         oidc_children() ++
         [
