@@ -42,6 +42,15 @@ defmodule MqttLens.Auth.FakeProvider do
       method and the form parameters without the client secret).
     * `issued_tokens/1` gives the token responses that the provider sent.
 
+  The userinfo side (ml-afc.8):
+
+    * `<issuer>/protocol/openid-connect/userinfo` is off by default (404).
+      `put_userinfo/2` turns it on and sets the responses
+      (see `t:userinfo_response/0`). It gives 401 for a request that has no
+      access token of `issued_tokens/1` in the `Authorization: Bearer` header.
+    * `userinfo_requests/1` gives the userinfo requests.
+    * `start_tls!/1` serves the same paths also on https, with a test CA.
+
   Call `start!/1` from the test process. It uses `start_supervised!/1`, so
   ExUnit stops the provider at the end of the test.
   """
@@ -73,8 +82,27 @@ defmodule MqttLens.Auth.FakeProvider do
   """
   @type signing :: String.t() | :wrong_key | :tampered
 
+  @typedoc """
+  One userinfo response (a keyword list). `[]` is a good response: status 200,
+  `application/json` and the default claims.
+
+    * `:claims` - a function that gets the default userinfo claims (string
+      keys: `sub`, `email`, `name`, `groups`) and returns the new ones.
+    * `:status` - the HTTP status (default 200).
+    * `:content_type` - the exact `content-type` value (default
+      `"application/json"`; `nil` sends no `content-type`).
+    * `:headers` - more response headers.
+    * `:body` - the raw body in place of the JSON claims: a binary, a function
+      that gets the access token of the request, or `:jwt` (the claims with
+      `iss` and `aud`, signed as `put_signing/2` selects).
+    * `:delay_ms` - wait before the answer.
+    * `:close` - `true` closes the connection with no answer.
+  """
+  @type userinfo_response :: keyword()
+
   @realm_path "/realms/test"
   @token_path "/protocol/openid-connect/token"
+  @userinfo_path "/protocol/openid-connect/userinfo"
   @client_id "mqtt-lens"
   @client_secret "fake-provider-client-secret"
 
@@ -119,7 +147,9 @@ defmodule MqttLens.Auth.FakeProvider do
              signing: "RS256",
              token_delay_ms: 0,
              token_requests: [],
-             issued: []
+             issued: [],
+             userinfo: nil,
+             userinfo_requests: []
            }
          end}
         |> Supervisor.child_spec(id: {__MODULE__, :state, make_ref()})
@@ -158,7 +188,7 @@ defmodule MqttLens.Auth.FakeProvider do
       "issuer" => issuer,
       "authorization_endpoint" => issuer <> "/protocol/openid-connect/auth",
       "token_endpoint" => issuer <> @token_path,
-      "userinfo_endpoint" => issuer <> "/protocol/openid-connect/userinfo",
+      "userinfo_endpoint" => issuer <> @userinfo_path,
       "jwks_uri" => issuer <> "/jwks",
       "end_session_endpoint" => issuer <> "/protocol/openid-connect/logout",
       "response_types_supported" => ["code"],
@@ -186,8 +216,8 @@ defmodule MqttLens.Auth.FakeProvider do
   def put_kids(%__MODULE__{state: state}, kids) when is_list(kids),
     do: Agent.update(state, &%{&1 | kids: kids})
 
-  @doc "The number of requests to `:discovery`, `:jwks` or `:token`."
-  @spec hits(t(), :discovery | :jwks | :token) :: non_neg_integer()
+  @doc "The number of requests to `:discovery`, `:jwks`, `:token` or `:userinfo`."
+  @spec hits(t(), :discovery | :jwks | :token | :userinfo) :: non_neg_integer()
   def hits(%__MODULE__{state: state}, what),
     do: Agent.get(state, &Map.get(&1.hits, what, 0))
 
@@ -232,6 +262,129 @@ defmodule MqttLens.Auth.FakeProvider do
   """
   @spec issued_tokens(t()) :: [map()]
   def issued_tokens(%__MODULE__{state: state}), do: Agent.get(state, & &1.issued)
+
+  @doc """
+  Turn on the userinfo endpoint. `responses` is one response or a list of
+  responses: the first request gets the first one, and so on. The last one
+  stays for all more requests.
+  """
+  @spec put_userinfo(t(), userinfo_response() | [userinfo_response()]) :: :ok
+  def put_userinfo(%__MODULE__{state: state}, responses) when is_list(responses) do
+    responses =
+      if responses == [] or Keyword.keyword?(responses), do: [responses], else: responses
+
+    Agent.update(state, &%{&1 | userinfo: responses})
+  end
+
+  @doc """
+  The userinfo requests, oldest first. Each is a map with `:method`,
+  `:query` (the query string), `:scheme` and `:authorization` (the value of
+  the header, or nil).
+  """
+  @spec userinfo_requests(t()) :: [map()]
+  def userinfo_requests(%__MODULE__{state: state}), do: Agent.get(state, & &1.userinfo_requests)
+
+  @doc """
+  Serve the paths of the provider also on https, on a new port of 127.0.0.1.
+  The certificate is good for the host name `localhost` only (not for
+  `127.0.0.1`). It is from a new test CA that is not in the OS CA store.
+  Gives the port and the CA certificate as PEM.
+  """
+  @spec start_tls!(t()) :: %{port: :inet.port_number(), ca_pem: binary()}
+  def start_tls!(%__MODULE__{state: state}) do
+    ec = [digest: :sha256, key: {:namedCurve, :secp256r1}]
+    san = {:Extension, {2, 5, 29, 17}, false, [dNSName: ~c"localhost"]}
+
+    %{server_config: server, client_config: client} =
+      :public_key.pkix_test_data(%{
+        server_chain: %{root: ec, intermediates: [], peer: [{:extensions, [san]} | ec]},
+        client_chain: %{root: ec, intermediates: [], peer: ec}
+      })
+
+    pid =
+      start_supervised!(
+        {Bandit,
+         plug: {__MODULE__.Router, state},
+         scheme: :https,
+         ip: {127, 0, 0, 1},
+         port: 0,
+         startup_log: false,
+         thousand_island_options: [
+           transport_options: [cert: server[:cert], key: server[:key], log_level: :none]
+         ]}
+        |> Supervisor.child_spec(id: {__MODULE__, :tls_server, make_ref()})
+      )
+
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(pid)
+    entries = Enum.map(client[:cacerts], &{:Certificate, &1, :not_encrypted})
+    %{port: port, ca_pem: :public_key.pem_encode(entries)}
+  end
+
+  @doc false
+  def userinfo_path?(state, path),
+    do: path == URI.parse(Agent.get(state, & &1.issuer)).path <> @userinfo_path
+
+  @doc false
+  # Returns the response as a map: delay_ms, close, status, headers, body.
+  def handle_userinfo(state, request) do
+    Agent.get_and_update(state, fn s ->
+      s = count_hit(%{s | userinfo_requests: s.userinfo_requests ++ [request]}, :userinfo)
+      token = bearer_token(request.authorization)
+
+      cond do
+        s.userinfo == nil ->
+          {userinfo_reply(404, "text/plain; charset=utf-8", "not found"), s}
+
+        not Enum.any?(s.issued, &(&1["access_token"] == token)) ->
+          {userinfo_reply(401, "application/json", ~s({"error":"invalid_token"})), s}
+
+        true ->
+          {response, rest} = next_userinfo(s.userinfo)
+          {userinfo_response(s, response, token), %{s | userinfo: rest}}
+      end
+    end)
+  end
+
+  defp next_userinfo([last]), do: {last, [last]}
+  defp next_userinfo([response | rest]), do: {response, rest}
+
+  defp bearer_token("Bearer " <> token), do: token
+  defp bearer_token(_authorization), do: nil
+
+  defp userinfo_reply(status, content_type, body) do
+    headers = if content_type, do: [{"content-type", content_type}], else: []
+    %{delay_ms: 0, close: false, status: status, headers: headers, body: body}
+  end
+
+  defp userinfo_response(s, response, token) do
+    claims_fun = Keyword.get(response, :claims, & &1)
+
+    claims =
+      claims_fun.(%{
+        "sub" => "user-1",
+        "email" => "alice@example.org",
+        "name" => "Alice",
+        "groups" => ["/mqtt-lens/dev"]
+      })
+
+    body =
+      case Keyword.get(response, :body) do
+        nil -> Jason.encode!(claims)
+        :jwt -> sign(s, Map.merge(claims, %{"iss" => s.issuer, "aud" => s.client_id}))
+        fun when is_function(fun, 1) -> fun.(token)
+        text when is_binary(text) -> text
+      end
+
+    content_type = Keyword.get(response, :content_type, "application/json")
+    reply = userinfo_reply(Keyword.get(response, :status, 200), content_type, body)
+
+    %{
+      reply
+      | delay_ms: Keyword.get(response, :delay_ms, 0),
+        close: Keyword.get(response, :close, false),
+        headers: reply.headers ++ Keyword.get(response, :headers, [])
+    }
+  end
 
   @doc false
   def token_path?(state, method, path) do
@@ -438,9 +591,32 @@ defmodule MqttLens.Auth.FakeProvider do
 
     @impl true
     def call(conn, state) do
-      if FakeProvider.token_path?(state, conn.method, conn.request_path),
-        do: token(conn, state),
-        else: other(conn, state)
+      cond do
+        FakeProvider.token_path?(state, conn.method, conn.request_path) -> token(conn, state)
+        FakeProvider.userinfo_path?(state, conn.request_path) -> userinfo(conn, state)
+        true -> other(conn, state)
+      end
+    end
+
+    defp userinfo(conn, state) do
+      reply =
+        FakeProvider.handle_userinfo(state, %{
+          method: conn.method,
+          query: conn.query_string,
+          scheme: conn.scheme,
+          authorization: conn |> Plug.Conn.get_req_header("authorization") |> List.first()
+        })
+
+      if reply.delay_ms > 0, do: Process.sleep(reply.delay_ms)
+
+      # The connection process owns the socket: its end closes the connection.
+      if reply.close, do: Process.exit(self(), :kill)
+
+      reply.headers
+      |> Enum.reduce(conn, fn {name, value}, acc ->
+        Plug.Conn.put_resp_header(acc, name, value)
+      end)
+      |> Plug.Conn.send_resp(reply.status, reply.body)
     end
 
     defp token(conn, state) do
