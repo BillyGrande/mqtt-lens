@@ -26,13 +26,39 @@ defmodule MqttLensWeb.ConnCase do
 
       # Import conveniences for testing with connections
       import Plug.Conn
-      import Phoenix.ConnTest
+      # build_conn/0 comes from MqttLensWeb.ConnCase (one peer address per conn).
+      import Phoenix.ConnTest, except: [build_conn: 0]
       import MqttLensWeb.ConnCase
     end
   end
 
   setup _tags do
-    {:ok, conn: Phoenix.ConnTest.build_conn()}
+    {:ok, conn: build_conn()}
+  end
+
+  # --- peer address (ml-afc.11) ----------------------------------------------
+
+  @doc """
+  As `Phoenix.ConnTest.build_conn/0`, but each conn is a new client: it has its
+  own TCP peer address in 100.64.0.0/10. A recycled conn keeps its address.
+
+  Reason: `/auth/*` has a rate limit per client IP, with no exception for
+  tests. With one address for all tests, the tests would block each other.
+  """
+  def build_conn, do: put_peer(Phoenix.ConnTest.build_conn(), next_peer())
+
+  @doc "Sets the TCP peer address of a test conn, as Bandit does for a real one."
+  def put_peer(conn, ip) when is_tuple(ip) do
+    %{conn | remote_ip: ip}
+    |> Plug.Test.put_peer_data(%{address: ip, port: 111_317, ssl_cert: nil})
+  end
+
+  # 100.64.0.0/10 has 2^22 addresses. A monotonic integer goes up by 1, so an
+  # address comes back only after 2^22 conns.
+  defp next_peer do
+    n = rem(System.unique_integer([:positive, :monotonic]), 4_194_304)
+    <<b::6, c::8, d::8>> = <<n::22>>
+    {100, 64 + b, c, d}
   end
 
   # --- session helpers (ml-afc.6) --------------------------------------------
@@ -97,7 +123,7 @@ defmodule MqttLensWeb.ConnCase do
   The tests do not depend on the name of the session key.
   """
   def session_for(token) do
-    Phoenix.ConnTest.build_conn()
+    build_conn()
     |> Plug.Test.init_test_session(%{})
     |> MqttLensWeb.Auth.log_in(token)
     |> Plug.Conn.get_session()
@@ -111,7 +137,7 @@ defmodule MqttLensWeb.ConnCase do
 
   @doc "A test conn with the Phoenix session of `token` (as after login)."
   def logged_in_conn(token) do
-    Plug.Test.init_test_session(Phoenix.ConnTest.build_conn(), session_for(token))
+    Plug.Test.init_test_session(build_conn(), session_for(token))
   end
 
   @doc ~s{The live_socket_id of a session token: "sessions:" and hex of SHA-256(token).}
