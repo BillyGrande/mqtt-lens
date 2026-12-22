@@ -61,6 +61,12 @@ defmodule MqttLens.DisplayPropertyTest do
 
   defp unicode_text, do: map(list_of(code_point()), &List.to_string/1)
 
+  # Strings and map keys in a JSON tree: at most 50 code points. `check all` adds 1 to the
+  # size on each run, so without this limit a late tree has many strings of up to 1 000 code
+  # points (ml-dek.10: payloads of 4 MB, and the generator used almost all of the time).
+  # The limit is only on the strings: the shape of the tree does not change.
+  defp json_text, do: scale(unicode_text(), &min(&1, 50))
+
   # Any binary: random bytes, valid text, and text with a broken tail or a bad byte.
   defp any_payload do
     one_of([
@@ -206,8 +212,8 @@ defmodule MqttLens.DisplayPropertyTest do
     property "JSON view of valid JSON text is safe" do
       check all(
               value <-
-                tree(one_of([unicode_text(), integer(), boolean(), constant(nil)]), fn child ->
-                  one_of([list_of(child), map_of(unicode_text(), child)])
+                tree(one_of([json_text(), integer(), boolean(), constant(nil)]), fn child ->
+                  one_of([list_of(child), map_of(json_text(), child)])
                 end),
               max_runs: @runs
             ) do
