@@ -1,7 +1,9 @@
 defmodule MqttLensWeb.AuthController do
   @moduledoc """
-  `GET /auth/login` and `GET /auth/callback` (features/oidc-login.md "Login
-  flow" steps 1 and 2, features/authorization.md "Scope at login").
+  `GET /auth/login`, `GET /auth/callback`, `DELETE /auth/logout` and
+  `GET /auth/logged-out` (features/oidc-login.md "Login flow" steps 1 to 3,
+  features/authorization.md "Scope at login", features/routes.md "Local logout
+  page").
 
     * `login/2` makes a flow in `MqttLens.Auth.Flows`, puts the flow ID in
       the `__Host-mlens-flow` cookie and redirects to the
@@ -10,10 +12,16 @@ defmodule MqttLensWeb.AuthController do
       sends the code to the provider (`MqttLens.Auth.Oidc.exchange_code/4`),
       maps the groups to roles and a Scope, and makes a session. No role
       gives the generic 403 page and no session.
+    * `logout/2` deletes the session (this closes its sockets) and drops the
+      cookie. Then it does RP-initiated logout (`logout = "auto"` and a known
+      `end_session_endpoint`), else local logout. With no valid session it
+      redirects to "/login" and makes no provider request.
+    * `logged_out/2` shows the static page of local and RP-initiated logout.
 
   The config comes from the app env keys `:oidc` (the map of
   `MqttLens.Config.Oidc.load!/2`) and `:roles`. The log events are
-  `login_success`, `login_denied` and `login_failed` (metadata `:event`).
+  `login_success`, `login_denied`, `login_failed` and `logout` (metadata
+  `:event`).
   A log line never has a token, a code, a state, a nonce, a verifier or a
   cookie value.
   """
@@ -27,6 +35,8 @@ defmodule MqttLensWeb.AuthController do
   alias MqttLens.Authz
   alias Plug.Conn.Status
 
+  # The session key that MqttLensWeb.Auth.log_in/2 writes.
+  @token_key "session_token"
   @flow_cookie "__Host-mlens-flow"
   @flow_cookie_opts [
     http_only: true,
@@ -68,6 +78,53 @@ defmodule MqttLensWeb.AuthController do
       {:error, :groups_source} -> conn |> login_failed(:groups_source) |> forbidden()
       {:error, reason} -> conn |> login_failed(reason) |> send_status(400)
     end
+  end
+
+  @doc "Deletes the session, then does RP-initiated logout or local logout."
+  def logout(conn, _params) do
+    token = get_session(conn, @token_key)
+
+    case Sessions.lookup(token) do
+      {:ok, session} ->
+        # Delete first: the local session ends also when a later step fails.
+        :ok = Sessions.delete(token)
+        log_event(:logout, "sub=#{inspect(session.sub)}")
+
+        conn
+        |> MqttLensWeb.Auth.log_out()
+        |> end_provider_session(session.id_token, oidc_config())
+
+      {:error, _reason} ->
+        conn
+        |> MqttLensWeb.Auth.log_out()
+        |> see_other(to: ~p"/login")
+    end
+  end
+
+  @doc "The static logged-out page. It uses no session, parameter or cookie."
+  def logged_out(conn, _params) do
+    conn
+    |> put_view(html: MqttLensWeb.AuthHTML)
+    |> render(:logged_out)
+  end
+
+  # A provider that is not ready or has no end_session_endpoint: local logout.
+  defp end_provider_session(conn, id_token, %{logout: "auto"} = config) do
+    case Oidc.end_session_url(Oidc, id_token, config) do
+      {:ok, url} -> see_other(conn, external: url)
+      {:error, _reason} -> local_logout(conn)
+    end
+  end
+
+  defp end_provider_session(conn, _id_token, %{logout: "local"}), do: local_logout(conn)
+
+  defp local_logout(conn), do: see_other(conn, to: ~p"/auth/logged-out")
+
+  # 303: the browser follows with a GET (post/redirect/get).
+  defp see_other(conn, target) do
+    conn
+    |> put_status(303)
+    |> redirect(target)
   end
 
   defp take_flow(conn) do
