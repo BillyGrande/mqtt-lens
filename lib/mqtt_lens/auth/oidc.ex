@@ -193,6 +193,37 @@ defmodule MqttLens.Auth.Oidc do
   end
 
   @doc """
+  The URL of RP-initiated logout (features/oidc-login.md "Login flow" step 3):
+  the `end_session_endpoint` of the checked discovery with `id_token_hint` and
+  `post_logout_redirect_uri`. The latter is `<app base URL>/auth/logged-out`,
+  derived from the `redirect_uri` of `config` (decision D7). The URL has the ID
+  token: do not log it.
+  """
+  @spec end_session_url(atom(), String.t(), map()) ::
+          {:ok, String.t()} | {:error, :not_ready | :no_end_session_endpoint}
+  def end_session_url(name, id_token, config) do
+    with {:ok, provider} <- lookup(name, :provider),
+         endpoint when is_binary(endpoint) <-
+           provider_config(provider.configuration, :end_session_endpoint) do
+      post_logout_uri =
+        String.replace_suffix(config.redirect_uri, "/auth/callback", "/auth/logged-out")
+
+      query =
+        URI.encode_query([
+          {"id_token_hint", id_token},
+          {"post_logout_redirect_uri", post_logout_uri}
+        ])
+
+      uri = URI.parse(endpoint)
+      query = Enum.join(Enum.reject([uri.query, query], &is_nil/1), "&")
+      {:ok, URI.to_string(%{uri | query: query})}
+    else
+      :undefined -> {:error, :no_end_session_endpoint}
+      {:error, :not_ready} -> {:error, :not_ready}
+    end
+  end
+
+  @doc """
   Send the authorization `code` to the `token_endpoint` (oidcc, the selected
   token endpoint authentication method, the PKCE verifier of the flow, the
   `redirect_uri` of the config, a 10 s timeout) and check the ID token.
