@@ -7,7 +7,7 @@
 # Fail closed: a module that is missing from the report fails.
 set -euo pipefail
 
-modules=(MqttLens.Authz MqttLens.Authz.Scope MqttLens.Authz.Role MqttLens.Authz.Topic)
+modules=(MqttLens.Authz MqttLens.Authz.Scope MqttLens.Authz.Role MqttLens.Authz.Topic MqttLens.Display)
 
 if [ "$#" -gt 1 ]; then
   echo "usage: coverage.sh [REPORT]" >&2
