@@ -135,6 +135,33 @@ For a broker with a private CA, add the CA certificate to the Secret as `ca.crt`
 The default memory limit is 1 GiB. If you increase `limits.byte_budget` (default 256 MiB),
 increase `resources` too.
 
+### A broker that refuses `#`
+
+The default of `subscribe_roots` is `["#"]`. The standard access rules (`acl.conf`) of EMQX
+refuse the filters `#`, `+/#` and `$SYS/#` for all clients that are not on localhost. For such
+a broker, set `subscribe_roots` to the names of the top-level topics that you want to see, and
+that the access rules permit. For example, for the topics below `site` and `lab`:
+
+```toml
+[broker]
+host = "broker.example.com"
+port = 8883
+tls = true
+username = "mqtt-lens"
+subscribe_roots = ["site/#", "lab/#"]
+```
+
+The app does not show topics that are not below one of these entries.
+
+If the broker refuses all entries, this is what you see:
+
+- The log has the event `broker_subscribe_denied` with the refused entry and the reason code.
+- The pod is ready, because the readiness check does not include the broker connection.
+- The page shows no topics. A notice says that the broker refused the subscription.
+
+The app then disconnects and tries again, with a delay that increases to a maximum of 60 s. If
+the broker refuses only some entries, the app logs each of them and uses the other entries.
+
 ## 4. Network rules
 
 `networkPolicy` is on by default. The pod accepts port 4000 only from `proxyNamespace` and
