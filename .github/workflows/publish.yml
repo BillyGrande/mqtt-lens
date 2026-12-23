@@ -1,0 +1,172 @@
+name: Publish
+
+# A version tag vX.Y.Z or vX.Y.Z-<pre-release> publishes and signs the image, then the Helm
+# chart, in GHCR. The owner makes the tag by hand. No other event starts this workflow.
+#
+# Open point: we do not know if GHCR answers "not found" or "denied" for a package that does
+# not exist yet, when the login is GITHUB_TOKEN. With "denied" the check of the version
+# fails and the first release stops before the push (safe).
+#
+# A published version is never overwritten. If the chart job fails, run only the failed jobs
+# again. If the image job fails after its push, delete that version in GHCR or use a new one.
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      # The full history: the next step needs origin/main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The full ref name of main: a tag with the name "origin/main" must not hide it.
+      - name: Check the tag and its commit
+        id: tag
+        shell: bash
+        run: |
+          export LC_ALL=C
+          number='(0|[1-9][0-9]*)'
+          part='(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+          semver="^v$number\\.$number\\.$number(-$part(\\.$part)*)?\$"
+          if ! [[ "$GITHUB_REF_NAME" =~ $semver ]]; then
+            echo "publish: the tag is not a correct version" >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "publish: the commit of the tag is not on origin/main" >&2
+            exit 1
+          fi
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # No build cache of other runs: a release is built from the source only.
+      - name: Build linux/amd64 and load it
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: mqtt-lens:release
+
+      - name: Image check (not root, entrypoint, no native libraries)
+        run: scripts/ci/image-check.sh mqtt-lens:release
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Only "not found" or "manifest unknown" means that a version is free. The chart is
+      # checked here too, so that an old chart version stops the run before the image push.
+      - name: Check that the version is not in GHCR
+        shell: bash
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          for ref in "ghcr.io/billygrande/mqtt-lens:$VERSION" \
+            "ghcr.io/billygrande/charts/mqtt-lens:$VERSION"; do
+            if result="$(docker buildx imagetools inspect "$ref" 2>&1)"; then
+              echo "publish: $ref exists already" >&2
+              exit 1
+            fi
+            if ! grep -qF -e "$ref: not found" -e "manifest unknown" <<< "$result"; then
+              printf '%s\n' "$result" >&2
+              echo "publish: cannot check $ref" >&2
+              exit 1
+            fi
+          done
+
+      - name: Build and push linux/amd64 and linux/arm64
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/billygrande/mqtt-lens:${{ steps.tag.outputs.version }}
+          sbom: true
+          provenance: mode=max
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign the image digest (keyless)
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "ghcr.io/billygrande/mqtt-lens@$DIGEST"
+
+  chart:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # helm and cosign read the login of docker.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Again: a run of only the failed jobs does not run the image job.
+      - name: Check that the chart version is not in GHCR
+        shell: bash
+        env:
+          VERSION: ${{ needs.image.outputs.version }}
+        run: |
+          ref="ghcr.io/billygrande/charts/mqtt-lens:$VERSION"
+          if result="$(docker buildx imagetools inspect "$ref" 2>&1)"; then
+            echo "publish: $ref exists already" >&2
+            exit 1
+          fi
+          if ! grep -qF -e "$ref: not found" -e "manifest unknown" <<< "$result"; then
+            printf '%s\n' "$result" >&2
+            echo "publish: cannot check $ref" >&2
+            exit 1
+          fi
+
+      - name: Package and push the chart
+        id: push
+        env:
+          VERSION: ${{ needs.image.outputs.version }}
+          IMAGE_DIGEST: ${{ needs.image.outputs.digest }}
+        run: scripts/ci/publish-chart.sh "$VERSION" "$IMAGE_DIGEST"
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign the chart digest (keyless)
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "ghcr.io/billygrande/charts/mqtt-lens@$DIGEST"
