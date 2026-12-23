@@ -1,0 +1,8 @@
+# Example values for the checks. They are not part of the package.
+ci/
+.DS_Store
+*.swp
+*.bak
+*.tmp
+*.orig
+*~

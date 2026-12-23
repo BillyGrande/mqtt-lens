@@ -1,0 +1,20 @@
+mqtt-lens {{ .Chart.AppVersion }} is installed as {{ include "mqtt-lens.fullname" . }} in the namespace {{ .Release.Namespace }}.
+
+The pod reads the Secret {{ .Values.existingSecret }}. Check the start:
+
+  kubectl --namespace {{ .Release.Namespace }} rollout status deployment/{{ include "mqtt-lens.fullname" . }}
+
+{{- if .Values.httpRoute.enabled }}
+
+Public route (HTTPRoute): https://{{ .Values.httpRoute.host }}
+{{- else if .Values.ingress.enabled }}
+
+Public route (Ingress): https://{{ .Values.ingress.host }}
+{{- else }}
+
+There is no public route. The app has no security review yet.
+{{- end }}
+{{- if not .Values.networkPolicy.enabled }}
+
+WARNING: networkPolicy.enabled is false. Each pod can reach the app and its operations port.
+{{- end }}
