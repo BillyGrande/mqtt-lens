@@ -738,6 +738,13 @@ defmodule MqttLens.PublishWorkflowTest do
   #   - Actions: only checkout, setup-qemu, setup-buildx, build-push, login, sbom,
   #     upload-artifact and cosign-installer. All pushes of the image go through
   #     docker/build-push-action, with "sbom" and "provenance" set on the push.
+  #   - The images that these actions start are pinned by digest (ml-40j.8, @started_images
+  #     below). The text has the digest itself, not an expression:
+  #       setup-qemu    image: tonistiigi/binfmt@sha256:..., and cache-image: false
+  #       setup-buildx  driver-opts: image=moby/buildkit@sha256:...
+  #       build-push    sbom: generator=docker/buildkit-syft-scanner@sha256:...
+  #     "docker.io/" before the name and a tag before "@" are permitted. The two setup
+  #     actions run before the first build of the job.
   #   - The local amd64 build has "load: true". Its tag is the argument of
   #     scripts/ci/image-check.sh.
   #   - An expression is only a context path, for example ${{ github.ref_name }},
@@ -786,6 +793,15 @@ defmodule MqttLens.PublishWorkflowTest do
     "actions/upload-artifact",
     "sigstore/cosign-installer"
   ]
+
+  # The images that the actions start in the job that signs. A new digest needs a change here.
+  @started_images %{
+    "tonistiigi/binfmt" =>
+      "sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0",
+    "moby/buildkit" => "sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c",
+    "docker/buildkit-syft-scanner" =>
+      "sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430"
+  }
 
   # git accepts each of these names for a tag.
   @bad_tags [
@@ -837,6 +853,82 @@ defmodule MqttLens.PublishWorkflowTest do
         _ -> flunk("this action has no pin: #{uses}")
       end
     end
+  end
+
+  # --- the images that the actions start ---
+
+  defp image_problems(jobs) do
+    for {id, job} <- jobs, problem <- job_image_problems(job["steps"] || []) do
+      "job #{id}: #{problem}"
+    end
+  end
+
+  defp job_image_problems(steps) do
+    names = Enum.map(steps, &action_name/1)
+    before_build = Enum.take_while(names, &(&1 != "docker/build-push-action"))
+
+    missing =
+      for name <- ["docker/setup-qemu-action", "docker/setup-buildx-action"],
+          before_build != names and name not in before_build,
+          do: "#{name} does not run before the first build"
+
+    missing ++ Enum.flat_map(steps, &step_image_problems(action_name(&1), &1))
+  end
+
+  defp action_name(step), do: (step["uses"] || "") |> String.split("@") |> hd()
+
+  defp step_image_problems("docker/setup-qemu-action", step) do
+    with_map = step["with"] || %{}
+
+    problems([
+      {pinned?(with_map["image"], "tonistiigi/binfmt"), "the QEMU image is not pinned"},
+      # The default is true: then the image can come from the Actions cache.
+      {to_string(with_map["cache-image"]) == "false", "cache-image is not false"}
+    ])
+  end
+
+  defp step_image_problems("docker/setup-buildx-action", step) do
+    with_map = step["with"] || %{}
+    options = String.split(with_map["driver-opts"] || "", ~r/[\n,]/, trim: true)
+    images = for option <- options, "image=" <> image <- [String.trim(option)], do: image
+
+    problems([
+      {match?([_], images) and pinned?(hd(images), "moby/buildkit"),
+       "the BuildKit image is not pinned"},
+      {(with_map["driver"] || "docker-container") == "docker-container", "another driver"},
+      {not Map.has_key?(with_map, "append") and not Map.has_key?(with_map, "endpoint"),
+       "another builder node"}
+    ])
+  end
+
+  defp step_image_problems("docker/build-push-action", step) do
+    with_map = step["with"] || %{}
+    sbom = to_string(with_map["sbom"])
+    no_push? = to_string(with_map["push"]) != "true" and not Map.has_key?(with_map, "outputs")
+
+    problems([
+      {pinned_generator?(sbom) or (no_push? and sbom in ["", "false"]),
+       "the SBOM generator is not pinned"},
+      {not Map.has_key?(with_map, "attests"), "attests can start another generator"},
+      {not Map.has_key?(with_map, "builder"), "another builder"}
+    ])
+  end
+
+  defp step_image_problems(_name, step) do
+    other = ~r/\bbuildx\s+(create|use)\b|\bdocker\s+(container\s+)?run\b/
+    problems([{not ((step["run"] || "") =~ other), "a run step starts an image or a builder"}])
+  end
+
+  defp problems(checks), do: for({ok?, text} <- checks, not ok?, do: text)
+
+  defp pinned_generator?("generator=" <> image),
+    do: pinned?(image, "docker/buildkit-syft-scanner")
+
+  defp pinned_generator?(_sbom), do: false
+
+  defp pinned?(image, name) do
+    digest = Map.fetch!(@started_images, name)
+    to_string(image) =~ ~r/\A(docker\.io\/)?#{Regex.escape(name)}(:[\w.-]+)?@#{digest}\z/
   end
 
   defp publish(dir, tag, opts \\ []) do
@@ -1130,8 +1222,8 @@ defmodule MqttLens.PublishWorkflowTest do
       assert [push] = pushes(publish(dir, "v1.2.3"))
       with_map = Sim.json(push)["with"]
 
-      assert (with_map["sbom"] || "") =~ ~r/\A(true|generator=\S+)\z/,
-             "sbom is not set on the push: #{inspect(with_map)}"
+      assert pinned_generator?(with_map["sbom"] || ""),
+             "sbom has no pinned generator on the push: #{inspect(with_map)}"
 
       assert (with_map["provenance"] || "") =~
                ~r/\A(true|mode=(max|min)|.*\bmode=(max|min)\b.*)\z/,
@@ -1275,6 +1367,86 @@ defmodule MqttLens.PublishWorkflowTest do
       checkouts = for %{"uses" => "actions/checkout@" <> _} = step <- steps(), do: step
       assert checkouts != []
       for step <- checkouts, do: assert(step["with"]["persist-credentials"] == false)
+    end
+  end
+
+  # --- ml-40j.8, criterion 1 -----------------------------------------------------------------
+
+  describe "the images that the actions start" do
+    @binfmt "docker.io/tonistiigi/binfmt@" <> @started_images["tonistiigi/binfmt"]
+    @buildkit "moby/buildkit:buildx-stable-1@" <> @started_images["moby/buildkit"]
+    @scanner "docker/buildkit-syft-scanner@" <> @started_images["docker/buildkit-syft-scanner"]
+    @other_digest "sha256:" <> String.duplicate("d", 64)
+
+    # The three steps of a good job. A change is {step, input, value}: nil removes the input.
+    defp image_steps(changes \\ []) do
+      steps = %{
+        qemu: %{"image" => @binfmt, "cache-image" => false},
+        buildx: %{"driver-opts" => "network=host\nimage=" <> @buildkit},
+        push: %{"push" => true, "tags" => "one:1", "sbom" => "generator=" <> @scanner}
+      }
+
+      steps =
+        Enum.reduce(changes, steps, fn
+          {step, input, nil}, acc -> update_in(acc[step], &Map.delete(&1, input))
+          {step, input, value}, acc -> put_in(acc, [step, input], value)
+        end)
+
+      [
+        %{"uses" => "docker/setup-qemu-action@x", "with" => steps.qemu},
+        %{"uses" => "docker/setup-buildx-action@x", "with" => steps.buildx},
+        %{"uses" => "docker/build-push-action@x", "with" => steps.push}
+      ]
+    end
+
+    test "are pinned by digest in publish.yml, and QEMU does not use the cache" do
+      assert image_problems(jobs()) == []
+    end
+
+    test "are accepted by the check and by the simulator when they are pinned", %{dir: dir} do
+      assert image_problems(toy(image_steps())["jobs"]) == []
+      result = toy_run(dir, [login() | image_steps()])
+      assert result.jobs["toy"] == :success, result.out
+      assert [push] = pushes(result)
+      assert Sim.json(push)["with"]["sbom"] == "generator=" <> @scanner
+    end
+
+    for {name, change} <- [
+          {"no QEMU image", {:qemu, "image", nil}},
+          {"a QEMU image with only a tag", {:qemu, "image", "tonistiigi/binfmt:latest"}},
+          {"another QEMU image", {:qemu, "image", "example/binfmt@" <> @other_digest}},
+          {"another QEMU digest", {:qemu, "image", "tonistiigi/binfmt@" <> @other_digest}},
+          {"a QEMU image from an expression", {:qemu, "image", "${{ env.BINFMT }}"}},
+          {"no cache-image", {:qemu, "cache-image", nil}},
+          {"cache-image: true", {:qemu, "cache-image", true}},
+          {"no driver-opts", {:buildx, "driver-opts", nil}},
+          {"driver-opts with no image", {:buildx, "driver-opts", "network=host"}},
+          {"a BuildKit image with only a tag",
+           {:buildx, "driver-opts", "image=moby/buildkit:buildx-stable-1"}},
+          {"a second BuildKit image",
+           {:buildx, "driver-opts", "image=#{@buildkit}\nimage=moby/buildkit:master"}},
+          {"the driver docker", {:buildx, "driver", "docker"}},
+          {"a second builder node", {:buildx, "append", "- endpoint: tcp://example.com"}},
+          {"no SBOM", {:push, "sbom", nil}},
+          {"sbom: true", {:push, "sbom", true}},
+          {"an SBOM generator with only a tag",
+           {:push, "sbom", "generator=docker/buildkit-syft-scanner:stable-1"}},
+          {"an SBOM in attests", {:push, "attests", "type=sbom"}},
+          {"another builder", {:push, "builder", "default"}}
+        ] do
+      test "are refused with #{name}" do
+        steps = image_steps([unquote(Macro.escape(change))])
+        assert [_ | _] = image_problems(toy(steps)["jobs"])
+      end
+    end
+
+    test "are refused with no setup action before the build, or from a run step" do
+      [qemu, buildx, push] = image_steps()
+      run = %{"run" => "docker run --rm --privileged tonistiigi/binfmt --install all"}
+
+      for steps <- [[buildx, push], [qemu, push], [push, qemu, buildx], [run, qemu, buildx, push]] do
+        assert [_ | _] = image_problems(toy(steps)["jobs"])
+      end
     end
   end
 

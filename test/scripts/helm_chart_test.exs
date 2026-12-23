@@ -435,8 +435,31 @@ defmodule MqttLens.HelmChartTest do
         assert pod_port(docs, get["port"]) == 9090
       end
 
-      # A startup probe on /readyz restarts the pod while the broker is down.
+      # A startup probe on /readyz restarts the pod while the OIDC provider is down.
       if startup = app["startupProbe"], do: assert(startup["httpGet"]["path"] == "/healthz")
+    end
+
+    # /readyz calls only Oidc.ready?/0 (ml-40j.8, criterion 6).
+    test "the comment about /readyz says that it checks only OIDC, not the broker" do
+      comments =
+        [@chart, "templates/deployment.yaml"]
+        |> Path.join()
+        |> File.read!()
+        |> String.split("\n")
+        |> Enum.chunk_by(&(&1 =~ ~r/^\s*#/))
+        |> Enum.map(fn lines ->
+          Enum.map_join(lines, " ", &String.replace(&1, ~r/^\s*#\s*/, ""))
+        end)
+        |> Enum.filter(&(&1 =~ "/readyz"))
+
+      assert comments != [], "deployment.yaml has no comment about /readyz"
+
+      for comment <- comments do
+        assert comment =~ ~r/\bonly\b[^.]*\bOIDC\b/,
+               "the comment does not say only OIDC: #{comment}"
+
+        assert comment =~ ~r/\bnot\b[^.]*\bbroker\b/, "the comment is wrong: #{comment}"
+      end
     end
 
     test "the ports 4000 and 9090 have a Service each, and no Service has both", %{dir: dir} do
@@ -1189,15 +1212,17 @@ defmodule MqttLens.HelmChartTest do
       for word <- ["mqtt-lens.toml", "config:", "existingSecret"], do: assert(readme =~ word)
     end
 
-    test "it tells how to install and to upgrade from OCI" do
-      for command <- ["install", "upgrade"] do
-        commands = ~r/helm #{command} .*/ |> Regex.scan(readme()) |> List.flatten()
+    # Changed in ml-40j.8: an install from OCI is a second download that nobody verified.
+    test "it tells how to pull from OCI, and to install and to upgrade the pulled file" do
+      commands = readme() |> parse() |> commands()
 
-        assert Enum.any?(commands, fn command ->
-                 command =~ ~r{oci://ghcr\.io/billygrande/charts/mqtt-lens(\s|$)} and
-                   command =~ "--version"
-               end),
-               "no helm #{command} command with the OCI chart and --version"
+      assert Enum.any?(commands, &pull?/1),
+             "no helm pull command with the OCI chart and --version"
+
+      for name <- ["install", "upgrade"] do
+        found = Enum.filter(commands, &(helm(&1) == name))
+        assert found != [], "no helm #{name} command"
+        for command <- found, do: assert(chart_file(command), "no local .tgz: #{command}")
       end
     end
 
@@ -1223,6 +1248,374 @@ defmodule MqttLens.HelmChartTest do
 
       for word <- ["Cilium", "ipBlock", "podSelector", "namespaceSelector", "load balancer"] do
         assert readme =~ ~r/#{word}/i, "the README does not name #{word}"
+      end
+    end
+  end
+
+  # --- ml-40j.8: verify and install in the README ---------------------------------------------------
+  #
+  # The checks read the commands in the code blocks (not yaml and toml), and each inline code
+  # that is a full command, not only a name such as `helm pull`. Contract:
+  #   - Before the first install, in this sequence: helm pull (OCI, --version), cosign verify of
+  #     the chart digest, helm show values of the pulled .tgz, cosign verify of the image digest.
+  #     Then the install of the same .tgz. No install and no upgrade reads the chart from OCI.
+  #   - Also before the first install: git merge-base --is-ancestor <commit>
+  #     refs/remotes/origin/main, with the commit of --certificate-github-workflow-sha. The full
+  #     ref name is necessary: a tag with the name origin/main can hide the branch.
+  #   - The section with image.digest=sha256: has a cosign verify of that digest before it.
+  #   - The risk text is next to the block with anonymous = true, or in it.
+
+  @oci_chart "ghcr.io/billygrande/charts/mqtt-lens"
+  @signer "https://github.com/BillyGrande/mqtt-lens/.github/workflows/publish.yml@refs/tags/v"
+  @helm_local ["pull", "show", "template", "lint", "package", "version"]
+  @helm_cluster [
+    "install",
+    "upgrade",
+    "rollback",
+    "history",
+    "status",
+    "get",
+    "list",
+    "uninstall"
+  ]
+
+  # The README as a list of {:heading, text}, {:prose, text} and {:code, language, lines}.
+  # Continuation lines are joined, and a placeholder has no space: <chart digest>.
+  defp parse(text) do
+    text
+    |> String.replace(~r/\\\n\s*/, " ")
+    |> String.replace(~r/<[^<>\n]+>/, &String.replace(&1, " ", "-"))
+    |> String.split("\n")
+    |> Enum.reduce({[], false}, &parse_line/2)
+    |> elem(0)
+    |> Enum.reverse()
+  end
+
+  defp parse_line(line, {items, code?}) do
+    fence = Regex.run(~r/^\s*```\s*(\w*)/, line)
+
+    case {fence, code?, items} do
+      {[_, language], false, _} ->
+        {[{:code, language, []} | items], true}
+
+      {[_, _], true, _} ->
+        {items, false}
+
+      {nil, true, [{:code, lang, lines} | rest]} ->
+        {[{:code, lang, lines ++ [line]} | rest], true}
+
+      {nil, false, _} ->
+        {parse_text(line, items), false}
+    end
+  end
+
+  defp parse_text("#" <> _ = line, items), do: [{:heading, line} | items]
+  defp parse_text(line, [{:prose, text} | rest]), do: [{:prose, text <> "\n" <> line} | rest]
+  defp parse_text(line, items), do: [{:prose, line} | items]
+
+  # All commands of the code blocks, in sequence.
+  defp commands(items) do
+    for {:code, language, lines} <- items,
+        language not in ["yaml", "toml"],
+        line <- lines,
+        command <- split_commands(String.replace(line, ~r/(^|\s)#.*$/, "")),
+        do: command
+  end
+
+  defp split_commands(line) do
+    ~r/(?:^|[\s;&|(`])((?:kubectl|helm|cosign|git)\s[^;&|)`]*)/
+    |> Regex.scan(line, capture: :all_but_first)
+    |> List.flatten()
+  end
+
+  # Inline code with an argument. The port-forward sentence belongs to ml-627.3.
+  defp inline_commands(items) do
+    for {:prose, text} <- items,
+        [span] <- Regex.scan(~r/`([^`]+)`/, text, capture: :all_but_first),
+        command <- split_commands(span),
+        words = command |> String.split() |> Enum.reject(&String.starts_with?(&1, "-")),
+        length(words) > 2 and "port-forward" not in words,
+        do: command
+  end
+
+  defp words(command),
+    do: command |> String.split() |> Enum.map(&String.replace(&1, ~r/["']/, ""))
+
+  defp helm(command) do
+    case words(command) do
+      ["helm" | rest] -> Enum.find(rest, "unknown", &(&1 in (@helm_local ++ @helm_cluster)))
+      _ -> nil
+    end
+  end
+
+  # The name of the local chart package in a command.
+  defp chart_file(command) do
+    Enum.find_value(words(command), fn word ->
+      name = Path.basename(word)
+      if name =~ ~r/\Amqtt-lens-.+\.tgz\z/ and not (word =~ "://"), do: name
+    end)
+  end
+
+  defp pull?(command) do
+    helm(command) == "pull" and Enum.any?(words(command), &(&1 == "oci://" <> @oci_chart)) and
+      command =~ ~r/--version[= ]\S/
+  end
+
+  # The digest that a cosign verify command checks.
+  defp verified(command, name) do
+    case words(command) do
+      ["cosign", "verify" | words] ->
+        Enum.find_value(words, &(&1 |> String.split("@", parts: 2) |> digest_of(name)))
+
+      _ ->
+        nil
+    end
+  end
+
+  defp digest_of([name, digest], name) when digest != "", do: digest
+  defp digest_of(_word, _name), do: nil
+
+  # The value of an option, "--name value" or "--name=value".
+  defp option(command, name) do
+    case Regex.run(~r/\s#{name}(?:=|\s+)([^-\s]\S*)/, Enum.join(words(command), " ")) do
+      [_, value] -> value
+      nil -> nil
+    end
+  end
+
+  defp install_problems(items) do
+    {before, rest} =
+      items |> commands() |> Enum.split_while(&(helm(&1) not in ["install", "upgrade"]))
+
+    installed = rest |> List.first("") |> chart_file()
+
+    steps = [
+      {"helm pull", &pull?/1},
+      {"cosign verify of the chart digest", &verified(&1, @oci_chart)},
+      {"helm show values of the installed file",
+       &(helm(&1) == "show" and &1 =~ ~r/\bvalues\b/ and installed != nil and
+           chart_file(&1) == installed)},
+      {"cosign verify of the image digest", &verified(&1, @repository)}
+    ]
+
+    {missing, _} =
+      Enum.flat_map_reduce(steps, before, fn {name, step?}, left ->
+        case Enum.drop_while(left, &(!step?.(&1))) do
+          [_ | left] -> {[], left}
+          [] -> {["no #{name}, or not in the correct sequence, before the install"], left}
+        end
+      end)
+
+    downloads =
+      for command <- commands(items) ++ inline_commands(items),
+          helm(command) in ["install", "upgrade"],
+          command =~ "oci://" or chart_file(command) == nil,
+          do: "this command does not install a local .tgz: #{command}"
+
+    missing ++ downloads
+  end
+
+  defp commit_problems(items) do
+    verifies = for command <- commands(items), command =~ ~r/\Acosign\s+verify\s/, do: command
+
+    options =
+      for command <- verifies,
+          {ok?, text} <- [
+            {option(command, "--certificate-github-workflow-sha"), "no workflow sha"},
+            {String.starts_with?(option(command, "--certificate-identity") || "", @signer),
+             "not the identity of publish.yml"}
+          ],
+          !ok?,
+          do: "#{text}: #{command}"
+
+    before = items |> commands() |> Enum.take_while(&(helm(&1) not in ["install", "upgrade"]))
+    main = ~r{\Agit\s.*\bmerge-base --is-ancestor (\S+) refs/remotes/origin/main\s*\z}
+
+    on_main =
+      for command <- before,
+          [_, commit] <- [Regex.run(main, Enum.join(words(command), " "))],
+          do: commit
+
+    signed =
+      for command <- before,
+          command in verifies,
+          commit = option(command, "--certificate-github-workflow-sha"),
+          do: commit
+
+    unchecked =
+      for commit <- signed, commit not in on_main, do: "#{commit} is not checked on main"
+
+    if(verifies == [], do: ["no cosign verify"], else: []) ++
+      if(on_main == [], do: ["no check that the commit is on main"], else: []) ++
+      options ++ unchecked
+  end
+
+  defp rollback_problems(items) do
+    sections = Enum.chunk_while(items, [], &section/2, &{:cont, Enum.reverse(&1), []})
+
+    rollbacks =
+      for section <- sections,
+          commands = commands(section),
+          {command, index} <- Enum.with_index(commands),
+          [_, digest] <- [
+            Regex.run(~r/image\.digest=(sha256:\S+)/, Enum.join(words(command), " "))
+          ],
+          do: {digest, Enum.take(commands, index)}
+
+    if(rollbacks == [], do: ["no rollback by digest"], else: []) ++
+      for {digest, before} <- rollbacks,
+          not Enum.any?(before, &(verified(&1, @repository) == digest)),
+          do: "no cosign verify of #{digest} before the rollback"
+  end
+
+  defp section({:heading, _} = item, acc), do: {:cont, Enum.reverse(acc), [item]}
+  defp section(item, acc), do: {:cont, [item | acc]}
+
+  defp kubeconfig_problems(items) do
+    for command <- commands(items) ++ inline_commands(items),
+        hd(words(command)) == "kubectl" or helm(command) not in [nil | @helm_local],
+        option(command, "--kubeconfig") == nil,
+        do: "no --kubeconfig: #{command}"
+  end
+
+  defp anonymous_problems(items) do
+    texts =
+      for {{:code, _, lines}, index} <- Enum.with_index(items),
+          code = Enum.join(lines, "\n"),
+          code =~ ~r/^\s*anonymous = true\b/m do
+        near =
+          for {:prose, text} <- [Enum.at(items, max(index - 1, 0)), Enum.at(items, index + 1)],
+              do: text
+
+        Enum.join([code | near], "\n")
+      end
+
+    if(texts == [], do: ["no anonymous broker example"], else: []) ++
+      for text <- texts,
+          {word, pattern} <- [
+            {"subscribe-only", ~r/\bsubscribe-only\b/i},
+            {"only on a trusted network", ~r/\bonly\b[^.]*\btrusted[\s>#]+network\b/i}
+          ],
+          not (text =~ pattern),
+          do: "the anonymous broker example has no risk text: #{word}"
+  end
+
+  describe "README.md: verify, then install (ml-40j.8)" do
+    test "it verifies the pulled chart and its image, then installs the same file" do
+      assert readme() |> parse() |> install_problems() == []
+      # The digests come from the output of these two commands.
+      assert readme() =~ ~r/helm pull`?[^.]*\bdigest\b|\bdigest\b[^.]*helm pull/i
+      assert readme() =~ "image.digest"
+    end
+
+    test "each cosign verify has the commit of the workflow, and that commit is on main" do
+      assert readme() |> parse() |> commit_problems() == []
+    end
+
+    test "the rollback by digest verifies the digest before it" do
+      assert readme() |> parse() |> rollback_problems() == []
+    end
+
+    test "each command to the cluster names the kubeconfig file" do
+      assert readme() |> parse() |> kubeconfig_problems() == []
+    end
+
+    test "the anonymous broker example has a risk text" do
+      assert readme() |> parse() |> anonymous_problems() == []
+    end
+  end
+
+  describe "the checks of the README" do
+    # A short good text. Each change below makes one error in it.
+    @good_text """
+    # Example
+
+    Risk: the broker has no subscribe-only control for the app. Use this only on a
+    trusted network.
+
+    ```toml
+    [broker]
+    anonymous = true
+    ```
+
+    ## Install
+
+    `helm pull` shows the digest.
+
+    ```sh
+    kubectl --kubeconfig <file> create namespace mqtt-lens
+    git merge-base --is-ancestor <commit> refs/remotes/origin/main && echo "on main"
+    helm pull oci://#{@oci_chart} --version 0.1.0
+    cosign verify --certificate-identity "#{@signer}0.1.0" \\
+      --certificate-github-workflow-sha <commit> #{@oci_chart}@sha256:<chart digest>
+    helm show values ./mqtt-lens-0.1.0.tgz
+    cosign verify --certificate-identity "#{@signer}0.1.0" \\
+      --certificate-github-workflow-sha <commit> #{@repository}@sha256:<image digest>
+    helm install mqtt-lens ./mqtt-lens-0.1.0.tgz --kubeconfig <file>
+    ```
+
+    ## Roll back
+
+    ```sh
+    cosign verify --certificate-identity "#{@signer}0.0.9" \\
+      --certificate-github-workflow-sha <old commit> #{@repository}@sha256:<old digest>
+    helm upgrade mqtt-lens ./mqtt-lens-0.1.0.tgz --kubeconfig <file> \\
+      --set image.digest=sha256:<old digest>
+    ```
+
+    Or use `helm --kubeconfig <file> rollback mqtt-lens`.
+    """
+
+    defp all_problems(text) do
+      items = parse(text)
+
+      %{
+        install: install_problems(items),
+        commit: commit_problems(items),
+        rollback: rollback_problems(items),
+        kubeconfig: kubeconfig_problems(items),
+        anonymous: anonymous_problems(items)
+      }
+    end
+
+    test "accept a good text" do
+      assert Enum.all?(all_problems(@good_text), fn {_, problems} -> problems == [] end),
+             inspect(all_problems(@good_text))
+    end
+
+    for {name, check, from, to} <- [
+          {"an install from OCI", :install, "helm install mqtt-lens ./mqtt-lens-0.1.0.tgz",
+           "helm install mqtt-lens oci://#{@oci_chart} --version 0.1.0"},
+          {"an upgrade from OCI", :install, "helm upgrade mqtt-lens ./mqtt-lens-0.1.0.tgz",
+           "helm upgrade mqtt-lens oci://#{@oci_chart} --version 0.1.0"},
+          {"no pull", :install, "helm pull oci:", "echo oci:"},
+          {"a chart that is verified by tag", :install, "@sha256:<chart digest>", ":0.1.0"},
+          {"no verify of the image", :install, "#{@repository}@sha256:<image digest>", "x"},
+          {"the values of another file", :install, "values ./mqtt-lens-0.1.0",
+           "values ./mqtt-lens-9"},
+          {"an install before the verify", :install, "helm pull oci:",
+           "helm install x ./mqtt-lens-0.1.0.tgz --kubeconfig <file>\nhelm pull oci:"},
+          {"no commit in a verify", :commit, "--certificate-github-workflow-sha <old commit>",
+           ""},
+          {"another workflow", :commit, "publish.yml@refs/tags/v0.0.9",
+           "image.yml@refs/tags/v0.0.9"},
+          {"no check of main", :commit, "git merge-base", "echo"},
+          {"a short name of main", :commit, "refs/remotes/origin/main", "origin/main"},
+          {"a check of another commit", :commit, "--is-ancestor <commit>", "--is-ancestor HEAD"},
+          {"no verify of the old image", :rollback, "@sha256:<old digest>\n", ":0.0.9\n"},
+          {"a verify of another old image", :rollback, "@sha256:<old digest>\n", "@sha256:<x>\n"},
+          {"kubectl with no kubeconfig", :kubeconfig, "kubectl --kubeconfig <file>", "kubectl"},
+          {"helm with no kubeconfig", :kubeconfig, "0.1.0.tgz --kubeconfig <file>\n",
+           "0.1.0.tgz\n"},
+          {"an inline command with no kubeconfig", :kubeconfig, "`helm --kubeconfig <file>",
+           "`helm"},
+          {"no subscribe-only risk", :anonymous, "no subscribe-only control", "an error"},
+          {"no trusted network", :anonymous, "trusted network", "network"}
+        ] do
+      test "refuse #{name}" do
+        text = String.replace(@good_text, unquote(from), unquote(to), global: false)
+        assert text != @good_text
+        assert all_problems(text)[unquote(check)] != []
       end
     end
   end
