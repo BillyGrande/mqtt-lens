@@ -6,9 +6,9 @@ status: draft
 tags: [supply-chain, ci]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T18:45:00Z
+  at: 2026-12-23T20:05:10Z
 x-mqttlens-source: docs/DESIGN.md §10
-x-mqttlens-beads: [ml-dek, ml-dek.8, ml-40j.3, ml-40j.2, ml-40j.7]
+x-mqttlens-beads: [ml-dek, ml-dek.8, ml-40j.3, ml-40j.2, ml-40j.7, ml-40j.8, ml-40j.10]
 ---
 
 # Supply chain
@@ -73,6 +73,17 @@ Rules:
   `packages: write` and `id-token: write`. The registry login uses `GITHUB_TOKEN`.
 - **Pins.** Each action is pinned by a full commit SHA. No untrusted value, for example the tag
   name, is put directly in a `run` step.
+- **Images of the publish job** (as built, ml-40j.8, PR #138). The actions of the `image` job
+  start images, and this job can sign. The QEMU image (`binfmt`), the BuildKit image and the
+  SBOM generator (`buildkit-syft-scanner`) are pinned by digest. QEMU has `cache-image: false`,
+  so its image does not come from the Actions cache. To update an image, change the digest in
+  `publish.yml` and in the test. The pinned images run for the first time on the first tag.
+- **Verify, then install.** A signature alone does not show that the commit was reviewed. Thus
+  the owner also checks that the commit of the tag is on `main`, and gives that commit to
+  `cosign verify` with `--certificate-github-workflow-sha`. The owner pulls the chart, verifies
+  it and the image, and installs the local `.tgz` file that was verified
+  ([deployment](/architecture/deployment.md), "First deployment (owner steps)"). The chart
+  README has the same steps.
 - **One publish for each version.** The workflow refuses a version that is in GHCR. Do not move
   the tag. If the chart job fails, run only the failed jobs again. If the image job fails after
   its push, a new run of that job refuses the version. The header of `publish.yml` then permits
@@ -133,8 +144,8 @@ The job uses Node 26.15.1 (`actions/setup-node`). See concern 2.
    Proposal: accept for M6, because the job has no secrets and builds no release.
 2. **Node version (D4).** As built: the CI job pins Node 26.15.1 with `actions/setup-node`.
    The owner did not confirm this yet.
-3. **A tag push starts a publish.** The controls are the "owner only" rule and the check that the
-   commit is on `main`. An agent that uses the GitHub login of the owner looks the same as the
+3. **A tag push starts a publish.** The controls are the "owner only" rule, the check that the
+   commit is on `main`, and the owner's verify steps before an install. An agent that uses the GitHub login of the owner looks the same as the
    owner to GitHub. See open question 3 of [decision 0015](/decisions/0015-deployment-method.md).
 4. **Version in `mix.exs`.** `mix.exs` has its own version. The plan does not compare it with the
    tag. If the two are different, the release in the image has a wrong version. Proposal: the

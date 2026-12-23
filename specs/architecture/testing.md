@@ -6,9 +6,9 @@ status: draft
 tags: [testing]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T18:45:00Z
+  at: 2026-12-23T20:05:10Z
 x-mqttlens-source: docs/DESIGN.md §11
-x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9, ml-dek.7, ml-46y, ml-627.2, ml-40j.2, ml-40j.7]
+x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9, ml-dek.7, ml-46y, ml-627.2, ml-40j.2, ml-40j.7, ml-4by, ml-40j.9, ml-40j.10]
 ---
 
 # Tests
@@ -69,7 +69,12 @@ Files and run:
   `deploy/docker-compose.yml`, builds the app and the assets, installs the Node packages and
   Chromium, and runs the test. At the end it removes the containers and their volumes. After a
   failure it shows the container logs first.
-- The test is `e2e/tests/topics_xss.spec.ts` (Playwright 1.66.1, one worker, no retries).
+- The XSS test is `e2e/tests/topics_xss.spec.ts` (Playwright 1.66.1, one worker, no retries).
+- A second test, `e2e/tests/session_end.spec.ts` (ml-40j.9, PR #137), checks the browser when
+  a session ends or the app is not available
+  ([sessions](/features/sessions.md), "Socket lifetime"). A refused WebSocket writes a console
+  error, so this test does not fail on console errors. It fails on page errors and CSP
+  violations.
 - `e2e/stack.exs` starts the app on `http://localhost:4000` with the test config loaders, the
   files of the Keycloak integration tests (fake values only) and the real broker. It publishes
   the corpus on request. The corpus and the expected views come from
@@ -77,7 +82,7 @@ Files and run:
 - The workflow `.github/workflows/e2e.yml` runs `make e2e` for each pull request and each push
   to `main`.
 
-What the test does:
+What the XSS test does:
 
 - It logs in as `dev-user`: the "Log in" button of the login page, then the Keycloak form.
 - It publishes all items to the open page. Each hostile topic name is under `telemetry/dev/`
@@ -142,6 +147,16 @@ These are LiveView tests in `make check`.
 - The publish workflow runs only in a simulator, with no push
   ([supply chain](/architecture/supply-chain.md), "Publish workflow").
 - The kind test (ml-627.3) is planned. It is not built.
+- A `:docker` test of the image starts the release with `nofile` 1073741816 (ml-4by, PR #136).
+  `make integration` runs it. Docker cannot set a limit above `fs.nr_open`, so the
+  `integration` workflow raises `fs.nr_open` on the runner to 2147483584 before
+  `make integration`. A static test of the port table setting is part of `make check`.
+
+## `/live` connect tests (as built, ml-40j.9, PR #137)
+
+`test/mqtt_lens_web/live_socket_connect_test.exs` is part of `make check`. It checks the 403
+cases of the upgrade ([sessions](/features/sessions.md), "Socket lifetime") and the size limit
+of a message in fragments ([web security](/features/web-security.md), "Request limits").
 
 ## Coverage gate (as built, ml-1qx.2, ml-dek.1, ml-afc.10, ml-dek.9)
 

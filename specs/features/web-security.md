@@ -6,9 +6,9 @@ status: draft
 tags: [web-security, csp, xss]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T13:15:00Z
+  at: 2026-12-23T20:05:10Z
 x-mqttlens-source: docs/DESIGN.md §6
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1, ml-afc.12.2, ml-dek, ml-dek.1, ml-dek.6, ml-afc.11, ml-sma]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1, ml-afc.12.2, ml-dek, ml-dek.1, ml-dek.6, ml-afc.11, ml-sma, ml-40j.9, ml-40j.10]
 ---
 
 # Web security
@@ -159,11 +159,30 @@ that is not on our origin.
 | LiveView sockets per session | 4 |
 | LiveView sockets in total | 200 |
 | WebSocket frame size | 64 KiB (`max_frame_size` in the `websocket` options of the `/live` socket). The limit is 65 536 bytes for the full frame on the wire (header, mask key and payload), as Bandit counts it. A larger frame closes the socket with code 1009. |
+| WebSocket message in fragments | 65 536 bytes (`max_fragmented_message_size`, public endpoint). A larger message closes the socket with code 1009. |
+| Connections of the public endpoint | 2 acceptors x 400 = 800 (ThousandIsland `num_acceptors` and `num_connections`) |
+| `/live` upgrade | A valid session and CSRF token, else 403 ([sessions](/features/sessions.md), "Socket lifetime") |
 | `/live` transport | WebSocket only. Long-poll is off: the `/live` socket has no `longpoll` option, and the client has no long-poll fallback. A request to `/live/longpoll` gets no long-poll session. |
 | Request body | 16 KiB (`Plug.Parsers` `length`) |
 | Event parameter length | 1 024 bytes |
 
 The `/auth/*` rate limit is part of M4 (owner decision 2026-12-09, D9, task ml-afc.11).
+
+### As built (ml-40j.9, PR #137: `/live` session check and connection limits)
+
+- The `/live` socket is `MqttLensWeb.LiveSocket`. The session check and the browser behaviour
+  are in [sessions](/features/sessions.md), "Socket lifetime".
+- The two endpoint limits are in `config/config.exs`, key `http` of the public endpoint. They
+  are not keys of `mqtt-lens.toml`.
+- Fragments: without the option, Bandit accepts 8 MB for each socket. The limit makes a
+  message in fragments as large as one frame at most. Phoenix does not accept this option in
+  the `websocket` options of a socket.
+- Connections: ThousandIsland counts `num_connections` for each acceptor. Thus one acceptor
+  (400) has room for all 200 LiveView sockets and for HTTP requests. The memory reason is in
+  the config file: a socket with one message and one frame at the limits uses about 260 KB,
+  so 800 use about 210 MB. With the VM and two times the byte budget of the store (512 MiB)
+  this is below the pod memory limit of 1 GiB.
+- The ops endpoint (port 9090) is a different server. These limits do not apply to it.
 
 ### As built (ml-afc.11, PR #115: the `/auth/*` limit)
 

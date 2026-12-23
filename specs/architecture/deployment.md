@@ -6,9 +6,9 @@ status: draft
 tags: [deployment, kubernetes, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T18:45:00Z
+  at: 2026-12-23T20:05:10Z
 x-mqttlens-source: docs/DESIGN.md §8
-x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12, ml-muf, ml-afc.11, ml-40j.3, ml-40j.2, ml-627.2, ml-627.3, ml-40j.7]
+x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12, ml-muf, ml-afc.11, ml-40j.3, ml-40j.2, ml-627.2, ml-627.3, ml-40j.7, ml-4by, ml-40j.8, ml-40j.9, ml-40j.10]
 ---
 
 # Kubernetes
@@ -20,6 +20,11 @@ x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-m
   CA certificates and `/bin/sh` (the release start scripts need it). No package manager in the final image where possible.
 - **Erlang distribution off:** `RELEASE_DISTRIBUTION=none`. No EPMD, no distribution port,
   no cookie, no `remote` console. (T15)
+- **Fixed port table** (as built, ml-4by, PR #136): `rel/env.sh.eex` sets `ERL_MAX_PORTS` to
+  65536 if the environment does not set it. The BEAM sizes its port table from the open-file
+  limit. Some nodes set that limit to about 1 billion. Then the table needs more memory than
+  the container has, and the VM is OOMKilled at start with no log line. 65536 ports are far
+  above the connections, files and sockets of the app.
 - `runAsNonRoot: true`, UID/GID 65532.
 - `readOnlyRootFilesystem: true` (a small `emptyDir` for `/tmp` if the release needs it),
   `allowPrivilegeEscalation: false`, capabilities drop `ALL`, `seccompProfile: RuntimeDefault`.
@@ -164,7 +169,9 @@ if `existingSecret`, `config` or a required network value is missing.
   release writes a copy of `sys.config` there at each start. There is no `emptyDir` at `/tmp`.
 - **Environment:** `PHX_SERVER=true`.
 - **Probes** on port 9090: startup and liveness use `/healthz`, readiness uses `/readyz`.
-  `/readyz` fails while the broker is down, so only readiness uses it.
+  `/readyz` checks only OIDC, not the broker: it gives 503 until the provider worker has a
+  checked discovery document. Only readiness uses it, so a failure of the OIDC provider does
+  not restart the pod.
 - **Config:** the ConfigMap key is `mqtt-lens.toml`. The pod template has a checksum of `config`,
   so a change of `config` restarts the pod. A change of the Secret does not.
 - **Services:** port 4000 has a Service. Port 9090 has a second Service with the suffix
@@ -253,16 +260,25 @@ the correct cluster.
    The directory has only these files, and it is not in a git repo. Remove it after this step. An
    other secret source, for example External Secrets, can replace this step.
 6. **Write `values.yaml`** in the deployment repo: `existingSecret`, `config`, the namespaces
-   and the egress values. Do not set `image.digest`. Do not set `insecure_http_issuer`. Commit
-   the file and the selected chart version.
-7. **Pull and verify.** `helm pull` shows the digest of the chart. `helm show values` shows
+   and the egress values. Do not set `image.repository` or `image.digest`. Do not set
+   `insecure_http_issuer`. Commit the file and the selected chart version.
+7. **Pull and verify** (chart README, section 6). First find the commit of the tag and check
+   that it is on `main`. `<commit>` is the full ID that `git rev-parse` shows. The last
+   command must show `on main`.
+   ```
+   git fetch origin main refs/tags/v0.1.0:refs/tags/v0.1.0
+   git rev-parse 'v0.1.0^{commit}'
+   git merge-base --is-ancestor <commit> refs/remotes/origin/main && echo "on main"
+   ```
+   Then pull the chart. `helm pull` shows the digest of the chart. `helm show values` shows
    `image.digest`. Run `cosign verify` for the chart and for the image. If one check fails, stop.
    ```
    helm pull oci://ghcr.io/billygrande/charts/mqtt-lens --version 0.1.0
    helm show values ./mqtt-lens-0.1.0.tgz
    cosign verify <name>@<digest> \
      --certificate-identity https://github.com/BillyGrande/mqtt-lens/.github/workflows/publish.yml@refs/tags/v0.1.0 \
-     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+     --certificate-github-workflow-sha <commit>
    ```
    `<name>` is `ghcr.io/billygrande/charts/mqtt-lens` for the chart and
    `ghcr.io/billygrande/mqtt-lens` for the image.
@@ -313,8 +329,9 @@ the image digest.
 3. Set the deployment repo back to the same chart version and values. If you do not do this, the
    next `helm upgrade` can install the bad version again.
 
-**Image only.** Use this if the chart and the config must stay. Verify the earlier digest with
-cosign, set `image.digest` to it in `values.yaml`, and do steps 8 and 9 above. Remove
+**Image only.** Use this if the chart and the config must stay. Do the checks of step 7 for the
+earlier tag: its commit is on `main`, and `cosign verify` of the earlier digest passes with
+that commit. Then set `image.digest` to it in `values.yaml`, and do steps 8 and 9 above. Remove
 `image.digest` from `values.yaml` at the next upgrade. If it stays there, it replaces the digest
 of each new chart, and the old image continues to run with no error.
 

@@ -5,10 +5,10 @@ description: Assets, attackers, threats T1-T20, controls and accepted residual r
 status: draft
 tags: [security, threat-model]
 generated:
-  by: claude-opus-5-5
-  at: 2026-12-12T14:00:00Z
+  by: claude-sonnet-5-6
+  at: 2026-12-23T20:05:10Z
 x-mqttlens-source: docs/DESIGN.md §2
-x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.8, ml-afc.2, ml-afc.5.1, ml-muf]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.8, ml-afc.2, ml-afc.5.1, ml-muf, ml-40j.8, ml-40j.9, ml-40j.10]
 ---
 
 # Threat model
@@ -42,7 +42,7 @@ x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.
 | T3 | A2 sees topics outside their role | Server-side filtering of the tree, the counts, the history and the live updates. Deny wins over allow ([authorization](/features/authorization.md)). |
 | T4 | **A2 sends a forged LiveView event** (for example, a forbidden topic name) | Authorization in `mount`, `handle_params` **and every** `handle_event` ([authorization](/features/authorization.md)). |
 | T5 | **A3 stores XSS in a topic name or payload** | HEEx escaping, ban on `raw/1`, strict CSP ([web security](/features/web-security.md)). |
-| T6 | A3 floods unique topics or big payloads (memory DoS) | Hard limits on topics, bytes, history and payload size. A maximum packet size in the MQTT client parser for MQTT 3.1.1 and 5.0. Copies of topics and payloads, so no slice keeps a full packet alive. Process heap limits ([resource safety](/architecture/resource-safety.md)). A WebSocket frame limit of 64 KiB on `/live`, and no long-poll transport, so no large frame or long-poll body fills the memory ([web security](/features/web-security.md)). |
+| T6 | A3 floods unique topics or big payloads (memory DoS) | Hard limits on topics, bytes, history and payload size. A maximum packet size in the MQTT client parser for MQTT 3.1.1 and 5.0. Copies of topics and payloads, so no slice keeps a full packet alive. Process heap limits ([resource safety](/architecture/resource-safety.md)). A WebSocket limit of 64 KiB for each frame and each message in fragments on `/live`, a connection limit, and no long-poll transport, so no large frame or long-poll body fills the memory ([web security](/features/web-security.md)). |
 | T7 | **Atom table exhaustion** (crashes the VM) | No conversion of external data to atoms. CI checks ([resource safety](/architecture/resource-safety.md)). |
 | T8 | A slow client makes its process mailbox grow | Batched updates, queue checks, `max_heap_size` ([resource safety](/architecture/resource-safety.md)). |
 | T9 | A4 does CSRF or cross-site WebSocket hijack | CSRF token, `check_origin`, SameSite cookie, read-only events ([web security](/features/web-security.md)). |
@@ -79,7 +79,8 @@ x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.
   disconnects the app (client ID takeover). An A3 can keep the ingest down with a reconnect
   loop (availability). Controls: default `false`; `username` or an `mqtt_password` entry
   together with `anonymous = true` stops startup; one `INSECURE:` warning (log event `broker_anonymous`,
-  level `:warning`) at each startup; no shipped example sets `anonymous = true`. Recommended:
+  level `:warning`) at each startup; no default config sets `anonymous = true` (the one
+  documentation example, in the chart README, has a risk text and `tls = true`). Recommended:
   the broker denies publish for all anonymous clients (a partial T19 control), the broker
   denies subscribe to `$SYS/#` for all anonymous clients, and the deployment sets a
   `client_id` that is not easy to guess. This last control is weak: the `client_id` is not a
