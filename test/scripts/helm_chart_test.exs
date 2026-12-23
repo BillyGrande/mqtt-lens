@@ -1525,6 +1525,126 @@ defmodule MqttLens.HelmChartTest do
     end
   end
 
+  # --- ml-40j.13: a broker that refuses the wide filters ----------------------------------------
+  #
+  # The checks read the meaning, not one text. Contract, all in one section (between two headings):
+  #   - One sentence says that the standard (or default) rules of EMQX refuse `#`, `+/#` and
+  #     `$SYS/#`. The filters are inline code. They can be a list after a colon.
+  #   - One sentence says that subscribe_roots names the top-level topics.
+  #   - An example sets subscribe_roots to site/# and lab/#, in the table [broker]. Each code
+  #     block of the section that sets subscribe_roots has these two roots.
+  #   - The text tells what the user sees: the log event broker_subscribe_denied, a ready pod
+  #     and no topics.
+
+  @refused_filters ["#", "+/#", "$SYS/#"]
+  @example_roots ["lab/#", "site/#"]
+
+  # The problems of the section that is nearest to the contract.
+  defp roots_problems(items) do
+    items
+    |> Enum.chunk_while([], &section/2, &{:cont, Enum.reverse(&1), []})
+    |> Enum.map(&section_roots_problems/1)
+    |> Enum.min_by(&length/1)
+  end
+
+  defp section_roots_problems(items) do
+    sentences = sentences(items)
+
+    checks = [
+      {"no sentence says that the standard rules of EMQX refuse #, +/# and $SYS/#",
+       Enum.any?(sentences, &refusal?/1)},
+      {"no sentence says that subscribe_roots names the top-level topics",
+       Enum.any?(sentences, &(&1 =~ "subscribe_roots" and &1 =~ ~r/\btop[- ]level topics?\b/i))},
+      {"no correct example with site/# and lab/# in [broker]", good_example?(items)},
+      {"no log event broker_subscribe_denied",
+       Enum.any?(
+         sentences,
+         &(&1 =~ ~r/\bbroker_subscribe_denied\b/ and &1 =~ ~r/\blog(s|ged)?\b/i)
+       )},
+      {"it does not say that the pod is ready", Enum.any?(sentences, &ready_pod?/1)},
+      {"it does not say that the user sees no topics", Enum.any?(sentences, &no_topics?/1)}
+    ]
+
+    for {problem, false} <- checks, do: problem
+  end
+
+  # A list after a colon is a part of the sentence.
+  defp sentences(items) do
+    for {:prose, text} <- items,
+        sentence <- String.split(text, ~r/(?<=[.!?])[*_)"]*\s+|(?<!:)\n\s*\n/),
+        do: sentence |> String.replace(~r/\s+/, " ") |> String.trim()
+  end
+
+  defp refusal?(sentence) do
+    filters =
+      for [span] <- Regex.scan(~r/`([^`]+)`/, sentence, capture: :all_but_first),
+          filter <- String.split(span, ~r/[\s,"'\[\]]+/),
+          do: filter
+
+    sentence =~ "EMQX" and sentence =~ ~r/\b(standard|default)\b|\bacl\.conf\b/i and
+      sentence =~
+        ~r/\b(refus|den(y|ie)|reject|block|forbid)|\bnot (allow|accept|permit)/i and
+      not (sentence =~ ~r/\b(not|never) (refuse|deny|reject|block|forbid)/i) and
+      @refused_filters -- filters == []
+  end
+
+  defp ready_pod?(sentence) do
+    sentence =~ ~r/\bpods?\b/i and sentence =~ ~r/\bready\b/i and
+      not (sentence =~ ~r/\b(not|never)( \w+){0,2} ready\b/i)
+  end
+
+  defp no_topics?(sentence) do
+    sentence =~ ~r/\b(no|without|zero) (\w+ )?topics?\b/i or
+      sentence =~ ~r/\bnot (show|see|have|get|find)\b[^.]*\btopics?\b/i or
+      sentence =~ ~r/\bempty\b[^.]*\b(page|tree|list)\b|\b(page|tree|list)\b[^.]*\bempty\b/i
+  end
+
+  defp good_example?(items) do
+    prose = for {:prose, text} <- items, into: "", do: text <> "\n"
+    broker? = prose =~ "[broker]"
+
+    blocks =
+      for {:code, _, lines} <- items,
+          example = example_roots(Enum.join(lines, "\n"), broker?),
+          do: example
+
+    inline =
+      for [span] <- Regex.scan(~r/`([^`]+)`/, prose, capture: :all_but_first),
+          example = example_roots(span, broker?),
+          do: example
+
+    good = {:broker, @example_roots}
+    Enum.all?(blocks, &(&1 == good)) and good in (blocks ++ inline)
+  end
+
+  # The table and the roots of a text that sets subscribe_roots, or nil. A text with no table
+  # header is correct only if the prose names [broker].
+  defp example_roots(text, broker?) do
+    case Regex.run(~r/\A(.*?)^\s*subscribe_roots\s*=\s*\[([^\]]*)\]/ms, text) do
+      [_, before, roots] ->
+        entries = Regex.scan(~r/["']([^"']*)["']/, roots, capture: :all_but_first)
+        {table_of(before, broker?), entries |> List.flatten() |> Enum.sort()}
+
+      nil ->
+        nil
+    end
+  end
+
+  # The table of the last header in the text.
+  defp table_of(text, broker?) do
+    case ~r/^\s*\[+([\w.]+)\]+\s*(?:#.*)?$/m |> Regex.scan(text) |> List.last() do
+      [_, "broker"] -> :broker
+      [_, _] -> :other
+      nil -> if broker?, do: :broker, else: :unknown
+    end
+  end
+
+  describe "README.md: a broker that refuses the wide filters (ml-40j.13)" do
+    test "it names the filters that EMQX refuses, the fix, and what the user sees" do
+      assert readme() |> parse() |> roots_problems() == []
+    end
+  end
+
   describe "the checks of the README" do
     # A short good text. Each change below makes one error in it.
     @good_text """
@@ -1564,6 +1684,39 @@ defmodule MqttLens.HelmChartTest do
     ```
 
     Or use `helm --kubeconfig <file> rollback mqtt-lens`.
+
+    ## Topics
+
+    The standard access rules of EMQX refuse the filters `#`, `+/#` and `$SYS/#`. For such a
+    broker, `subscribe_roots` must name the top-level topics:
+
+    ```toml
+    [broker]
+    subscribe_roots = ["site/#", "lab/#"]
+    ```
+
+    The log then has the event `broker_subscribe_denied`. The pod is ready, but the page
+    shows no topics.
+    """
+
+    # The same meaning in other words, with lists and an inline example.
+    @other_roots_text """
+    ### EMQX
+
+    By default, EMQX denies these subscriptions:
+
+    - `"#"`
+    - `"+/#"`
+    - `"$SYS/#"`
+
+    The default `subscribe_roots = ["#"]` does not work there. List each top-level topic in
+    `subscribe_roots` of `[broker]`, for example `subscribe_roots = ["lab/#", "site/#"]`.
+
+    If you do not do this, you see:
+
+    - `broker_subscribe_denied` in the logs
+    - a pod that stays ready
+    - an empty topic tree
     """
 
     defp all_problems(text) do
@@ -1574,13 +1727,18 @@ defmodule MqttLens.HelmChartTest do
         commit: commit_problems(items),
         rollback: rollback_problems(items),
         kubeconfig: kubeconfig_problems(items),
-        anonymous: anonymous_problems(items)
+        anonymous: anonymous_problems(items),
+        roots: roots_problems(items)
       }
     end
 
     test "accept a good text" do
       assert Enum.all?(all_problems(@good_text), fn {_, problems} -> problems == [] end),
              inspect(all_problems(@good_text))
+    end
+
+    test "accept other words for the refused filters" do
+      assert @other_roots_text |> parse() |> roots_problems() == []
     end
 
     for {name, check, from, to} <- [
@@ -1610,7 +1768,26 @@ defmodule MqttLens.HelmChartTest do
           {"an inline command with no kubeconfig", :kubeconfig, "`helm --kubeconfig <file>",
            "`helm"},
           {"no subscribe-only risk", :anonymous, "no subscribe-only control", "an error"},
-          {"no trusted network", :anonymous, "trusted network", "network"}
+          {"no trusted network", :anonymous, "trusted network", "network"},
+          {"no name of the broker", :roots, "rules of EMQX", "rules of a broker"},
+          {"no refused filter #", :roots, "`#`, `+/#`", "`+/#`"},
+          {"no refused filter +/#", :roots, "`#`, `+/#`", "`#`"},
+          {"no refused filter $SYS/#", :roots, "`+/#` and `$SYS/#`", "`+/#`"},
+          {"a refused filter as the fix", :roots, "`#`, `+/#` and `$SYS/#`.",
+           "`#` and `$SYS/#`. Use `+/#`."},
+          {"filters that are not refused", :roots, "EMQX refuse", "EMQX do not refuse"},
+          {"no top-level topics", :roots, "the top-level topics", "the topics"},
+          {"no example", :roots, "subscribe_roots = [", "roots = ["},
+          {"an example with a refused filter", :roots, ~s("lab/#"]), ~s("lab/#", "#"])},
+          {"an example with other topics", :roots, ~s("lab/#"]), ~s("other/#"])},
+          {"an example in another table", :roots, "[broker]\nsubscribe_roots",
+           "[oidc]\nsubscribe_roots"},
+          {"an example with no table", :roots, "[broker]\nsubscribe_roots", "subscribe_roots"},
+          {"no log event", :roots, "`broker_subscribe_denied`", "`broker_disconnected`"},
+          {"no ready pod", :roots, "The pod is ready", "The pod starts"},
+          {"a pod that is not ready", :roots, "The pod is ready", "The pod is not ready"},
+          {"no text about the empty page", :roots, "shows no topics", "shows an error"},
+          {"the symptoms in another section", :roots, "The log then", "## Other\n\nThe log then"}
         ] do
       test "refuse #{name}" do
         text = String.replace(@good_text, unquote(from), unquote(to), global: false)
