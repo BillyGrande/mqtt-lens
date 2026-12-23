@@ -1,7 +1,7 @@
 defmodule MqttLensWeb.TopicComponents do
   @moduledoc """
-  The elements of `MqttLensWeb.TopicsLive`: the filter form, the topic tree and the
-  topic detail.
+  The elements of `MqttLensWeb.TopicsLive`: the filter form, the pause button, the topic
+  tree, the topic detail and the message list.
 
   Topic names and levels are shown through `MqttLens.Display.sanitize/1`, and HEEx
   escapes all text. The path as it is stored is only in the attributes that send it
@@ -32,6 +32,51 @@ defmodule MqttLensWeb.TopicComponents do
     <p :if={@error} id="filter-error" class="topics-error">
       This is not a valid topic filter. The view did not change.
     </p>
+    """
+  end
+
+  attr :paused, :boolean, required: true
+
+  def pause_button(assigns) do
+    ~H"""
+    <div class="detail-views">
+      <button :if={!@paused} type="button" class="topics-button" phx-click="pause">Pause</button>
+      <button :if={@paused} type="button" class="topics-button" phx-click="resume">Resume</button>
+      <span :if={@paused} class="topics-muted">The message list and the detail are paused.</span>
+    </div>
+    """
+  end
+
+  attr :messages, :any, required: true, doc: "the stream of the list entries"
+
+  def message_list(assigns) do
+    ~H"""
+    <section class="topic-detail">
+      <h2>New messages</h2>
+      <ol id="message-list" phx-update="stream">
+        <li :for={{dom_id, message} <- @messages} id={dom_id} class="detail-meta" data-message>
+          <time
+            data-message-received-at
+            datetime={DateTime.to_iso8601(message.received_at)}
+          >
+            {Calendar.strftime(message.received_at, "%H:%M:%S UTC")}
+          </time>
+          <button
+            type="button"
+            class="tree-topic text-left break-all"
+            phx-click="select_topic"
+            phx-value-topic={message.topic}
+          >
+            <span data-message-topic>{Display.sanitize(message.topic)}</span>
+          </button>
+          <span data-message-size>{message.size} bytes</span>
+          <span data-message-qos>QoS {message.qos}</span>
+          <span data-message-retain={to_string(message.retain)}>
+            {if message.retain, do: "Retained", else: "Not retained"}
+          </span>
+        </li>
+      </ol>
+    </section>
     """
   end
 

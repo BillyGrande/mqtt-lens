@@ -1,17 +1,30 @@
 defmodule MqttLensWeb.TopicsLive do
   @moduledoc """
-  The "/" page: the topic tree, the detail of the selected topic and the view filter.
+  The "/" page: the topic tree, the detail of the selected topic, the view filter and the
+  list of the new messages.
 
   All access checks run here, on the server (features/authorization.md):
 
     * `scope` comes from `MqttLensWeb.Auth` and never changes. `view_scope` is `scope`,
       narrowed with the view filter. The tree and the detail use only `view_scope`.
     * Each event goes through `MqttLensWeb.LiveEvents.check/3` first.
-    * The Store is read for a topic only after `Authz.visible?/2`.
+    * The Store is read for a topic only after `Authz.visible?/2`. This is also true for
+      each item of a Dispatcher batch: the Dispatcher sends all topics to all subscribers.
 
   The assigns hold the children of the root and of the expanded nodes, never the full
   list of the topics. The selected topic is only in the socket state, so no topic name
-  goes into a URL. There are no live updates: the tree and the detail are a snapshot.
+  goes into a URL. The message list is a stream of at most 200 entries with no payload.
+
+  ## Live updates
+
+    * Only a connected page subscribes to the Dispatcher. It also gets a heap limit.
+    * A batch adds its visible messages to the list and reloads the detail of the selected
+      topic. The tree changes at most once in each `:tree_interval_ms` (default 1 000 ms).
+    * A resync reloads the tree and the detail and makes the list empty. It comes from the
+      Dispatcher, from `resume`, or from a mailbox overload.
+    * While paused, the page takes and drops the batches.
+    * A new view filter makes the list empty, so that no hidden topic stays on the page.
+    * Server messages do not touch the session, so they do not stop the idle timeout.
 
   A second `expand_node` of an expanded node closes it, and the nodes below it. Expanded
   nodes stay expanded after `set_filter`. A new filter that hides the selected topic
@@ -25,6 +38,7 @@ defmodule MqttLensWeb.TopicsLive do
   import MqttLensWeb.TopicComponents
 
   alias MqttLens.Authz
+  alias MqttLens.Dispatcher
   alias MqttLens.Display
   alias MqttLens.Store
   alias MqttLensWeb.LiveEvents
@@ -32,6 +46,10 @@ defmodule MqttLensWeb.TopicsLive do
 
   @max_children 500
   @max_expanded 50
+  @max_messages 200
+  @tree_interval_ms 1_000
+  # architecture/resource-safety.md, "Process limits (T6, T8)".
+  @max_heap_bytes 64 * 1024 * 1024
   # The display limit of one view (features/web-security.md, "cut rule").
   @max_view_bytes 65_536
 
@@ -40,10 +58,15 @@ defmodule MqttLensWeb.TopicsLive do
   def mount(_params, _session, %{assigns: %{limit_reached: true}} = socket), do: {:ok, socket}
 
   def mount(_params, _session, socket) do
+    # Before the first Store read, so that no change is lost between the two.
+    if connected?(socket), do: start_live_updates()
+
     socket =
       socket
       |> assign(view_scope: socket.assigns.scope, filter: "", filter_error: false)
       |> assign(expanded: MapSet.new(), selected: nil, detail: nil, view: "text")
+      |> assign(paused: false, tree_timer: nil)
+      |> stream(:messages, [], limit: @max_messages)
       |> build_tree()
 
     {:ok, socket}
@@ -61,6 +84,120 @@ defmodule MqttLensWeb.TopicsLive do
     end
   end
 
+  @impl true
+  def handle_info({:mqtt_lens, _kind, _items}, %{assigns: %{paused: true}} = socket),
+    do: {:noreply, socket}
+
+  def handle_info({:mqtt_lens, :batch, items}, socket) do
+    if Dispatcher.overloaded?() do
+      Dispatcher.drain()
+      {:noreply, resync(socket)}
+    else
+      {:noreply, apply_batch(socket, items)}
+    end
+  end
+
+  def handle_info({:mqtt_lens, :resync}, %{assigns: %{paused: true}} = socket),
+    do: {:noreply, socket}
+
+  def handle_info({:mqtt_lens, :resync}, socket), do: {:noreply, resync(socket)}
+
+  def handle_info(:tree_tick, socket),
+    do: {:noreply, socket |> assign(tree_timer: nil) |> build_tree()}
+
+  def handle_info(_message, socket), do: {:noreply, socket}
+
+  defp start_live_updates do
+    Process.flag(:max_heap_size, %{
+      size: div(@max_heap_bytes, :erlang.system_info(:wordsize)),
+      kill: true,
+      error_logger: true
+    })
+
+    :ok = Dispatcher.subscribe()
+  end
+
+  # --- live updates -----------------------------------------------------------
+
+  # The check comes first: a hidden item causes no Store read and no change.
+  defp apply_batch(socket, items) do
+    scope = socket.assigns.view_scope
+
+    case Enum.filter(items, fn {topic, _seq} -> Authz.visible?(scope, topic) end) do
+      [] ->
+        socket
+
+      visible ->
+        socket |> add_messages(visible) |> update_detail(visible) |> mark_tree()
+    end
+  end
+
+  # `items` is visible and oldest first. Each item gives the entry of its own seq.
+  defp add_messages(socket, items) do
+    items = Enum.take(items, -@max_messages)
+    messages = read_messages(items)
+
+    Enum.reduce(items, socket, fn {_topic, seq}, socket ->
+      case messages do
+        %{^seq => message} ->
+          stream_insert(socket, :messages, message, at: 0, limit: @max_messages)
+
+        # The entry is not in the Store any more.
+        _gone ->
+          socket
+      end
+    end)
+  end
+
+  # seq => list entry, with no payload. One read for each topic.
+  defp read_messages(items) do
+    seqs = MapSet.new(items, fn {_topic, seq} -> seq end)
+
+    for topic <- items |> Enum.map(&elem(&1, 0)) |> Enum.uniq(),
+        entry <- Store.history(topic),
+        MapSet.member?(seqs, entry.seq),
+        into: %{} do
+      message =
+        entry
+        |> Map.take([:topic, :size, :qos, :retain])
+        |> Map.merge(%{id: entry.seq, received_at: received_at(entry)})
+
+      {entry.seq, message}
+    end
+  end
+
+  defp update_detail(%{assigns: %{selected: %Store.Entry{topic: topic}}} = socket, items) do
+    if List.keymember?(items, topic, 0), do: reload_detail(socket), else: socket
+  end
+
+  defp update_detail(socket, _items), do: socket
+
+  defp reload_detail(%{assigns: %{selected: %Store.Entry{topic: topic}}} = socket),
+    do: load_topic(socket, topic)
+
+  defp reload_detail(socket), do: socket
+
+  defp resync(socket) do
+    socket
+    |> stream(:messages, [], reset: true)
+    |> reload_detail()
+    |> mark_tree()
+  end
+
+  # The tree is built at the end of the interval, one time for all changes in it.
+  defp mark_tree(%{assigns: %{tree_timer: nil}} = socket) do
+    interval =
+      :mqtt_lens
+      |> Application.get_env(__MODULE__, [])
+      |> Keyword.get(:tree_interval_ms, @tree_interval_ms)
+
+    assign(socket, tree_timer: Process.send_after(self(), :tree_tick, interval))
+  end
+
+  defp mark_tree(socket), do: socket
+
+  # --- events -----------------------------------------------------------------
+
   defp run(:expand_node, %{"node" => node}, socket) do
     %{expanded: expanded, tree: tree} = socket.assigns
 
@@ -76,14 +213,7 @@ defmodule MqttLensWeb.TopicsLive do
     end
   end
 
-  defp run(:select_topic, %{"topic" => topic}, socket) do
-    with true <- Authz.visible?(socket.assigns.view_scope, topic),
-         %Store.Entry{} = entry <- Store.last(topic) do
-      socket |> assign(selected: entry) |> build_detail()
-    else
-      _hidden_or_missing -> assign(socket, selected: :not_found, detail: :not_found)
-    end
-  end
+  defp run(:select_topic, %{"topic" => topic}, socket), do: load_topic(socket, topic)
 
   defp run(:set_view, %{"view" => view}, socket),
     do: socket |> assign(view: view) |> build_detail()
@@ -93,6 +223,7 @@ defmodule MqttLensWeb.TopicsLive do
       {:ok, view_scope} ->
         socket
         |> assign(view_scope: view_scope, filter: filter, filter_error: false)
+        |> stream(:messages, [], reset: true)
         |> build_tree()
         |> check_selected()
 
@@ -101,8 +232,8 @@ defmodule MqttLensWeb.TopicsLive do
     end
   end
 
-  # Live updates are not part of this page yet.
-  defp run(key, _values, socket) when key in [:pause, :resume], do: socket
+  defp run(:pause, _values, socket), do: assign(socket, paused: true)
+  defp run(:resume, _values, socket), do: socket |> assign(paused: false) |> resync()
 
   # Each filter narrows the session scope again, so it replaces the old filter.
   defp view_scope(scope, ""), do: {:ok, scope}
@@ -154,6 +285,15 @@ defmodule MqttLensWeb.TopicsLive do
 
   # --- detail -----------------------------------------------------------------
 
+  defp load_topic(socket, topic) do
+    with true <- Authz.visible?(socket.assigns.view_scope, topic),
+         %Store.Entry{} = entry <- Store.last(topic) do
+      socket |> assign(selected: entry) |> build_detail()
+    else
+      _hidden_or_missing -> assign(socket, selected: :not_found, detail: :not_found)
+    end
+  end
+
   defp build_detail(%{assigns: %{selected: %Store.Entry{} = entry, view: view}} = socket),
     do: assign(socket, detail: detail(entry, view))
 
@@ -171,9 +311,11 @@ defmodule MqttLensWeb.TopicsLive do
       size: entry.size,
       retain: entry.retain,
       qos: entry.qos,
-      received_at: DateTime.from_unix!(entry.received_at, :millisecond)
+      received_at: received_at(entry)
     }
   end
+
+  defp received_at(entry), do: DateTime.from_unix!(entry.received_at, :millisecond)
 
   # {data of the view or nil, error text or nil, cut by the display limit}
   defp payload_view(%{payload: nil}, _view), do: {nil, nil, false}
@@ -226,10 +368,12 @@ defmodule MqttLensWeb.TopicsLive do
         </.form>
       </header>
       <.filter_form filter={@filter} error={@filter_error} />
+      <.pause_button paused={@paused} />
       <div class="topics-columns">
         <.tree tree={@tree} expanded={@expanded} />
         <.detail detail={@detail} view={@view} />
       </div>
+      <.message_list messages={@streams.messages} />
     </div>
     """
   end
