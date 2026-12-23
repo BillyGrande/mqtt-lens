@@ -33,7 +33,9 @@ defmodule MqttLens.Application do
         MqttLens.Auth.Sessions,
         MqttLens.Auth.Flows,
         # The socket slots of MqttLensWeb.LiveLimits (before the endpoint).
-        {Registry, keys: :unique, name: MqttLensWeb.LiveLimits.Registry}
+        {Registry, keys: :unique, name: MqttLensWeb.LiveLimits.Registry},
+        # The shared topic trees of MqttLensWeb.TopicsLive (before the endpoint).
+        MqttLensWeb.TopicTreeCache
       ] ++
         oidc_children() ++
         [

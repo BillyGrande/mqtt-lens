@@ -15,7 +15,7 @@ defmodule MqttLens.Store do
       the last message
     * payload index: `:ordered_set`, `{{last_seq, topic}}`, topics whose last message has a
       payload
-    * meta: `{:stats, topics, entries, bytes, byte_budget}`
+    * meta: `{:stats, topics, entries, bytes, byte_budget}` and `{:version, start, topics}`
 
   Eviction takes the first key of an index, so each evicted item costs O(log n) and `put/1`
   never scans all topics (architecture/resource-safety.md, "Eviction index").
@@ -50,6 +50,7 @@ defmodule MqttLens.Store do
     :max_topics,
     :max_topic_bytes,
     :history_per_topic,
+    :start,
     topics: 0,
     entries: 0,
     bytes: 0
@@ -83,6 +84,20 @@ defmodule MqttLens.Store do
     :ets.select(@topics, [{{:"$1", :_, :_, :_}, [], [:"$1"]}])
   rescue
     ArgumentError -> []
+  end
+
+  @doc """
+  A value that changes when the list of `topics/0` changes: the id of this Store start and
+  the number of topics. A topic is never removed. It is `nil` with no Store.
+  """
+  @spec topics_version() :: {reference(), non_neg_integer()} | nil
+  def topics_version do
+    case :ets.lookup(@meta, :version) do
+      [{:version, start, topics}] -> {start, topics}
+      [] -> nil
+    end
+  rescue
+    ArgumentError -> nil
   end
 
   @doc "The newest entry of a topic, or `nil`."
@@ -163,7 +178,7 @@ defmodule MqttLens.Store do
   def init(opts) do
     Process.flag(:message_queue_data, :off_heap)
     limits = Keyword.merge(@defaults, Keyword.take(opts, Keyword.keys(@defaults)))
-    state = struct!(__MODULE__, limits)
+    state = struct!(__MODULE__, [start: make_ref()] ++ limits)
 
     case floor_check(state) do
       :ok ->
@@ -420,6 +435,9 @@ defmodule MqttLens.Store do
   end
 
   defp write_stats(state) do
-    :ets.insert(@meta, {:stats, state.topics, state.entries, state.bytes, state.byte_budget})
+    :ets.insert(@meta, [
+      {:stats, state.topics, state.entries, state.bytes, state.byte_budget},
+      {:version, state.start, state.topics}
+    ])
   end
 end

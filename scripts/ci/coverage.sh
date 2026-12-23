@@ -12,6 +12,7 @@ modules=(
   MqttLens.Auth.Sessions MqttLens.Auth.Flows MqttLens.Auth.Oidc MqttLens.Config.Oidc
   MqttLensWeb.Auth MqttLensWeb.AuthController
   MqttLensWeb.LiveEvents MqttLensWeb.TopicTree MqttLensWeb.LiveLimits
+  MqttLensWeb.TopicTreeCache
 )
 
 if [ "$#" -gt 1 ]; then

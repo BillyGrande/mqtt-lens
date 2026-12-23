@@ -12,7 +12,8 @@ defmodule MqttLensWeb.TopicsLive do
       each item of a Dispatcher batch: the Dispatcher sends all topics to all subscribers.
 
   The assigns hold the children of the root and of the expanded nodes, never the full
-  list of the topics. The selected topic is only in the socket state, so no topic name
+  list of the topics. The tree comes from `MqttLensWeb.TopicTreeCache`, which shares one
+  build between the pages with the same view. The selected topic is only in the socket state, so no topic name
   goes into a URL. The message list is a stream of at most 200 entries with no payload.
 
   ## Live updates
@@ -20,6 +21,9 @@ defmodule MqttLensWeb.TopicsLive do
     * Only a connected page subscribes to the Dispatcher. It also gets a heap limit.
     * A batch adds its visible messages to the list and reloads the detail of the selected
       topic. The tree changes at most once in each `:tree_interval_ms` (default 1 000 ms).
+      The intervals of all pages start at the same times, so that they share the build.
+      A tick accepts a tree that was built after the last change that the page got.
+      The static render accepts a tree that is at most one interval old.
     * A resync reloads the tree and the detail and makes the list empty. It comes from the
       Dispatcher, from `resume`, or from a mailbox overload.
     * While paused, the page takes and drops the batches.
@@ -43,8 +47,8 @@ defmodule MqttLensWeb.TopicsLive do
   alias MqttLens.Store
   alias MqttLensWeb.LiveEvents
   alias MqttLensWeb.TopicTree
+  alias MqttLensWeb.TopicTreeCache
 
-  @max_children 500
   @max_expanded 50
   @max_messages 200
   @tree_interval_ms 1_000
@@ -65,9 +69,11 @@ defmodule MqttLensWeb.TopicsLive do
       socket
       |> assign(view_scope: socket.assigns.scope, filter: "", filter_error: false)
       |> assign(expanded: MapSet.new(), selected: nil, count: 0, detail: nil, view: "text")
-      |> assign(paused: false, tree_timer: nil)
+      |> assign(paused: false, tree_timer: nil, tree_changed_at: nil)
       |> stream(:messages, [], limit: @max_messages)
-      |> build_tree()
+
+    max_age = if connected?(socket), do: 0, else: tree_interval_ms()
+    socket = build_tree(socket, max_age)
 
     {:ok, socket}
   end
@@ -102,8 +108,11 @@ defmodule MqttLensWeb.TopicsLive do
 
   def handle_info({:mqtt_lens, :resync}, socket), do: {:noreply, resync(socket)}
 
-  def handle_info(:tree_tick, socket),
-    do: {:noreply, socket |> assign(tree_timer: nil) |> build_tree()}
+  # A tree that was built after the last change that this page got is new enough.
+  def handle_info(:tree_tick, socket) do
+    max_age = age_ms(socket.assigns.tree_changed_at)
+    {:noreply, socket |> assign(tree_timer: nil) |> build_tree(max_age)}
+  end
 
   def handle_info(_message, socket), do: {:noreply, socket}
 
@@ -187,16 +196,31 @@ defmodule MqttLensWeb.TopicsLive do
   end
 
   # The tree is built at the end of the interval, one time for all changes in it.
-  defp mark_tree(%{assigns: %{tree_timer: nil}} = socket) do
-    interval =
-      :mqtt_lens
-      |> Application.get_env(__MODULE__, [])
-      |> Keyword.get(:tree_interval_ms, @tree_interval_ms)
+  defp mark_tree(socket) do
+    socket = assign(socket, tree_changed_at: System.monotonic_time())
 
-    assign(socket, tree_timer: Process.send_after(self(), :tree_tick, interval))
+    if socket.assigns.tree_timer do
+      socket
+    else
+      # The next multiple of the interval, so that all pages ask for the tree together.
+      interval = tree_interval_ms()
+      delay = interval - Integer.mod(System.monotonic_time(:millisecond), interval)
+
+      assign(socket, tree_timer: Process.send_after(self(), :tree_tick, delay))
+    end
   end
 
-  defp mark_tree(socket), do: socket
+  # The full milliseconds since a native monotonic time. 0 with no time.
+  defp age_ms(nil), do: 0
+
+  defp age_ms(time),
+    do: System.convert_time_unit(System.monotonic_time() - time, :native, :millisecond)
+
+  defp tree_interval_ms do
+    :mqtt_lens
+    |> Application.get_env(__MODULE__, [])
+    |> Keyword.get(:tree_interval_ms, @tree_interval_ms)
+  end
 
   # --- events -----------------------------------------------------------------
 
@@ -253,26 +277,9 @@ defmodule MqttLensWeb.TopicsLive do
 
   # --- tree -------------------------------------------------------------------
 
-  defp build_tree(socket) do
+  defp build_tree(socket, max_age_ms \\ 0) do
     %{view_scope: scope, expanded: expanded} = socket.assigns
-    assign(socket, tree: branch(Store.topics(), scope, expanded, nil))
-  end
-
-  defp branch(topics, scope, expanded, prefix) do
-    {shown, rest} = topics |> TopicTree.children(scope, prefix) |> Enum.split(@max_children)
-
-    nodes =
-      Enum.map(shown, fn child ->
-        expandable? = child.count > 1 or not child.topic?
-
-        below =
-          if expandable? and MapSet.member?(expanded, child.node),
-            do: branch(topics, scope, expanded, child.node)
-
-        Map.merge(child, %{expandable?: expandable?, branch: below})
-      end)
-
-    %{nodes: nodes, more: length(rest)}
+    assign(socket, tree: TopicTreeCache.fetch(scope, expanded, max_age_ms))
   end
 
   # Only a node that is in the tree and has children can be opened.
