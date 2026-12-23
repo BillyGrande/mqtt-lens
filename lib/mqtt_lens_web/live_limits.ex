@@ -25,6 +25,14 @@ defmodule MqttLensWeb.LiveLimits do
   the module logs `rate_limited` with the `sub` and stops the LiveView process. The
   client then connects again.
 
+  ## Waiting events
+
+  Before an event runs, the hook also reads the length of the mailbox of the process.
+  With more than 100 waiting messages, the module logs `rate_limited` and stops the
+  LiveView process in the same way. The event does not run. This applies to each
+  event, also to an ignored one, and it does not use the clock. The count has all
+  messages, so also the batches of the `Dispatcher`.
+
   LiveView runs no socket hook for the events of a `LiveComponent` (`phx-target`).
   A component needs its own limit.
 
@@ -42,6 +50,19 @@ defmodule MqttLensWeb.LiveLimits do
   @registry MqttLensWeb.LiveLimits.Registry
   @state_key :mqtt_lens_live_limits
   @window_ms 1_000
+
+  # The limit of the waiting messages of one LiveView. Not a config value.
+  #
+  # Range: a key that repeats sends about 30 events per second, so a normal user can
+  # have some tens of events that wait behind slow ones. 100 is above this.
+  #
+  # Memory, for a pod with a limit of 1 GiB: a waiting event keeps its WebSocket
+  # frame, at most 64 KiB (MqttLensWeb.Endpoint). 100 frames are 6.25 MiB, so
+  # 18.75 MiB for 3 sockets of one session and 25 MiB for the 4 sockets that
+  # `sockets_per_session` permits. More frames can arrive while one event runs. For
+  # this, the heap limit of `TopicsLive` (64 MiB, the binaries count) is the limit
+  # in bytes: 192 MiB for 3 sockets, 256 MiB for 4.
+  @max_waiting 100
 
   @defaults %{
     events_per_second: 20,
@@ -111,6 +132,8 @@ defmodule MqttLensWeb.LiveLimits do
 
   # An event within the limit continues, except on a socket over the socket limit.
   defp limit_event(socket, sub, limited?) do
+    if waiting_messages() > @max_waiting, do: stop(sub)
+
     now = now()
     window = window(socket.private[@state_key], now)
     window = %{window | count: window.count + 1}
@@ -121,6 +144,11 @@ defmodule MqttLensWeb.LiveLimits do
     else
       {:halt, LiveView.put_private(socket, @state_key, excess(window, now, sub))}
     end
+  end
+
+  defp waiting_messages do
+    {:message_queue_len, length} = Process.info(self(), :message_queue_len)
+    length
   end
 
   # `excess_since` is the time of the first excess of the windows in a row.
