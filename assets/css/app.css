@@ -33,6 +33,9 @@
 .topics-filter input { @apply w-full max-w-md rounded border border-zinc-300 px-2 py-1; }
 .topics-button { @apply cursor-pointer rounded border border-zinc-300 px-3 py-1 hover:bg-zinc-100; }
 .topics-button[aria-pressed="true"] { @apply border-zinc-800 bg-zinc-800 text-white; }
+.ingest-notices { @apply space-y-2; }
+.ingest-notices:not(:has([data-notice])) { @apply m-0; }
+.ingest-notices p { @apply rounded border border-amber-400 bg-amber-50 px-3 py-2 text-amber-900; }
 .topics-muted { @apply text-zinc-500; }
 .topics-error { @apply text-red-700; }
 .topics-columns { @apply grid items-start gap-4 md:grid-cols-[minmax(16rem,1fr)_2fr]; }

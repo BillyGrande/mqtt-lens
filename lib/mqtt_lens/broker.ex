@@ -20,6 +20,13 @@ defmodule MqttLens.Broker do
   No topic, payload or password goes into a log, into the state shown by `format_status/1`, or
   into a telemetry event.
 
+  ## Readable state
+
+  `status/0` gives the state of the `Broker` with the name `MqttLens.Broker`, and
+  `subscribe_status/0` gives each change of it. The state is in an ETS table that the `Broker`
+  owns, so a read sends no message to the `Broker`, and the state ends with the process.
+  A `Broker` with another name has no readable state.
+
   Spec: features/broker-ingest.md, architecture/supervision-tree.md ("Crash reports (T17)"),
   architecture/resource-safety.md ("Ingest byte bound", "Telemetry events").
   """
@@ -40,6 +47,9 @@ defmodule MqttLens.Broker do
   @stable_ms 60_000
   @connect_timeout_s 10
 
+  @status_table __MODULE__
+  @status_topic "broker_status"
+
   defstruct [
     :broker,
     :store,
@@ -48,6 +58,8 @@ defmodule MqttLens.Broker do
     :max_topic_bytes,
     :max_packet_bytes,
     :queue_max,
+    # True for the Broker whose state status/0 reads.
+    readable: false,
     client: nil,
     connection: :down,
     attempt: 0,
@@ -64,6 +76,30 @@ defmodule MqttLens.Broker do
     name = Keyword.get(opts, :name, __MODULE__)
     GenServer.start_link(__MODULE__, opts, name: name)
   end
+
+  @typedoc "The state of the connection, with no detail of the broker."
+  @type status :: :connected | :refused | :not_connected
+
+  @doc """
+  The state of the connection. It never waits for the `Broker`.
+
+    * `:connected`: the connection is up and the broker accepted one root or more.
+    * `:refused`: the broker refused all roots at the last subscribe.
+    * `:not_connected`: all other states, also with no `Broker` process.
+  """
+  @spec status() :: status()
+  def status do
+    case :ets.lookup(@status_table, :status) do
+      [{:status, status}] -> status
+      [] -> :not_connected
+    end
+  rescue
+    ArgumentError -> :not_connected
+  end
+
+  @doc "Subscribe the calling process to the `{:broker_status, status}` messages of the changes."
+  @spec subscribe_status() :: :ok | {:error, term()}
+  def subscribe_status, do: Phoenix.PubSub.subscribe(MqttLens.PubSub, @status_topic)
 
   @doc """
   The reconnect delay in ms for the retry `attempt` (0 is the first retry): a random integer
@@ -91,8 +127,14 @@ defmodule MqttLens.Broker do
       client_mod: Keyword.get(opts, :client, MqttLens.Broker.Client.Emqtt),
       max_topic_bytes: limits.max_topic_bytes,
       max_packet_bytes: limits.max_packet_bytes,
-      queue_max: limits.ingest_queue_max
+      queue_max: limits.ingest_queue_max,
+      readable: Keyword.get(opts, :name, __MODULE__) == __MODULE__
     }
+
+    if state.readable do
+      :ets.new(@status_table, [:named_table, :protected, read_concurrency: true])
+      :ets.insert(@status_table, {:status, :not_connected})
+    end
 
     {:ok, state, {:continue, :connect}}
   end
@@ -284,6 +326,7 @@ defmodule MqttLens.Broker do
     :telemetry.execute(@connection, %{count: 1}, %{state: :up})
     ref = make_ref()
     Process.send_after(self(), {:stable, ref}, @stable_ms)
+    set_status(state, :connected)
     %{state | connection: :up, stable_ref: ref}
   end
 
@@ -299,8 +342,27 @@ defmodule MqttLens.Broker do
       :telemetry.execute(@connection, %{count: 1}, %{state: :down})
     end
 
+    set_status(state, if(reason == :subscribe_denied, do: :refused, else: :not_connected))
     Process.send_after(self(), :reconnect, backoff(state.attempt))
     %{state | client: nil, connection: :down, stable_ref: nil, attempt: state.attempt + 1}
+  end
+
+  # The table has the new state before the message goes out. Only a change sends a message.
+  defp set_status(%{readable: true}, status) do
+    if status != status() do
+      :ets.insert(@status_table, {:status, status})
+      broadcast_status(status)
+    end
+  end
+
+  defp set_status(_state, _status), do: :ok
+
+  # A broadcast raises while PubSub restarts. The Broker must continue: the readers also read
+  # the state from time to time.
+  defp broadcast_status(status) do
+    Phoenix.PubSub.broadcast(MqttLens.PubSub, @status_topic, {:broker_status, status})
+  catch
+    _kind, _reason -> :ok
   end
 
   defp log_disconnected(reason, nil) do

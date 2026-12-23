@@ -16,6 +16,15 @@ defmodule MqttLensWeb.TopicsLive do
   build between the pages with the same view. The selected topic is only in the socket state, so no topic name
   goes into a URL. The message list is a stream of at most 200 entries with no payload.
 
+  ## Notices
+
+  The page shows a notice when the app is not connected to the broker, when the broker refused
+  the subscription, and when the Store has the maximum number of topics. A notice has a fixed
+  text with no value. A connected page gets the changes of `Broker.status/0`, and it also reads
+  the two states again in each `@notice_interval_ms`: a stopped `Broker` sends no message, and
+  the Store sends none. No read waits for a process, and a change builds no tree. Pause has no
+  effect on the notices.
+
   ## Live updates
 
     * Only a connected page subscribes to the Dispatcher. It also gets a heap limit.
@@ -42,6 +51,8 @@ defmodule MqttLensWeb.TopicsLive do
   import MqttLensWeb.TopicComponents
 
   alias MqttLens.Authz
+  alias MqttLens.Broker
+  alias MqttLens.Config.Limits
   alias MqttLens.Dispatcher
   alias MqttLens.Display
   alias MqttLens.Store
@@ -52,6 +63,7 @@ defmodule MqttLensWeb.TopicsLive do
   @max_expanded 50
   @max_messages 200
   @tree_interval_ms 1_000
+  @notice_interval_ms 2_000
   # architecture/resource-safety.md, "Process limits (T6, T8)".
   @max_heap_bytes 64 * 1024 * 1024
   # The display limit of one view (features/web-security.md, "cut rule").
@@ -71,6 +83,7 @@ defmodule MqttLensWeb.TopicsLive do
       |> assign(expanded: MapSet.new(), selected: nil, count: 0, detail: nil, view: "text")
       |> assign(paused: false, tree_timer: nil, tree_changed_at: nil)
       |> stream(:messages, [], limit: @max_messages)
+      |> assign_notices()
 
     max_age = if connected?(socket), do: 0, else: tree_interval_ms()
     socket = build_tree(socket, max_age)
@@ -114,6 +127,13 @@ defmodule MqttLensWeb.TopicsLive do
     {:noreply, socket |> assign(tree_timer: nil) |> build_tree(max_age)}
   end
 
+  def handle_info({:broker_status, _status}, socket), do: {:noreply, assign_notices(socket)}
+
+  def handle_info(:notice_tick, socket) do
+    schedule_notice_tick()
+    {:noreply, assign_notices(socket)}
+  end
+
   def handle_info(_message, socket), do: {:noreply, socket}
 
   defp start_live_updates do
@@ -126,6 +146,33 @@ defmodule MqttLensWeb.TopicsLive do
     })
 
     :ok = Dispatcher.subscribe()
+    :ok = Broker.subscribe_status()
+    schedule_notice_tick()
+  end
+
+  # --- notices ----------------------------------------------------------------
+
+  defp schedule_notice_tick, do: Process.send_after(self(), :notice_tick, @notice_interval_ms)
+
+  defp assign_notices(socket),
+    do: assign(socket, notices: connection_notices(Broker.status()) ++ limit_notices())
+
+  defp connection_notices(:connected), do: []
+
+  defp connection_notices(:refused),
+    do: [{"refused", "The MQTT broker refused the subscription. No topics come in."}]
+
+  defp connection_notices(:not_connected) do
+    text = "The app is not connected to the MQTT broker. The data on this page can be old."
+    [{"not-connected", text}]
+  end
+
+  defp limit_notices do
+    limits = Application.get_env(:mqtt_lens, :limits) || Limits.load!(%{})
+
+    if Store.stats().topics >= limits.max_topics,
+      do: [{"topic-limit", "The topic limit is reached. New topics do not show."}],
+      else: []
   end
 
   # --- live updates -----------------------------------------------------------
@@ -381,6 +428,9 @@ defmodule MqttLensWeb.TopicsLive do
           <button type="submit" class="topics-button">Log out</button>
         </.form>
       </header>
+      <div id="ingest-notices" class="ingest-notices" role="status">
+        <p :for={{name, text} <- @notices} data-notice={name}>{text}</p>
+      </div>
       <.filter_form filter={@filter} error={@filter_error} />
       <.pause_button paused={@paused} />
       <div class="topics-columns">
