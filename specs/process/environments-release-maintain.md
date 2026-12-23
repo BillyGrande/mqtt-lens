@@ -5,10 +5,10 @@ description: Agent autonomy per environment, rollback and maintain loop.
 status: draft
 tags: [process, release, maintain]
 generated:
-  by: claude-opus-5-6
-  at: 2026-12-23T17:29:27Z
+  by: claude-sonnet-5-6
+  at: 2026-12-23T18:45:00Z
 x-mqttlens-source: docs/DEVELOPMENT.md §9
-x-mqttlens-beads: [ml-40j.3]
+x-mqttlens-beads: [ml-40j.3, ml-40j.7]
 ---
 
 # Environments, release and maintain
@@ -16,10 +16,15 @@ x-mqttlens-beads: [ml-40j.3]
 | Environment | Agent autonomy |
 |---|---|
 | Local (Docker Compose: EMQX 6.2.2 + Keycloak) | Free: agents start, stop and reset it. |
-| kind cluster, local or in CI (planned, ml-627.3) | Free, but only with its own kubeconfig file. Agents never read or change the default kubeconfig. |
+| kind cluster, local or in CI (planned, ml-627.3, not built) | Free, but only with its own kubeconfig file. Agents never read or change the default kubeconfig. |
 | CI | Agents read results. Changes only through PRs. |
 | Release (GHCR image and chart) | **Owner only (H5).** The owner makes and pushes the tag. The workflow publishes and signs. Agents prepare the changelog and a release PR. |
-| Deployment (a real cluster) | **Owner only.** The owner deploys the published chart with the values of the deployment repo. Agents never run a command on a real cluster. |
+| Deployment (a real cluster) | **Owner.** The owner deploys the published chart with the values of the deployment repo. Agents run a command on a real cluster only on a direct instruction of the owner (see below). Role agents never. |
+
+**Owner instruction 2026-12-23:** the owner told the main session to install the app on the
+cluster that the owner named. The owner still makes the tag. A public route before the M8
+security review is permitted for this deployment, so the public app has no security review yet
+([deployment](/architecture/deployment.md), "Owner decisions of 2026-12-23").
 
 ## This repo and the deployment repo
 
@@ -38,7 +43,8 @@ The full split is in [decision 0015](/decisions/0015-deployment-method.md), "Who
    ([supply chain](/architecture/supply-chain.md), "Publish workflow"). The owner looks at the
    result.
 6. **The owner deploys** ([deployment](/architecture/deployment.md), "First deployment (owner
-   steps)"). A release does not start a deployment.
+   steps)"), or the main session on a direct instruction of the owner. A release does not start
+   a deployment.
 
 Each version is published only one time. Correct a bad version with a new version.
 
@@ -46,7 +52,7 @@ Each version is published only one time. Correct a bad version with a new versio
 
 - **Rollback is the most rehearsed path:** immutable versioned images, the deployment pins a
   digest, rollback = point the deployment to the previous digest. Test it before the first public route.
-  The owner does the rollback. The steps are in [deployment](/architecture/deployment.md),
+  The owner does the rollback, or orders it. The steps are in [deployment](/architecture/deployment.md),
   "Rollback by digest".
 - **Maintain (after the first deployment):** the app exports metrics ([observability](/architecture/observability.md)). Later, a
   `bands.yaml` with one metric first (for example login failures or 5xx rate), rolling baseline:

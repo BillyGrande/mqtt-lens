@@ -5,10 +5,10 @@ description: Pod and release security, network policy, configuration and secrets
 status: draft
 tags: [deployment, kubernetes, security]
 generated:
-  by: claude-opus-5-6
-  at: 2026-12-23T17:29:27Z
+  by: claude-sonnet-5-6
+  at: 2026-12-23T18:45:00Z
 x-mqttlens-source: docs/DESIGN.md §8
-x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12, ml-muf, ml-afc.11, ml-40j.3, ml-40j.2, ml-627.2, ml-627.3]
+x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12, ml-muf, ml-afc.11, ml-40j.3, ml-40j.2, ml-627.2, ml-627.3, ml-40j.7]
 ---
 
 # Kubernetes
@@ -42,7 +42,8 @@ x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-m
 - No IP allow-list (decision [D2](/decisions/0005-no-ip-allow-list.md)): the app is public from the first deployment. A Traefik
   rate-limit middleware is still recommended in front of `/auth/*`.
 - Because there is no allow-list, the security review ([MVP plan](/architecture/mvp-plan.md) step 7) is a hard gate before
-  the first public route exists.
+  the first public route exists. There is one owner exception, for the first deployment
+  ([owner decisions of 2026-12-23](#owner-decisions-of-2026-12-23-first-deployment)).
 
 ## Reverse proxy contract
 
@@ -61,7 +62,8 @@ proxy that obeys all rules in this section. Traefik is only the reference deploy
 | P7 | Recommended, not required: a rate limit in the proxy in front of `/auth/*`. | An extra layer. The app limit per client IP is the control (T2, [no IP allow-list](/decisions/0005-no-ip-allow-list.md)). |
 
 The security review ([MVP plan](/architecture/mvp-plan.md) step 7) checks P1 to P6 on the
-deployment before the first public route exists.
+deployment before the first public route exists. With the owner exception of 2026-12-23, the
+public route of the first deployment exists before this check.
 
 ## Configuration and secrets
 
@@ -106,8 +108,8 @@ deployment before the first public route exists.
 
 This is the contract between the publish workflow (ml-40j.2), the chart (ml-627.2) and the kind
 test (ml-627.3). The method and its reasons are in
-[decision 0015](/decisions/0015-deployment-method.md). It is a plan: the as-built notes come
-after the merge of each task.
+[decision 0015](/decisions/0015-deployment-method.md). The publish workflow and the chart are
+built ([chart as built](#chart-as-built-ml-6272-pr-133)). The kind test is not built.
 
 | Item | Value |
 |---|---|
@@ -127,15 +129,93 @@ after the merge of each task.
 | `httpRoute.enabled` | `false` | No public route by default. |
 | `ingress.enabled` | `false` | No public route by default. |
 
-The README of the chart gives the names of the other values: proxy namespace, monitoring
-namespace, and the egress to the broker and the OIDC provider.
-
 The default `false` is not a control, because a user can set `true`. The gate for a public route
 is the M8 security review. No tool enforces this gate: the owner obeys it.
 
+## Chart as built (ml-627.2, PR #133)
+
+The chart is in `deploy/helm/mqtt-lens`. Its README gives the install steps.
+
+### Other values
+
+| Value | Default | Rule |
+|---|---|---|
+| `imagePullSecrets` | `[]` | A list of `{name}`, for a private package. |
+| `resources` | requests `100m` and `512Mi`, limits `1` CPU and `1Gi` | The memory limit must agree with `limits.byte_budget` in `config`. |
+| `nodeSelector`, `tolerations` | empty | Optional. |
+| `networkPolicy.enabled` | `true` | With `false`, `NOTES.txt` gives a warning. |
+| `networkPolicy.proxyNamespace` | `""`, required when enabled | The only namespace that can connect to port 4000. |
+| `networkPolicy.monitoringNamespace` | `""`, required when enabled | The only namespace that can connect to port 9090. |
+| `networkPolicy.egress.broker`, `networkPolicy.egress.oidc` | `[]`, each required when enabled | A list of `{to, ports}`. `to` has NetworkPolicy peers (`namespaceSelector`, `podSelector`, `ipBlock`). `ports` has TCP ports. |
+| `httpRoute.host`, `httpRoute.parentRefs` | empty, both required when `httpRoute.enabled` | A parent has `name`, and optionally `namespace`, `sectionName` and `port`. |
+| `ingress.host` | `""`, required when `ingress.enabled` | |
+| `ingress.className`, `ingress.annotations`, `ingress.tlsSecretName` | empty | Optional. |
+
+`values.schema.json` refuses an unknown key and a wrong type. The render fails with a message
+if `existingSecret`, `config` or a required network value is missing.
+
+### Objects and choices
+
+- **Deployment:** `replicas: 1` is fixed in the template and is not a value. The strategy is
+  `Recreate`, so two pods never run at the same time: the sessions are in memory.
+- **Pod:** UID, GID and `fsGroup` 65532, seccomp `RuntimeDefault`, no service account token,
+  `enableServiceLinks: false`, read-only root filesystem, no privilege, all capabilities dropped.
+- **Writable path:** an `emptyDir` of 64 MiB at `/app/tmp`, and `RELEASE_TMP=/app/tmp`. The
+  release writes a copy of `sys.config` there at each start. There is no `emptyDir` at `/tmp`.
+- **Environment:** `PHX_SERVER=true`.
+- **Probes** on port 9090: startup and liveness use `/healthz`, readiness uses `/readyz`.
+  `/readyz` fails while the broker is down, so only readiness uses it.
+- **Config:** the ConfigMap key is `mqtt-lens.toml`. The pod template has a checksum of `config`,
+  so a change of `config` restarts the pod. A change of the Secret does not.
+- **Services:** port 4000 has a Service. Port 9090 has a second Service with the suffix
+  `-metrics`. Thus a public route cannot reach port 9090.
+- **NetworkPolicy:** ingress as in the value table. Egress: DNS (UDP and TCP port 53) **only to
+  pods in the namespace `kube-system`**, then the `broker` and `oidc` rules.
+- **HTTPRoute:** one rule, path prefix `/`, to port 4000. It sets `timeouts.request: 0s` (no
+  request timeout), so that the timeout does not close the WebSocket.
+- **Ingress:** path `/` to port 4000. An Ingress has no timeout field. The owner sets the timeout
+  of the controller in `ingress.annotations` (rule P5).
+- The chart makes no Secret and no namespace.
+
+### Checks
+
+- `test/scripts/helm_chart_test.exs` is part of `make check`.
+- `make chart` (`scripts/ci/chart.sh`) runs `helm lint --strict`, `helm template` and
+  `kubeconform` for the three examples in `ci/` (default, HTTPRoute, Ingress). The `kubeconform`
+  version and SHA-256, and the schema commits, are fixed. The schemas are for Kubernetes 1.33.0.
+- `.github/workflows/chart.yml` runs `make chart` for each pull request and each push to `main`,
+  with `contents: read` and no secrets.
+- No check installs the chart on a cluster. The kind test (ml-627.3) does this.
+
+## Owner decisions of 2026-12-23 (first deployment)
+
+The owner made these decisions on 2026-12-23. The specs do not name the cluster, the realm or a
+host.
+
+1. The owner named the target cluster of the first deployment.
+2. The broker of that cluster must not change. The app connects as an anonymous subscriber
+   (`anonymous = true`, [decision 0014](/decisions/0014-anonymous-broker-opt-in.md)).
+3. **Owner exception:** a public route is permitted before the M8 security review, for this
+   deployment. This is an exception to the M8 gate (epic ml-627) and to
+   [decision 0005](/decisions/0005-no-ip-allow-list.md).
+4. The app can read all topics.
+5. The owner selected the login realm.
+6. The owner told the main session to install the app on the named cluster. This is an exception
+   to the rule that only the owner does the deployment steps. The owner still makes the tag.
+
+**Risk:** the public app has no security review yet. It reads all topics of the broker, and an
+anonymous broker access has no subscribe-only control (T19). An error in the login or in the
+authorization can show all topics to a person on the internet.
+
+The M8 security review still comes. M8 stays open. The exception is not a general rule: it does
+not apply to another deployment or another cluster.
+
 ## First deployment (owner steps)
 
-Only the owner does these steps. An agent never does them. The namespace `mqtt-lens`, the file
+The owner does these steps. An agent does not do them, except on a direct instruction of the
+owner. On 2026-12-23 the owner told the main session to install the app on the cluster that the
+owner named ([owner decisions](#owner-decisions-of-2026-12-23-first-deployment)). A role agent
+never does them. An agent never makes the tag. The namespace `mqtt-lens`, the file
 `values.yaml` and the version `0.1.0` are examples.
 
 **Name the cluster in each command.** The default context of a machine can be a different
@@ -200,12 +280,14 @@ the correct cluster.
    If the cluster has the Gateway API, also look at `httproute`.
 10. **Test the rollback** ([rollback by digest](#rollback-by-digest)). This needs a second
     published version.
-11. **Only after the M8 security review passes:** make the public route. Obey the
+11. **Only after the M8 security review passes** (or, for the first deployment, with the owner
+    exception of 2026-12-23): make the public route. Obey the
     [reverse proxy contract](#reverse-proxy-contract), and put the addresses of the proxy pods in
     `trusted_proxies`. Set `httpRoute.enabled` or `ingress.enabled` to `true`. Then do steps 8
     and 9 again. Now the route is there. Test the login, the topic tree and the live updates.
 
-It is an open question if steps 1 to 10 are permitted before M8 (concern 4).
+For the first deployment, the owner exception permits steps 1 to 11 before M8. For each other
+deployment, it is an open question if steps 1 to 10 are permitted before M8 (concern 4).
 
 **Upgrade:** do steps 6 to 9 with the new version. If only the Secret changes, Helm finds no
 change, and the pod does not read the new values. Then restart the pod by hand
@@ -257,7 +339,9 @@ Limits:
 3. **WebSocket over HTTP/2 (RFC 8441).** P2 asks for HTTP/1.1 to port 4000. This spec does
    not say if Bandit accepts an extended CONNECT on HTTP/2. A proxy that can send only HTTP/2
    to the backend is out of scope until a test shows that it works.
-4. **Private install before M8 (owner decision necessary).** A private install has no HTTPRoute
+4. **Private install before M8.** For the first deployment, the owner exception of 2026-12-23
+   permits a public route before M8, so this question is closed for that deployment. It stays
+   open for each other deployment. A private install has no HTTPRoute
    and no Ingress. The M8 gate is for a public route, so its text does not refuse a private
    install. But [decision 0005](/decisions/0005-no-ip-allow-list.md) says that the app is public
    from the first deployment, so it does not plan one. Options:
@@ -275,18 +359,27 @@ Limits:
      wrong setting makes the app public.
 
    The architect proposes B, with a broker user and an OIDC client that are only for this
-   install. Until the owner decides, option A applies.
+   install. Until the owner decides, option A applies (not to the first deployment).
 5. **Check of P1 to P6 before the route.** This page says that the security review checks P1 to
    P6 on the deployment before the first public route exists. The check needs a proxy with a
    route. With option A or B of concern 4 there is no such route. Open: does the review check P1
-   to P6 on a kind cluster, or on a private route (option C)?
+   to P6 on a kind cluster, or on a private route (option C)? For the first deployment, the
+   route exists before the review (owner exception of 2026-12-23). The M8 rollback rehearsal is
+   also not done before the route, if the owner does not do it in step 10.
 6. **Visibility of the GHCR packages.** A new package can be private after the first publish. The
-   owner makes it public by hand, or the cluster uses a pull secret. The contract has no chart
-   value for a pull secret. Proposal: public packages, because the repo is public. The owner
+   owner makes it public by hand, or the cluster uses a pull secret (chart value
+   `imagePullSecrets`). Proposal: public packages, because the repo is public. The owner
    reads the GitHub documentation first, because the change is possibly not reversible.
 7. **Which cluster.** The specs do not name the cluster, and they must not. The default context
    of a development machine can be a cluster that has no relation to this project. The owner
-   selects the cluster and its kubeconfig file before step 1.
+   selects the cluster and its kubeconfig file before step 1. For the first deployment the owner
+   named it on 2026-12-23.
+8. **DNS egress.** The chart permits DNS only to pods in `kube-system`. A cluster with a
+   node-local DNS cache, or with its DNS in another namespace, can block the DNS queries. No test
+   covers this. The chart has no value for a different DNS peer.
+9. **README and `port-forward`.** The chart README says to try the app with
+   `kubectl port-forward` before the review. A login does not work with `port-forward` alone
+   (concern 4, option B). ml-627.3 has this sentence in its Files list.
 
 # Citations
 

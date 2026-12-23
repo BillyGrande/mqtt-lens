@@ -5,10 +5,10 @@ description: Frozen MVP scope, the freeze rule, and the ordered build steps, wit
 status: draft
 tags: [plan, mvp]
 generated:
-  by: claude-opus-5-5
-  at: 2026-12-09T10:50:24Z
+  by: claude-sonnet-5-6
+  at: 2026-12-23T18:45:00Z
 x-mqttlens-source: docs/DESIGN.md §13
-x-mqttlens-beads: [ml-6rc.1, ml-gc6]
+x-mqttlens-beads: [ml-6rc.1, ml-gc6, ml-40j.7]
 ---
 
 # Frozen MVP scope (owner decision 2026-12-09)
@@ -28,8 +28,12 @@ Feature milestones in the MVP:
 | M5 | Broker ingest, `Store`, `Dispatcher`, limits. |
 | M6 | `TopicsLive`: topic tree, topic detail, message count, last message, live updates, payload views (text, JSON, hex). **No topic history view.** |
 
-Delivery steps M7 (image, manifests, NetworkPolicies), M8 (security review) and M9 (first
+Delivery steps M7 (image, Helm chart, NetworkPolicies), M8 (security review) and M9 (first
 deployment) stay in the MVP with no change. M8 stays the hard gate before the first public route.
+
+Owner exception 2026-12-23: for the first deployment, a public route is permitted before M8. The
+public app then has no security review yet. The M8 review still comes
+([deployment](/architecture/deployment.md), "Owner decisions of 2026-12-23").
 
 Not in the MVP (after the MVP):
 
@@ -58,8 +62,9 @@ Review findings P2, P3 and nit, and items about spec wording, go to M10. They do
    (EMQX) in Docker.
 5. `TopicsLive`: tree, topic detail, live updates, payload views + LiveView and XSS tests.
    No topic history view in the MVP (see "Frozen MVP scope").
-6. Image (amd64 + arm64), manifests, NetworkPolicies.
+6. Image (amd64 + arm64), Helm chart, NetworkPolicies.
 7. Security review (Opus reviewer agent + human sign-off). **Hard gate: no public route before it passes.**
+   One owner exception: the first deployment (2026-12-23).
 8. First deployment (public, OIDC login only).
 
 Milestones: step 1 is M2, step 2 is M3, step 3 is M4, step 4 is M5, step 5 is M6, step 6 is M7,
@@ -79,7 +84,7 @@ M8 and M9" is not valid now. The table and the rules below stay for the beta rel
 | M4 | OIDC login, sessions, socket lifetime. OIDC stays in the beta. |
 | M5 | Broker ingest, `Store`, `Dispatcher`, limits. |
 | M6 | `TopicsLive`: tree, topic detail, live updates, payload views. No topic history view. |
-| M7-lite | After the MVP. Container image and a Docker Compose file with EMQX and a demo Keycloak realm. No Kubernetes manifests, no NetworkPolicies. |
+| M7-lite | After the MVP. Container image and a Docker Compose file with EMQX and a demo Keycloak realm. No Helm chart, no NetworkPolicies. |
 
 Rules for the beta:
 
@@ -94,14 +99,14 @@ Rules for the beta:
 - Review findings P2, P3 and nit go to M10. They do not block the beta.
 - The owner makes the tag (H5).
 - The beta is not a public deployment. Step 7 stays the hard gate before the first public route
-  (M9).
+  (M9), with the one owner exception of 2026-12-23.
 
 ## Concerns
 
 1. **Beta without security review.** The beta does not pass M8. A user can still put the beta on
    the public internet. Proposal: the BETA notice says that the beta has no security review and
    must not be exposed to the internet. Owner decision is necessary.
-2. **M7-lite and M7.** Changed 2026-12-09: the full M7 (manifests, NetworkPolicies) is in the MVP
+2. **M7-lite and M7.** Changed 2026-12-09: the full M7 (Helm chart, NetworkPolicies) is in the MVP
    and comes before M8. M7-lite comes after the MVP.
 3. **Order of the beta and M8.** Open question for the owner. With M7-lite after the MVP, the
    beta comes after M8. The beta then has a security review, but the review did not examine the
