@@ -4,12 +4,13 @@ defmodule MqttLensWeb.TopicComponents do
   tree, the topic detail and the message list.
 
   Topic names and levels are shown through `MqttLens.Display.sanitize/1`, and HEEx
-  escapes all text. The path as it is stored is only in the attributes that send it
-  back to the server.
+  escapes all text. The path is only in the attributes that send it back to the server,
+  in the form of `MqttLensWeb.TopicTree.to_attribute/1`.
   """
   use Phoenix.Component
 
   alias MqttLens.Display
+  alias MqttLensWeb.TopicTree
 
   attr :filter, :string, required: true
   attr :error, :boolean, required: true
@@ -65,7 +66,7 @@ defmodule MqttLensWeb.TopicComponents do
             type="button"
             class="tree-topic text-left break-all"
             phx-click="select_topic"
-            phx-value-topic={message.topic}
+            phx-value-topic={TopicTree.to_attribute(message.topic)}
           >
             <span data-message-topic>{Display.sanitize(message.topic)}</span>
           </button>
@@ -98,14 +99,14 @@ defmodule MqttLensWeb.TopicComponents do
   defp branch(assigns) do
     ~H"""
     <ul>
-      <li :for={node <- @branch.nodes} data-tree-node={node.node}>
+      <li :for={node <- @branch.nodes} data-tree-node={TopicTree.to_attribute(node.node)}>
         <div class="tree-row">
           <button
             :if={node.expandable?}
             type="button"
             class="tree-toggle"
             phx-click="expand_node"
-            phx-value-node={node.node}
+            phx-value-node={TopicTree.to_attribute(node.node)}
             aria-expanded={to_string(MapSet.member?(@expanded, node.node))}
             aria-label="Open or close"
           >
@@ -117,7 +118,7 @@ defmodule MqttLensWeb.TopicComponents do
             type="button"
             class="tree-topic"
             phx-click="select_topic"
-            phx-value-topic={node.node}
+            phx-value-topic={TopicTree.to_attribute(node.node)}
           >
             <.level level={node.level} />
           </button>

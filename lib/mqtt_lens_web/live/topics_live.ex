@@ -198,8 +198,9 @@ defmodule MqttLensWeb.TopicsLive do
 
   # --- events -----------------------------------------------------------------
 
-  defp run(:expand_node, %{"node" => node}, socket) do
+  defp run(:expand_node, %{"node" => value}, socket) do
     %{expanded: expanded, tree: tree} = socket.assigns
+    node = TopicTree.from_attribute(value)
 
     cond do
       MapSet.member?(expanded, node) ->
@@ -213,7 +214,8 @@ defmodule MqttLensWeb.TopicsLive do
     end
   end
 
-  defp run(:select_topic, %{"topic" => topic}, socket), do: load_topic(socket, topic)
+  defp run(:select_topic, %{"topic" => value}, socket),
+    do: load_topic(socket, TopicTree.from_attribute(value))
 
   defp run(:set_view, %{"view" => view}, socket),
     do: socket |> assign(view: view) |> build_detail()
