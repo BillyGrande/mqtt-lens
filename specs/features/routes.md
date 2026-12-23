@@ -6,9 +6,9 @@ status: draft
 tags: [routes, liveview]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T13:15:00Z
+  at: 2026-12-23T15:13:00Z
 x-mqttlens-source: docs/DESIGN.md §4.4
-x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml-afc.11, ml-dek.3, ml-dek.4]
+x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml-afc.11, ml-dek.3, ml-dek.4, ml-ljf]
 ---
 
 # Routes and LiveViews
@@ -48,6 +48,17 @@ Tree:
 - At most 50 nodes are open. `expand_node` works only for a node that is on the page and has
   children. An `expand_node` above the limit is ignored.
 - A second `expand_node` of an open node closes it and the nodes below it.
+
+Path attributes (ml-ljf, PR #126; owner decision 2026-12-23):
+
+- `data-tree-node`, `phx-value-node` and `phx-value-topic` (tree and message list) hold the
+  topic path with each CR as `+` (`MqttLensWeb.TopicTree.to_attribute/1`). An HTML parser
+  changes a CR in an attribute to LF, so a raw CR does not come back to the server.
+- `select_topic` and `expand_node` change each `+` back to CR
+  (`MqttLensWeb.TopicTree.from_attribute/1`) before the access check and the `Store` read.
+- This is not ambiguous: a topic name of a PUBLISH has no `+`, the ingest drops such a name,
+  and `Authz.visible?/2` is false for it.
+- `set_filter` does not change its value. There `+` is a wildcard.
 
 View filter:
 

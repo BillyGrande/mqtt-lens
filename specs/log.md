@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- As-built update after PR #123, #126, #127 and #128. Code did not change. [Tests](/architecture/testing.md): "Browser test" as built (ml-dek.8) and the new section "XSS corpus and event tests" (ml-dek.7). [Supply chain](/architecture/supply-chain.md): what `e2e.sh --check-rules` checks and what `e2e_rules_test.exs` checks (the script does not check `--ignore-scripts` or the Chromium argument itself); concern 2 (Node 26.15.1) has no owner confirmation. [Routes](/features/routes.md): CR as `+` in the path attributes (ml-ljf). [Observability](/architecture/observability.md): allow-list of a stack frame (ml-rs6), new concerns 2 (ml-e68) and 3 (ml-irg). `status` did not change.
 - As-built update for the merged M4 and M6 work (ml-afc.10 and the tasks below). Code did not change.
   - ml-afc.8 (PR #114) and ml-afc.9 (PR #111): [OIDC login](/features/oidc-login.md) has the as-built userinfo call and logout. [Routes](/features/routes.md) has the logout statuses.
   - ml-afc.10 (PR #118): [Tests](/architecture/testing.md) "Coverage gate" lists all 14 gated modules. [OIDC login](/features/oidc-login.md) names the test realm user with no group.

@@ -6,9 +6,9 @@ status: draft
 tags: [testing]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T13:15:00Z
+  at: 2026-12-23T15:13:00Z
 x-mqttlens-source: docs/DESIGN.md §11
-x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9]
+x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9, ml-dek.7]
 ---
 
 # Tests
@@ -59,6 +59,76 @@ stage 1b.
 - It runs in a separate CI job, not in `make check`. The job gets no secrets
   ([supply chain](/architecture/supply-chain.md), "Browser test dependencies").
 - The Node files are in `e2e/` only. The app and the release do not use them.
+
+### As built (ml-dek.8, PR #128)
+
+Files and run:
+
+- `make e2e` runs `scripts/ci/e2e.sh`. The script first checks the rules of
+  [supply chain](/architecture/supply-chain.md), "Browser test dependencies". Then it starts
+  `deploy/docker-compose.yml`, builds the app and the assets, installs the Node packages and
+  Chromium, and runs the test. At the end it removes the containers and their volumes. After a
+  failure it shows the container logs first.
+- The test is `e2e/tests/topics_xss.spec.ts` (Playwright 1.66.1, one worker, no retries).
+- `e2e/stack.exs` starts the app on `http://localhost:4000` with the test config loaders, the
+  files of the Keycloak integration tests (fake values only) and the real broker. It publishes
+  the corpus on request. The corpus and the expected views come from
+  `test/support/mqtt_lens_web/xss_corpus.ex`. There is no second list.
+- The workflow `.github/workflows/e2e.yml` runs `make e2e` for each pull request and each push
+  to `main`.
+
+What the test does:
+
+- It logs in as `dev-user`: the "Log in" button of the login page, then the Keycloak form.
+- It publishes all items to the open page. Each hostile topic name is under `telemetry/dev/`
+  and has the payload of the same corpus string. Each other payload has its own topic under
+  `events/dev/`.
+- For each item it opens the tree and clicks the topic. It finds the button by
+  `phx-value-topic`, with the value of `MqttLensWeb.TopicTree.to_attribute/1` that
+  `e2e/stack.exs` gives. It checks the detail topic, the message count, and the JSON, hex and
+  text views. Then it publishes the item again and checks the count, the first entry of the
+  message list and the text view.
+- A missing tree button, a missing view or a wrong text makes the test fail.
+
+The signs of a failure:
+
+- An init script replaces `alert`, `confirm` and `prompt`. A call sets the marker.
+- A dialog, a page error, a console error, a console line with "content security policy" or a
+  `securitypolicyviolation` event.
+- An element `script` without `src`, `iframe`, `object`, `embed`, `img`, `svg`, a link with a
+  `javascript:` URL, or an `on*` attribute.
+
+The test does not click a topic in the message list. It does not publish the invalid topic
+names of the corpus.
+
+## XSS corpus and event tests (as built, ml-dek.7, PR #123)
+
+These are LiveView tests in `make check`.
+
+- The corpus is `MqttLensWeb.XssCorpus` (`test/support/mqtt_lens_web/xss_corpus.ex`). It has
+  hostile topic names, invalid topic names and hostile payloads (also JSON, invalid UTF-8 and
+  payloads or views above 64 KiB). The expected texts are written by hand from the
+  [escape rule](/features/web-security.md). They do not come from `MqttLens.Display`.
+- `test/mqtt_lens_web/live/topics_live_xss_test.exs` sends each item through the tree, the
+  detail topic, the text, JSON and hex views and the message list: in the static render, the
+  connected render and after `Dispatcher` batches. A harmless twin goes through the same steps.
+  The elements and the attribute names must be the same as for the twin. No element has an
+  `on*` attribute. No attribute has `javascript:`, `<`, `>` or a control or bidi character. No
+  text has a raw control, bidi or zero-width character.
+- One exception: `data-tree-node`, `phx-value-node` and `phx-value-topic` hold the topic path
+  (with each CR as `+`, [routes](/features/routes.md)). In these three attributes the test
+  permits only the exact path of the item.
+- The JSON view shows C0 characters of a JSON string as JSON escapes (for example `\u001B`),
+  not as `⟨U+001B⟩`.
+- `test/mqtt_lens_web/live/topics_live_authz_test.exs` sends each of the six events with a
+  forbidden topic or filter, and forged, unknown and long parameters, also as raw frames. It
+  checks that a forged event changes nothing, logs `authz_denied` and does not stop the
+  LiveView process. It also checks that a new filter removes hidden entries from the message
+  list.
+- The tests do not send event names that start with `lv:`. LiveView handles these before
+  `handle_event/3`.
+- Open point (ml-46y): the payload tests of `topics_live_xss_test.exs` can fail at random in
+  the step `:early_list`. The cause is not proved.
 
 ## Coverage gate (as built, ml-1qx.2, ml-dek.1, ml-afc.10, ml-dek.9)
 
