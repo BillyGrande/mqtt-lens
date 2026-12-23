@@ -11,6 +11,10 @@ defmodule MqttLens.Image.DockerTest do
   #
   # Real image: build from Dockerfile, run with --read-only and a tmpfs /tmp, and
   # GET http://127.0.0.1:<mapped port>/healthz on the ops port 9090 gives 200 "ok".
+  #
+  # Very high open-file limit (ml-4by): the BEAM sizes its port table from the limit.
+  # With 1 GiB of memory and nofile 1073741816 the release must still start (without the
+  # fix: exit 137, OOMKilled). The default ERL_MAX_PORTS is 65536; a value of the user wins.
   use ExUnit.Case, async: false
 
   @moduletag :docker
@@ -20,6 +24,14 @@ defmodule MqttLens.Image.DockerTest do
   @check Path.join(@root, "scripts/ci/image-check.sh")
   @fixtures Path.join(@root, "test/support/image")
   @base "alpine:3.20"
+
+  # The limits of the failure: 1 GiB as in the chart, and the nofile limit of the report.
+  @high_nofile [
+    "--memory=1g",
+    "--memory-swap=1g",
+    "--ulimit",
+    "nofile=1073741816:1073741816"
+  ]
 
   defp docker(args), do: System.cmd("docker", args, stderr_to_stdout: true)
 
@@ -140,6 +152,113 @@ defmodule MqttLens.Image.DockerTest do
       {running, 0} = docker(["inspect", "-f", "{{.State.Running}}", name])
       assert String.trim(running) == "true"
     end
+  end
+
+  describe "very high open-file limit with 1 GiB of memory (ml-4by)" do
+    test "the server starts, is not OOMKilled, and answers /healthz" do
+      tag = build_image()
+      name = "mlimg-nofile-#{System.unique_integer([:positive])}"
+      on_exit(fn -> docker(["rm", "-f", name]) end)
+
+      args =
+        ["run", "-d", "--name", name, "--read-only", "--tmpfs", "/tmp"] ++
+          @high_nofile ++
+          [
+            "-v",
+            "#{@fixtures}/mqtt-lens.toml:/etc/mqtt-lens/mqtt-lens.toml:ro",
+            "-v",
+            "#{@fixtures}/secrets:/run/secrets/mqtt-lens:ro",
+            "-e",
+            "PHX_SERVER=true",
+            "-p",
+            "127.0.0.1::9090",
+            tag
+          ]
+
+      {out, rc} = docker(args)
+      assert rc == 0, "docker run failed:\n#{out}"
+
+      healthy = wait_health_while_running(name, 60)
+
+      {state, 0} =
+        docker([
+          "inspect",
+          "-f",
+          "running={{.State.Running}} oom={{.State.OOMKilled}} exit={{.State.ExitCode}}",
+          name
+        ])
+
+      assert healthy and String.trim(state) == "running=true oom=false exit=0",
+             "healthy=#{healthy} #{String.trim(state)}; logs:\n" <>
+               elem(docker(["logs", name]), 0)
+    end
+
+    test "the port table has the default of 65536 ports" do
+      tag = build_image()
+      assert port_limit(tag, []) == {"65536", 0}
+    end
+
+    test "a value of the user for ERL_MAX_PORTS wins" do
+      tag = build_image()
+      assert port_limit(tag, ["-e", "ERL_MAX_PORTS=4096"]) == {"4096", 0}
+    end
+  end
+
+  defp build_image do
+    tag = "mqtt-lens-test:#{System.unique_integer([:positive])}"
+    {out, rc} = docker(["build", "-t", tag, @root])
+    assert rc == 0, "docker build failed:\n#{out}"
+    on_exit(fn -> docker(["rmi", "-f", tag]) end)
+    tag
+  end
+
+  # The port limit of the VM in the image, as {last output line, exit status}.
+  defp port_limit(tag, extra) do
+    name = "mlimg-ports-#{System.unique_integer([:positive])}"
+    on_exit(fn -> docker(["rm", "-f", name]) end)
+
+    args =
+      ["run", "--rm", "--name", name] ++
+        @high_nofile ++
+        extra ++
+        [
+          # eval loads runtime.exs, so it needs the config file and the secrets.
+          "-v",
+          "#{@fixtures}/mqtt-lens.toml:/etc/mqtt-lens/mqtt-lens.toml:ro",
+          "-v",
+          "#{@fixtures}/secrets:/run/secrets/mqtt-lens:ro",
+          "--entrypoint",
+          "/app/bin/mqtt_lens",
+          tag,
+          "eval",
+          "IO.puts(:erlang.system_info(:port_limit))"
+        ]
+
+    {out, rc} = docker(args)
+    {out |> String.trim() |> String.split("\n") |> List.last(), rc}
+  end
+
+  # As wait_health/2, but stops as soon as the container has exited.
+  defp wait_health_while_running(_name, 0), do: false
+
+  defp wait_health_while_running(name, n) do
+    {running, 0} = docker(["inspect", "-f", "{{.State.Running}}", name])
+
+    cond do
+      String.trim(running) != "true" ->
+        false
+
+      wait_health(published_port(name), 1) ->
+        true
+
+      true ->
+        wait_health_while_running(name, n - 1)
+    end
+  end
+
+  defp published_port(name) do
+    {out, _} = docker(["port", name, "9090/tcp"])
+    out |> String.trim() |> String.split("\n") |> hd() |> String.split(":") |> List.last()
   end
 
   defp wait_health(_port, 0), do: false
