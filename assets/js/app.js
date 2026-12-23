@@ -36,6 +36,47 @@ topbar.config({barColors: {0: "#29d"}, shadowColor: "rgba(0, 0, 0, .3)"})
 window.addEventListener("phx:page-loading-start", _info => topbar.show(300))
 window.addEventListener("phx:page-loading-stop", _info => topbar.hide())
 
+// The server refuses the WebSocket of a page with no valid session, and the
+// browser does not show the status of this refusal to the page. So after a
+// failed socket, ask the server over HTTP. Only a redirect to /login ends the
+// session: a server that does not answer, or answers with an error, changes
+// nothing, and the socket keeps trying.
+const socket = liveSocket.getSocket()
+// Failed tries after which a page with a valid session loads again one time. Its
+// CSRF token can be old (a new login in an other tab).
+const failuresBeforeReload = 10
+const reloadedKey = "mqtt-lens:socket-reload"
+let failures = 0
+let checking = false
+
+async function checkSession() {
+  if (checking) return
+  checking = true
+  try {
+    const response = await fetch("/", {method: "HEAD", cache: "no-store", credentials: "same-origin"})
+    if (response.redirected && new URL(response.url).pathname === "/login") {
+      liveSocket.disconnect()
+      window.location.assign("/login")
+    } else if (response.ok && failures >= failuresBeforeReload && !sessionStorage.getItem(reloadedKey)) {
+      sessionStorage.setItem(reloadedKey, "1")
+      window.location.reload()
+    }
+  } catch (_error) {
+    // No network or no server.
+  } finally {
+    checking = false
+  }
+}
+
+socket.onOpen(() => {
+  failures = 0
+  sessionStorage.removeItem(reloadedKey)
+})
+socket.onError(() => {
+  failures += 1
+  checkSession()
+})
+
 // connect if there are any LiveViews on the page
 liveSocket.connect()
 

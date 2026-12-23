@@ -14,6 +14,21 @@ config :mqtt_lens,
 config :mqtt_lens, MqttLensWeb.Endpoint,
   url: [host: "localhost"],
   adapter: Bandit.PhoenixAdapter,
+  # The request limits of the public endpoint (features/web-security.md). The
+  # other config files add keys to `http`, and these stay.
+  http: [
+    # One message in fragments has at most the size of one frame (64 KiB). The
+    # default of Bandit is 8 MB for each socket. Phoenix does not accept this
+    # option in the `websocket` options of a socket.
+    websocket_options: [max_fragmented_message_size: 65_536],
+    # At most 2 x 400 = 800 connections in total. ThousandIsland counts for each
+    # acceptor, so one acceptor (400) has room for all 200 LiveView sockets and
+    # for HTTP requests. Memory: a socket that holds one message and one frame at
+    # the limits uses about 260 KB, so 800 use about 210 MB. With the VM and two
+    # times the byte budget of the store (512 MiB) this is below the memory limit
+    # of 1 GiB. The ops endpoint (port 9090) is a different server.
+    thousand_island_options: [num_acceptors: 2, num_connections: 400]
+  ],
   render_errors: [
     formats: [html: MqttLensWeb.ErrorHTML, json: MqttLensWeb.ErrorJSON],
     layout: false

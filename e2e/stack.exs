@@ -10,6 +10,12 @@
 # Protocol: each output line for the test starts with "E2E " and then has JSON.
 # Each input line is the index of one item: the helper publishes it, waits until the
 # Store has it, and answers. The end of the input stops the helper.
+#
+# e2e/tests/session_end.spec.ts also sends these commands:
+#   wipe   deletes all sessions with no broadcast
+#   end    deletes all sessions, with the "disconnect" broadcast of each
+#   down   stops the public endpoint (the sessions stay)
+#   up     starts it again
 
 defmodule E2e.Stack do
   alias MqttLens.Config
@@ -158,17 +164,50 @@ defmodule E2e.Stack do
   defp serve(publisher, items) do
     case IO.read(:stdio, :line) do
       line when is_binary(line) ->
-        index = line |> String.trim() |> String.to_integer()
-        %{topic: topic, source: source} = elem(items, index)
-        want = MqttLens.Store.count(topic) + 1
-        publish(publisher, topic, source)
-        wait_for_count(topic, want, deadline())
-        reply(%{published: index})
+        handle(String.trim(line), publisher, items)
         serve(publisher, items)
 
       _eof ->
         :ok
     end
+  end
+
+  defp handle("wipe", _publisher, _items) do
+    :sys.replace_state(MqttLens.Auth.Sessions, fn state ->
+      :ets.delete_all_objects(state.sessions)
+      :ets.delete_all_objects(state.by_sub)
+      state
+    end)
+
+    reply(%{done: "wipe"})
+  end
+
+  defp handle("end", _publisher, _items) do
+    %{sessions: table} = :sys.get_state(MqttLens.Auth.Sessions)
+
+    for {hash, _session} <- :ets.tab2list(table),
+        do: :ok = GenServer.call(MqttLens.Auth.Sessions, {:delete, hash})
+
+    reply(%{done: "end"})
+  end
+
+  defp handle("down", _publisher, _items) do
+    :ok = Supervisor.terminate_child(MqttLens.Supervisor, MqttLensWeb.Endpoint)
+    reply(%{done: "down"})
+  end
+
+  defp handle("up", _publisher, _items) do
+    {:ok, _} = Supervisor.restart_child(MqttLens.Supervisor, MqttLensWeb.Endpoint)
+    reply(%{done: "up"})
+  end
+
+  defp handle(line, publisher, items) do
+    index = String.to_integer(line)
+    %{topic: topic, source: source} = elem(items, index)
+    want = MqttLens.Store.count(topic) + 1
+    publish(publisher, topic, source)
+    wait_for_count(topic, want, deadline())
+    reply(%{published: index})
   end
 
   defp publish(publisher, topic, payload),

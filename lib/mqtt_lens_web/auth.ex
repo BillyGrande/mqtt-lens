@@ -50,11 +50,19 @@ defmodule MqttLensWeb.Auth do
     |> configure_session(drop: true)
   end
 
+  @doc """
+  The server-side session of the Phoenix session map. It does not change the
+  last activity. The map is nil for a request with no readable session cookie.
+  """
+  @spec lookup_session(map() | nil) :: {:ok, Sessions.Session.t()} | {:error, atom()}
+  def lookup_session(%{} = session), do: Sessions.lookup(Map.get(session, @token_key))
+  def lookup_session(_), do: {:error, :invalid}
+
   @doc false
   def on_mount(:require_session, _params, session, socket) do
     token = Map.get(session, @token_key)
 
-    case Sessions.lookup(token) do
+    case lookup_session(session) do
       {:ok, user_session} ->
         socket =
           socket

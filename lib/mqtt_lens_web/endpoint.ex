@@ -36,7 +36,7 @@ defmodule MqttLensWeb.Endpoint do
   # WebSocket only (no long-poll). Bandit counts the full frame, header included.
   @max_frame_size 65_536
 
-  socket "/live", Phoenix.LiveView.Socket,
+  socket "/live", MqttLensWeb.LiveSocket,
     websocket: [
       max_frame_size: @max_frame_size,
       connect_info: [session: {__MODULE__, :session_options, []}]
