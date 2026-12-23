@@ -5,8 +5,8 @@ description: Dependency pinning, CI gates and supply chain controls.
 status: draft
 tags: [supply-chain, ci]
 generated:
-  by: claude-opus-5-5
-  at: 2026-12-12T16:00:00Z
+  by: claude-sonnet-5-6
+  at: 2026-12-23T15:13:00Z
 x-mqttlens-source: docs/DESIGN.md §10
 x-mqttlens-beads: [ml-dek, ml-dek.8]
 ---
@@ -47,9 +47,36 @@ Node dev dependency tree and a browser download to CI. These rules limit the ris
 - The test runs in a separate CI job. This job gets no secrets: no release, deploy, signing or
   registry secrets, and no tokens other than the default read-only `GITHUB_TOKEN`. The job has
   `permissions: contents: read`.
-- `scripts/ci/e2e.sh` checks these rules before the test runs: the exact version, the
-  `--ignore-scripts` flag and Chromium only.
+- The rules are checked before the test runs (see "As built").
 - Each new Node dependency needs a reason in the PR description, the same as a Hex dependency.
+
+### As built (ml-dek.8, PR #128)
+
+`scripts/ci/e2e.sh` checks `e2e/` before it installs or starts anything.
+`scripts/ci/e2e.sh --check-rules DIR` runs only this check on `DIR`. It needs only `jq`. It
+fails closed:
+
+- `package.json`, `package-lock.json` and `playwright.config.ts` exist. The two JSON files are
+  JSON objects.
+- `@playwright/test` is in `package.json`. Each version in `dependencies`, `devDependencies`
+  and `optionalDependencies` is exact.
+- `package-lock.json` has the same version for each of them.
+- Each package in `package-lock.json` has an integrity hash.
+- `playwright.config.ts` does not name `firefox` or `webkit`.
+
+The script does not check its own install commands. `test/scripts/e2e_rules_test.exs` (part of
+`make check`) checks these points:
+
+- The text of `e2e.sh`: `npm` runs only as `npm ci` with `--ignore-scripts`, no other package
+  manager runs, and `playwright install` names only `chromium`.
+- The files in `e2e/`: each locked package has an exact version, a sha512 hash and a source on
+  `registry.npmjs.org`.
+- `e2e.yml`: `pull_request` with no filter, no `pull_request_target` or `workflow_run`,
+  `make e2e`, only `permissions: contents: read`, no `secrets`, each action pinned by commit
+  SHA, an exact Node version.
+- The Makefile: `e2e` runs the script, and `make check` does not run the browser test.
+
+The job uses Node 26.15.1 (`actions/setup-node`). See concern 2.
 
 # Concerns and open questions
 
@@ -57,8 +84,8 @@ Node dev dependency tree and a browser download to CI. These rules limit the ris
    Playwright download host. The lock file does not pin it; the exact Playwright version
    selects the build. Open: is a cache or a checksum check of the download necessary?
    Proposal: accept for M6, because the job has no secrets and builds no release.
-2. **Node version (D4).** No rule pins the Node version of the CI job yet. Proposal: pin it in
-   the job (for example with `actions/setup-node` and an exact version). The owner confirms.
+2. **Node version (D4).** As built: the CI job pins Node 26.15.1 with `actions/setup-node`.
+   The owner did not confirm this yet.
 
 # Citations
 

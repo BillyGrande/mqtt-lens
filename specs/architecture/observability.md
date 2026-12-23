@@ -6,9 +6,9 @@ status: draft
 tags: [logging, metrics, audit]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T13:15:00Z
+  at: 2026-12-23T15:13:00Z
 x-mqttlens-source: docs/DESIGN.md §9
-x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6]
+x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6, ml-rs6]
 ---
 
 # Logging, audit and metrics
@@ -83,6 +83,11 @@ x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5
     only if it is an atom; an exception becomes its module name; any other reason becomes
     `:redacted`. The last message, the state, the queue and the process dictionary are removed.
     The module names in the frames stay, so the crash stays visible.
+  - The location of a stack frame has an allow-list (ml-rs6, PR #127): a printable `:file`, an
+    integer `:line` and `error_info` with only its `module` atom. All other keys are removed,
+    also the `cause` of a failed binary construction, which holds the bad value. A frame of an
+    unknown shape, also with a wrong type of module, function or fun, becomes `:redacted`. The
+    crash report stays; only the unknown value is removed.
   - It redacts the event values of the emqtt client (a log event with an `mfa` module whose name
     starts with `emqtt`). The event keeps its `msg` text. The values of `data`, `reason`,
     `stacktrace` and all other keys become `:redacted`. This covers `frame_parse_error` with
@@ -96,3 +101,11 @@ x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5
 1. **Events and metrics that are not built.** The list above names `session_expired`,
    `process_killed` and the metrics "LiveView sockets", "logins by result" and "rate-limit
    hits". The code does not have them. Open: which task builds them, or does the list change?
+2. **Log events outside the OTP crash reports (ml-e68).** `LogFilter` does not change the log
+   events of a `Task`, of a plain spawn or of Bandit. A test during ml-rs6 showed the value of
+   a failed binary construction in each of them. Bandit makes the exception text before it
+   logs, so a change of the stack frame cannot remove the value. `lib/` has no `Task` or spawn
+   now; a crash in an HTTP request uses the Bandit path.
+3. **Start arguments in supervisor reports (ml-irg).** `LogFilter` changes only the reason of
+   a supervisor report. The offender entry keeps `mfargs` with the start arguments. This is
+   from the code only; it is not tested.
