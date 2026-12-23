@@ -30,5 +30,13 @@ jobs:
       - name: Fetch dependencies
         run: mix deps.get
 
+      # The docker tests of the image start a container with nofile 1073741816 (ml-4by).
+      # Docker cannot set a limit above fs.nr_open, and the runner value is lower.
+      - name: Raise fs.nr_open for the very high nofile limit of the image tests
+        run: |
+          echo "before: $(sysctl -n fs.nr_open)"
+          sudo sysctl -w fs.nr_open=2147483584
+          echo "after: $(sysctl -n fs.nr_open)"
+
       - name: make integration (EMQX 6.2.2 and Keycloak in Docker Compose)
         run: make integration
