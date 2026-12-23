@@ -5,13 +5,13 @@ description: Role model, server-side checks and the LiveView event rule.
 status: approved
 tags: [authz, security]
 generated:
-  by: claude-opus-5-5
-  at: 2026-12-08T09:00:00Z
+  by: claude-sonnet-5-6
+  at: 2026-12-23T13:15:00Z
 verified:
   - by: human:BillyGrande
     at: 2026-11-28T00:00:00Z
 x-mqttlens-source: docs/DESIGN.md §5
-x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1, ml-1qx.2.1.2, ml-1qx.2.1.2.1, ml-1qx.2.1.3, ml-1qx.2.1.5, ml-1qx.2.1.6, ml-1qx.2.1.7, ml-6rc.1]
+x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1, ml-1qx.2.1.2, ml-1qx.2.1.2.1, ml-1qx.2.1.3, ml-1qx.2.1.5, ml-1qx.2.1.6, ml-1qx.2.1.7, ml-6rc.1, ml-dek.2, ml-dek.3, ml-dek.4]
 ---
 
 # Authorization
@@ -146,6 +146,19 @@ LiveView events are client input. The router does not protect them.
   `resume`, `set_view`. No event changes broker state. A publish event after the beta needs its own
   authorization rule and threat-model pass.
 - Tests send each event with a forbidden topic and check that no data is in the render.
+
+## Event check and live checks (as built)
+
+PR #112 (ml-dek.2), PR #117 (ml-dek.3) and PR #119 (ml-dek.4).
+
+- `MqttLensWeb.LiveEvents.check/3` is the allow-list of the six events. Each event has a fixed
+  set of keys. It drops only the keys that LiveView adds for the binding of that event. Each
+  value is valid UTF-8 of at most 1 024 bytes, and `view` is `text`, `json` or `hex`.
+- A rejected event logs `authz_denied` with `sub`, the event name (or `unknown`) and a fixed
+  reason atom. It logs no parameter, no key and no unknown event name. A forbidden topic in
+  `select_topic` and a bad view filter write no `authz_denied` line.
+- `TopicsLive` calls `Authz.visible?/2` with the view scope before each `Store` read of a
+  topic, also for each item of a `Dispatcher` batch.
 
 # Citations
 

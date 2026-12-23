@@ -5,10 +5,10 @@ description: Route table, authentication per route, and the live_session rule.
 status: draft
 tags: [routes, liveview]
 generated:
-  by: claude-opus-5-5
-  at: 2026-12-12T16:00:00Z
+  by: claude-sonnet-5-6
+  at: 2026-12-23T13:15:00Z
 x-mqttlens-source: docs/DESIGN.md §4.4
-x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6]
+x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml-afc.11, ml-dek.3, ml-dek.4]
 ---
 
 # Routes and LiveViews
@@ -17,8 +17,8 @@ x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6]
 |---|---|---|
 | `/login` (login page) | none | GET only. Static page. See "Login page". |
 | `/auth/login`, `/auth/callback` | none | Rate-limited per IP. |
-| `/auth/logout` | session | DELETE with CSRF token. |
-| `/auth/logged-out` (local logout page) | none | GET only. Static page. See "Local logout page". |
+| `/auth/logout` | session | DELETE with CSRF token. Rate-limited per IP. With no valid session: 303 to `/login`. |
+| `/auth/logged-out` (local logout page) | none | GET only. Static page. Rate-limited per IP. See "Local logout page". |
 | `/` (LiveView `TopicsLive`) | session | Tree, topic detail (with the message count), live updates. See "TopicsLive". |
 | `/live` (LiveView socket) | session | `check_origin` on. Session from `connect_info`. |
 | `/assets/*` | none | Static, digested files only. |
@@ -32,6 +32,60 @@ is a CI failure (a test lists the router's live routes). A request to a live rou
 valid session redirects to `/login`. This applies to `/` and to the LiveView socket connect.
 
 # TopicsLive
+
+## As built (ml-dek.3, PR #117, and ml-dek.4, PR #119)
+
+`MqttLensWeb.TopicsLive` shows a view filter, a pause button, the topic tree, the topic detail
+and a list of new messages. The elements are in `MqttLensWeb.TopicComponents`. All access
+checks are on the server ([authorization](/features/authorization.md)).
+
+Tree:
+
+- `MqttLensWeb.TopicTree.children/3` gives the direct child levels of a node, with the number
+  of visible topics at or under each child. Only visible topics count.
+- The assigns hold the children of the root and of the open nodes, not the full topic list.
+- A node shows at most 500 children. The rest shows as "N more".
+- At most 50 nodes are open. `expand_node` works only for a node that is on the page and has
+  children. An `expand_node` above the limit is ignored.
+- A second `expand_node` of an open node closes it and the nodes below it.
+
+View filter:
+
+- `set_filter` narrows the session scope with `Authz.narrow/2`. A new filter replaces the old
+  filter. An empty filter gives the session scope again.
+- A bad filter shows a fixed error text. The view does not change.
+- Open nodes stay open, with the counts of the new view scope. A node that the filter hides
+  stays open and counts toward the 50.
+- A new filter makes the message list empty. No test covers this point.
+- A new filter that hides the selected topic gives the "not found" detail. It stays until the
+  next selection.
+
+Detail:
+
+- The selected topic is only in the socket state. `handle_params` ignores all query
+  parameters.
+- A topic that the view scope hides, and a topic that the `Store` does not have, both give the
+  same "Topic not found." detail.
+- The detail shows the last message: the message count, size, QoS, retain, received time (UTC)
+  and the payload as text, JSON or hex. A binary payload shows as hex in the text view. It
+  also shows if the payload is cut or no longer in memory.
+
+Live updates (only a connected page under the socket limit):
+
+- The page subscribes to the `Dispatcher` before its first `Store` read, and sets the heap
+  limit ([resource safety](/architecture/resource-safety.md), "Process limits").
+- For each batch, the page first removes the items that the view scope hides. A hidden item
+  causes no `Store` read and no change.
+- The message list is a LiveView stream of at most 200 entries, newest first. An entry has the
+  topic, received time, size, QoS and retain, and no payload. The topic in an entry selects the
+  topic. An item that the `Store` does not have any more gives no entry.
+- A batch with the selected topic reloads the detail and the count.
+- The tree is built again at most one time in each interval. The option is `tree_interval_ms`
+  of `config :mqtt_lens, MqttLensWeb.TopicsLive` (default 1 000 ms).
+- A resync (from the `Dispatcher`, from `resume`, or after a mailbox overload) makes the
+  message list empty and reloads the detail and the tree.
+- While paused, the page takes and drops batches and `:resync`. User events still work.
+- Server messages do not touch the session, so they do not stop the idle timeout.
 
 ## Message count (owner decision 2026-12-12, D2, ml-dek.5)
 
@@ -70,6 +124,9 @@ Owner decision 2026-12-09 (D5, ml-afc.12). The MVP has its own simple login page
   The form target is on the app origin, so CSP `form-action 'self'` allows it.
 
 # Local logout page
+
+As built (ml-afc.9, PR #111): see [OIDC login](/features/oidc-login.md), "As built (ml-afc.9,
+PR #111: login flow step 3)".
 
 [OIDC login](/features/oidc-login.md) step 3 has local logout: `logout = "local"`, or
 `logout = "auto"` and discovery has no `end_session_endpoint`.

@@ -5,10 +5,10 @@ description: Response headers, rendering of untrusted content, cross-site protec
 status: draft
 tags: [web-security, csp, xss]
 generated:
-  by: claude-opus-5-5
-  at: 2026-12-12T16:00:00Z
+  by: claude-sonnet-5-6
+  at: 2026-12-23T13:15:00Z
 x-mqttlens-source: docs/DESIGN.md §6
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1, ml-afc.12.2, ml-dek, ml-dek.1, ml-dek.6]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1, ml-afc.12.2, ml-dek, ml-dek.1, ml-dek.6, ml-afc.11, ml-sma]
 ---
 
 # Web security
@@ -48,7 +48,10 @@ Cache-Control: public, max-age=31536000, immutable   (digested assets only)
   value of the app env key `:oidc_origin` in `form-action`. This value is `issuer_origin` of
   `MqttLens.Config` (an `http://` origin only when `insecure_http_issuer = true`). The origins of
   `authorization_endpoint` and `end_session_endpoint` from discovery are not in `form-action`
-  yet (ml-afc.4). `check_origin` is not changed: it stays `https://` only (ml-afc.3).
+  in that change.
+- As built later (ml-afc.3, ml-afc.4): when the provider worker is ready, `form-action` has the
+  origins of the checked discovery document. Until then it has the `:oidc_origin` value.
+  `MqttLens.Config.Oidc.check_origin/2` adds the loopback origin of "Cross-site protection".
 - `put_secure_browser_headers/2` with these values in the router pipeline.
   `OpsEndpoint` sends no HTML.
 
@@ -111,6 +114,16 @@ Trusted Types: LiveView's client applies server HTML with DOM patching, so
 blocks inline and third-party scripts, so an injection that gets through cannot run a script
 that is not on our origin.
 
+### As built (ml-dek.1, PR #110, and ml-sma, PR #121)
+
+`MqttLens.Display` is a pure module. It returns plain binaries, never HTML-safe data.
+
+- `sanitize` shows a byte that is not part of a UTF-8 code point as `⟨0xXX⟩`.
+- The JSON view does not decode a payload that the `Store` cut or that is over 64 KiB. It also
+  does not decode more than 64 nested levels. The page then shows a fixed error text.
+- Pretty-printed JSON that is over 64 KiB is cut at a code point boundary.
+- The hex view shows at most the first 64 KiB of the payload, 16 bytes in each line.
+
 ## Cross-site protection (T9)
 
 - `protect_from_forgery` on all browser routes. `DELETE /auth/logout` needs the CSRF token.
@@ -152,6 +165,17 @@ that is not on our origin.
 
 The `/auth/*` rate limit is part of M4 (owner decision 2026-12-09, D9, task ml-afc.11).
 
+### As built (ml-afc.11, PR #115: the `/auth/*` limit)
+
+- The limit is the first router pipeline of all `/auth/*` routes, also
+  `GET /auth/logged-out` and `DELETE /auth/logout`. All routes use one bucket for each client
+  IP. A refused request reads no session and changes no state.
+- `MqttLens.RateLimit` uses `hammer` 7.6.1 (ETS, token bucket). Each request is
+  `hit({:auth, ip}, 1, 30, 6)`: 10 per minute, burst 5. An idle bucket goes after 5 min.
+- A refused request gets 429 with the text `Too many requests.`, the security headers and no
+  cookie. The app logs `rate_limited` with the client IP for each refused request.
+- When `MqttLens.RateLimit` does not run, `/auth/*` gives an error (fail closed).
+
 ### LiveView limits: what the user sees (owner decision 2026-12-12, D3, ml-dek.6)
 
 - Socket limit. When a connected socket is above the limit (the fifth socket of one session,
@@ -170,6 +194,20 @@ The `/auth/*` rate limit is part of M4 (owner decision 2026-12-09, D9, task ml-a
 - The `live_session` `on_mount` list does not change ([routes](/features/routes.md)).
   `MqttLensWeb.Auth.on_mount` does the limit check after the session check, only for a
   connected socket.
+
+As built (ml-dek.6, PR #113): `MqttLensWeb.LiveLimits`.
+
+- A socket takes one slot of its session and one slot of the total in a unique `Registry`, so
+  sockets that mount at the same time cannot go above a limit. No committed test covers this.
+- A socket above a limit is not counted. It ignores all events, and it has the event limit
+  too. The app writes no log line for it.
+- The event window is 1 000 ms. An ignored event reaches no later hook and no `handle_event`,
+  so it writes no `authz_denied` line.
+- After 10 s of windows with excess, the LiveView stops with `{:shutdown, :rate_limited}` and
+  logs `rate_limited` with `sub` at level `:warning`.
+- LiveView runs no socket hook for the events of a `LiveComponent`. The app has none today.
+- The values are in `config :mqtt_lens, MqttLensWeb.LiveLimits` (`events_per_second`,
+  `excess_disconnect_ms`, `sockets_per_session`, `sockets_total`, `clock`).
 
 The client IP comes from `X-Forwarded-For` **only** when the TCP peer is in the configured
 trusted proxy CIDRs. Otherwise the TCP peer address is used. The rule is the same for each
@@ -204,6 +242,15 @@ this rule exactly. The library defaults are not sufficient: `remote_ip` 1.x read
 than `X-Forwarded-For` and treats reserved ranges as proxies. ml-afc.11 must check the library
 behavior with the tests below.
 
+As built (ml-afc.11, PR #115): the app does not use `remote_ip`, because it cannot follow this
+rule. The rule is in `MqttLensWeb.ClientIp` (no dependency).
+
+- An IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) counts as the IPv4 address, for the peer and
+  for an entry. Reason: the endpoint listens on `::`.
+- An entry is an IP address only when `:inet.parse_strict_address/1` accepts it (after spaces
+  and tabs are removed). A port, brackets, an empty entry or bytes that are not UTF-8 give the
+  TCP peer address.
+
 Tests (ml-afc.11):
 
 - TCP peer `127.0.0.1`, `trusted_proxies = []`, `X-Forwarded-For: 203.0.113.7`: client IP is
@@ -225,6 +272,9 @@ The trusted proxy CIDRs come from the top-level config key `trusted_proxies` (ow
 - The default is `[]`: the app trusts no proxy and always uses the TCP peer address.
 - A bad value (not a list, an item that is not a string, a string that is not a valid CIDR)
   stops startup (fail closed).
+- As built (ml-afc.11): startup also stops for the prefix 0 (`/0`), an IPv4-mapped CIDR, host
+  bits that are not 0, an entry with no prefix, a zone ID (`%`) and short or octal IPv4 forms.
+  Prefixes `/1` to `/7` are accepted.
 
 ## Errors
 
@@ -233,15 +283,18 @@ The trusted proxy CIDRs come from the top-level config key `trusted_proxies` (ow
 
 # Concerns and open questions
 
-1. **Scope of the `/auth/*` limit.** The table says `/auth/*`. The rate limit task ml-afc.11
-   names `GET /auth/login`, `GET /auth/callback` and `DELETE /auth/logout`. Open: does the limit
-   also apply to the static page `GET /auth/logged-out`? A limit on this page gives no security
-   value, but it is a simple prefix rule.
+1. **Scope of the `/auth/*` limit (closed, as built, ml-afc.11).** The limit also applies to
+   the static page `GET /auth/logged-out`. This was a choice with no owner decision. The owner
+   can change it.
 2. **Reconnect after the event limit stop (D3).** After the LiveView stops, the client
    reconnects and gets a new socket with a new event window. A client that sends events in a
    loop can repeat the cycle: 10 s of excess, stop, reconnect. Each cycle has one `rate_limited`
    log line and one mount. The socket limits (4 per session, 200 in total) still apply. Open:
    is a block for some time after the stop necessary? Proposal: no for the MVP.
+3. **IPv6 clients (ml-bf6).** The `/auth/*` limit uses the full IPv6 address. A client with an
+   IPv6 /64 network has many addresses and many buckets.
+4. **Bucket update is not atomic (ml-06q).** The `hammer` ETS token bucket can let more
+   requests pass when they arrive at the same time.
 
 # Citations
 

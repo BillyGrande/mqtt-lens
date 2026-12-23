@@ -5,10 +5,10 @@ description: Pod and release security, network policy, configuration and secrets
 status: draft
 tags: [deployment, kubernetes, security]
 generated:
-  by: claude-opus-5-5
-  at: 2026-12-12T14:00:00Z
+  by: claude-sonnet-5-6
+  at: 2026-12-23T13:15:00Z
 x-mqttlens-source: docs/DESIGN.md §8
-x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12, ml-muf]
+x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12, ml-muf, ml-afc.11]
 ---
 
 # Kubernetes
@@ -70,7 +70,8 @@ deployment before the first public route exists.
 - Trusted proxies (owner decision 2026-12-09, D9): the top-level key `trusted_proxies` is a
   list of CIDR strings of the reverse proxies that the app trusts for `X-Forwarded-For`.
   The default is `[]` (trust no proxy). A bad value stops startup. Details: "Request limits"
-  in [web security](/features/web-security.md).
+  in [web security](/features/web-security.md). As built (ml-afc.11): `config/runtime.exs`
+  puts the checked list in the app env key `:trusted_proxies`.
 - Secrets: a Kubernetes Secret (the deployment chooses the source, for example External Secrets), mounted as files:
   OIDC client secret, MQTT password, `secret_key_base`, signing and encryption salts.
   With `anonymous = true` in `[broker]` the Secret has no MQTT password file. If an entry
