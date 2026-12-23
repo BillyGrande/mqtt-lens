@@ -10,6 +10,9 @@ defmodule MqttLensWeb.OpsEndpointTest do
   features/routes.md, features/web-security.md (OpsEndpoint sends no HTML),
   features/oidc-login.md "Discovery at startup".
 
+  /metrics has the Prometheus text format (ml-y05.35.3.2). The content is in
+  `MqttLensWeb.MetricsTest`.
+
   Not async: the /readyz tests start the provider worker under its global
   default name `MqttLens.Auth.Oidc`.
   """
@@ -48,6 +51,16 @@ defmodule MqttLensWeb.OpsEndpointTest do
           refute content_type =~ "text/html"
         end
       end
+    end
+
+    test "GET /metrics returns the Prometheus text format" do
+      conn = get(build_conn(), "/metrics")
+
+      assert conn.status == 200
+      assert [content_type] = get_resp_header(conn, "content-type")
+      assert String.starts_with?(content_type, "text/plain; version=0.0.4")
+      assert conn.resp_body =~ ~r/^# HELP mqtt_lens_/m
+      assert conn.resp_body =~ ~r/^# TYPE mqtt_lens_/m
     end
 
     test "does not serve the main router" do
