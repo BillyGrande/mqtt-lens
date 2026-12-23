@@ -6,9 +6,9 @@ status: draft
 tags: [process, layout]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T18:45:00Z
+  at: 2026-12-23T21:20:00Z
 x-mqttlens-source: docs/DEVELOPMENT.md §10
-x-mqttlens-beads: [ml-40j.4, ml-40j.7]
+x-mqttlens-beads: [ml-40j.4, ml-40j.7, ml-627.3, ml-40j.11]
 ---
 
 # Repository layout (target)
@@ -28,7 +28,9 @@ LICENSE                   Apache-2.0
 specs/                    OKF bundle (/process/okf-specs.md)
 lib/ test/ assets/ config/ priv/
 deploy/                   generic Helm chart (helm/mqtt-lens) + docker-compose for EMQX + Keycloak
+                          + files of the kind install test (kind/)
+scripts/ci/               CI scripts, for example kind.sh (kind install test)
 evals/                    after the MVP (/process/evals.md)
-.github/workflows/        ci.yml, integration.yml, e2e.yml, image.yml, chart.yml, publish.yml, weekly-scan.yml
-Makefile                  setup | check | lint | test | integration | e2e | chart | tamper  (non-zero exit on failure)
+.github/workflows/        ci.yml, integration.yml, e2e.yml, image.yml, chart.yml, kind.yml, publish.yml, weekly-scan.yml
+Makefile                  setup | check | lint | test | integration | e2e | chart | kind | tamper  (non-zero exit on failure)
 ```

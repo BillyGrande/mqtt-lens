@@ -6,9 +6,9 @@ status: draft
 tags: [architecture, otp]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T13:15:00Z
+  at: 2026-12-23T21:20:00Z
 x-mqttlens-source: docs/DESIGN.md §3
-x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1, ml-mna.6, ml-mna.1.12, ml-dek, ml-dek.5, ml-afc.11, ml-dek.6]
+x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1, ml-mna.6, ml-mna.1.12, ml-dek, ml-dek.5, ml-afc.11, ml-dek.6, ml-y05.35.2.2, ml-40j.11]
 ---
 
 # Supervision tree
@@ -22,6 +22,7 @@ The request path above the supervisor is in [architecture overview](/architectur
         ├─ MqttLens.Auth.Sessions     ETS: SHA-256(token) → session; sweeper
         ├─ MqttLens.Auth.Flows        ETS: login flow state (TTL 5 min)
         ├─ MqttLensWeb.LiveLimits.Registry   socket slots of the LiveView limits
+        ├─ MqttLensWeb.TopicTreeCache        shared topic trees of TopicsLive
         ├─ MqttLens.Auth.Oidc         oidcc provider worker (only when :oidc env is set)
         ├─ MqttLens.RateLimit         hammer ETS buckets of /auth/*
         ├─ MqttLens.IngestSupervisor  (rest_for_one, no module of its own)
@@ -85,6 +86,9 @@ start options, so tests can use small limits.
   (T17)"). The `handle_cast` and `handle_info` catch-alls drop the message without a log.
 - Reads run in the caller process and read ETS directly. They do not call the GenServer:
   - `Store.topics()`: the list of all topic names (binaries), sorted.
+  - `Store.topics_version()` (as built, ml-y05.35.2.2, PR #142): `{reference of this Store
+    start, number of topics}`. It changes when a topic is added or when the `Store` starts
+    again. A topic is never removed.
   - `Store.last(topic)`: the newest entry, or `nil`.
   - `Store.history(topic)`: the entries of the topic, newest first, at most
     `history_per_topic`.
@@ -98,7 +102,7 @@ start options, so tests can use small limits.
 - A read with a non-binary topic returns `nil` or `[]`, and `count/1` returns `0`. It never
   raises. `count/1` returns `0` for an unknown topic too.
 - A read when the ETS table does not exist (the `Store` is not running or restarts) returns
-  `nil`, `[]`, `0` for `count/1`, or for `stats()` a map with `topics: 0`, `entries: 0`,
+  `nil`, `[]`, `0` for `count/1`, `nil` for `topics_version/0`, or for `stats()` a map with `topics: 0`, `entries: 0`,
   `bytes: 0` and the configured `byte_budget`. It never raises (for example it catches `ArgumentError` or uses
   `:ets.whereis/1`).
 - Entry: `%MqttLens.Store.Entry{topic, payload, size, truncated, evicted, retain, qos, seq,
@@ -135,6 +139,28 @@ start options, so tests can use small limits.
   - `Dispatcher.drain()` removes all `{:mqtt_lens, :batch, _}` and `{:mqtt_lens, :resync}`
     messages from the caller mailbox (`receive ... after 0`) and returns their count. The
     caller then reloads its view from the store (resync).
+
+## TopicTreeCache (as built, ml-y05.35.2.2, PR #142)
+
+- `MqttLensWeb.TopicTreeCache` is one GenServer. It builds the topic tree of `TopicsLive` and
+  keeps the results, so that pages with the same view share one build. It is the only source of
+  the tree, for the static render and for the connected page.
+- `fetch(scope, expanded, max_age_ms)` gives the visible nodes of the root and of the open
+  nodes. The key of a result is the full term `scope.checked` (the only part of a scope that
+  `Authz.visible?/2` uses, so it has the role filters and the view filter) and the set of open
+  nodes. A result never goes to a page with a different access
+  ([authorization](/features/authorization.md)).
+- A kept result is used when no topic was added since its build (the same
+  `Store.topics_version/0`). Then no build occurs. If a topic was added, a kept result of the
+  same `Store` start is used only when its build started after the oldest time that the caller
+  accepts (`max_age_ms` before the call). Otherwise the cache builds a new tree. A result of an
+  earlier `Store` is never used.
+- With no `Store` (`topics_version/0` is `nil`), the tree is empty.
+- The call has no timeout: a process waits for one call at a time, and each build ends.
+- The process sets `:message_queue_data` to `:off_heap`. The limits of the results are in
+  [resource safety](/architecture/resource-safety.md), "Shared topic trees".
+- An unknown call stops the cache with `:unexpected_call`. The `handle_cast` and
+  `handle_info` catch-alls drop the message.
 
 ## Timeout and restart behavior
 
@@ -258,12 +284,17 @@ processes they can contain topics, payloads and the broker password. Thus:
 - The emqtt client process is not ours. Its log events and crash reports go through the log
   filter in [observability](/architecture/observability.md).
 
+- As built (ml-y05.35.2.2): `TopicTreeCache` implements `format_status/1` too. The `state` has
+  only the number of results and their bytes. The `message` and the `reason` are `:redacted`,
+  and the `log` is `[]`. Thus no topic name and no filter is in a status or a crash report.
+
 ## Start order
 
 The application supervisor (one_for_one, name `MqttLens.Supervisor`) starts its children in
 this order (owner decision 2026-12-11, ml-afc.5; as built in ml-mna.6, PR #102):
 `MqttLensWeb.Telemetry`, `Phoenix.PubSub`, `Auth.Sessions`, `Auth.Flows`, the
-`MqttLensWeb.LiveLimits.Registry` (ml-dek.6), the `Auth.Oidc` children, `MqttLens.RateLimit`
+`MqttLensWeb.LiveLimits.Registry` (ml-dek.6), `MqttLensWeb.TopicTreeCache` (ml-y05.35.2.2,
+before the endpoints), the `Auth.Oidc` children, `MqttLens.RateLimit`
 (ml-afc.11), the ingest supervisor `MqttLens.IngestSupervisor`, then the endpoints
 (`MqttLensWeb.Endpoint`, `MqttLensWeb.OpsEndpoint`). `Auth.Oidc` is a child only when the
 `:oidc` app env is set (production; tests start it with `start_supervised`). This is the
@@ -295,7 +326,7 @@ connection error: it handles the exit of the emqtt client and reconnects with it
 ([broker ingest](/features/broker-ingest.md), "Broker connection"). Thus the restart rate stays
 low in normal operation.
 
-`Broker`, `Store` and `Dispatcher` set `:message_queue_data` to `:off_heap`. The `Broker` child
+`Broker`, `Store`, `Dispatcher` and `TopicTreeCache` set `:message_queue_data` to `:off_heap`. The `Broker` child
 is not started when the app env `:start_broker` is `false`. `config/test.exs` sets it to
 `false`. Integration tests start the `Broker` with their own options.
 

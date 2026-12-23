@@ -6,9 +6,9 @@ status: draft
 tags: [code-layout]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T18:45:00Z
+  at: 2026-12-23T21:20:00Z
 x-mqttlens-source: docs/DESIGN.md §12
-x-mqttlens-beads: [ml-mna.2, ml-afc.11, ml-dek.2, ml-dek.3, ml-dek.6, ml-40j.4, ml-40j.7]
+x-mqttlens-beads: [ml-mna.2, ml-afc.11, ml-dek.2, ml-dek.3, ml-dek.6, ml-40j.4, ml-40j.7, ml-y05.35.2.2, ml-627.3, ml-40j.11]
 ---
 
 # Code layout
@@ -41,10 +41,13 @@ lib/
     live_limits.ex       LiveView socket and event limits
     live/topics_live.ex  the MVP UI
     live/topic_tree.ex   visible child levels of a tree node
+    live/topic_tree_cache.ex  shared topic trees, one build for each view and change
     live/live_events.ex  allow-list of LiveView events
     components/          tree, message list, payload view
 assets/                  CSS (Tailwind), app.js (LiveView client, no data hooks)
 config/                  config.exs, dev.exs, test.exs, runtime.exs
-deploy/                  Helm chart (helm/mqtt-lens), docker-compose.yml, EMQX ACL example, Keycloak realm example
+deploy/                  Helm chart (helm/mqtt-lens), docker-compose.yml, EMQX ACL example, Keycloak realm example,
+                         files of the kind install test (kind/)
+scripts/ci/              CI scripts, for example kind.sh (kind install test)
 docs/                    this design
 ```

@@ -6,9 +6,9 @@ status: draft
 tags: [web-security, csp, xss]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T20:05:10Z
+  at: 2026-12-23T21:20:00Z
 x-mqttlens-source: docs/DESIGN.md §6
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1, ml-afc.12.2, ml-dek, ml-dek.1, ml-dek.6, ml-afc.11, ml-sma, ml-40j.9, ml-40j.10]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1, ml-afc.12.2, ml-dek, ml-dek.1, ml-dek.6, ml-afc.11, ml-sma, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-40j.11]
 ---
 
 # Web security
@@ -156,6 +156,7 @@ that is not on our origin.
 |---|---|
 | `/auth/*` per client IP | 10 per minute, burst 5 |
 | LiveView events per socket | 20 per second (excess events ignored, then disconnect after 10 s of excess) |
+| Waiting messages of one LiveView at an event | 100 (above it, the LiveView stops and the event does not run) |
 | LiveView sockets per session | 4 |
 | LiveView sockets in total | 200 |
 | WebSocket frame size | 64 KiB (`max_frame_size` in the `websocket` options of the `/live` socket). The limit is 65 536 bytes for the full frame on the wire (header, mask key and payload), as Bandit counts it. A larger frame closes the socket with code 1009. |
@@ -227,6 +228,11 @@ As built (ml-dek.6, PR #113): `MqttLensWeb.LiveLimits`.
 - LiveView runs no socket hook for the events of a `LiveComponent`. The app has none today.
 - The values are in `config :mqtt_lens, MqttLensWeb.LiveLimits` (`events_per_second`,
   `excess_disconnect_ms`, `sockets_per_session`, `sockets_total`, `clock`).
+- As built (ml-y05.35.2.1, PR #140): before each event, also an ignored one, the hook reads the
+  length of the mailbox. With more than 100 waiting messages the LiveView stops with
+  `{:shutdown, :rate_limited}` and logs `rate_limited` with `sub` and `limit=live_events`. The
+  event does not run. This limit is a constant, not a config value. The reason of the number
+  is in [resource safety](/architecture/resource-safety.md), "Limit of the waiting events".
 
 The client IP comes from `X-Forwarded-For` **only** when the TCP peer is in the configured
 trusted proxy CIDRs. Otherwise the TCP peer address is used. The rule is the same for each

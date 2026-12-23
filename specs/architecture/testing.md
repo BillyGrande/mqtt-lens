@@ -6,9 +6,9 @@ status: draft
 tags: [testing]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T20:05:10Z
+  at: 2026-12-23T21:20:00Z
 x-mqttlens-source: docs/DESIGN.md §11
-x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9, ml-dek.7, ml-46y, ml-627.2, ml-40j.2, ml-40j.7, ml-4by, ml-40j.9, ml-40j.10]
+x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9, ml-dek.7, ml-46y, ml-627.2, ml-40j.2, ml-40j.7, ml-4by, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-627.3, ml-40j.11]
 ---
 
 # Tests
@@ -146,7 +146,7 @@ These are LiveView tests in `make check`.
   ([deployment](/architecture/deployment.md), "Chart as built").
 - The publish workflow runs only in a simulator, with no push
   ([supply chain](/architecture/supply-chain.md), "Publish workflow").
-- The kind test (ml-627.3) is planned. It is not built.
+- The kind test installs the image and the chart on a cluster (see "Kind install test").
 - A `:docker` test of the image starts the release with `nofile` 1073741816 (ml-4by, PR #136).
   `make integration` runs it. Docker cannot set a limit above `fs.nr_open`, so the
   `integration` workflow raises `fs.nr_open` on the runner to 2147483584 before
@@ -158,15 +158,62 @@ These are LiveView tests in `make check`.
 cases of the upgrade ([sessions](/features/sessions.md), "Socket lifetime") and the size limit
 of a message in fragments ([web security](/features/web-security.md), "Request limits").
 
+## Kind install test (as built, ml-627.3, PR #141)
+
+`make kind` runs `scripts/ci/kind.sh`. It needs Docker, kubectl, helm, openssl, curl and Node.
+It is not part of `make check`. The workflow `.github/workflows/kind.yml` runs `make kind` for
+each pull request and each push to `main`, with `contents: read` and no secrets.
+
+The script makes a throwaway kind cluster with its own kubeconfig file, and removes only that
+cluster. It never reads or changes the kubeconfig of the caller. It pushes nothing. The kind
+binary has a fixed version and SHA-256, the node image and the other images are pinned by
+digest, and the demo secrets are made at run time. The other files are in `deploy/kind`
+(EMQX, Keycloak, a TLS proxy, probe pods, chart values, the browser script).
+
+It proves:
+
+- The namespace with Pod Security `restricted` refuses a privileged pod, and the pod of the
+  chart becomes ready with the image of the digest.
+- The app connects to EMQX.
+- The root filesystem is read-only. Only `/app/tmp` is writable.
+- NetworkPolicy ingress: only the proxy namespace connects to port 4000, and only the
+  monitoring namespace to port 9090. Control: with an allow-all policy an other namespace
+  connects.
+- NetworkPolicy egress: the pod connects to the broker, but not to two targets that are not in
+  the values.
+- A plain `kubectl port-forward` sends the login back to `https://<public_host>`.
+- In Chromium, through the TLS proxy: no session gives the login page, a wrong password gives
+  no session, a login through Keycloak gives a session, a new topic shows live, and a topic
+  that the role denies does not show.
+- `helm upgrade` to a second image digest and `helm rollback` end with a ready pod that runs
+  the correct image. Control: a digest that does not exist gives no ready pod.
+- An anonymous broker works with a Secret that has no `mqtt_password`. Control:
+  `anonymous = true` with an `mqtt_password` key gives no ready pod.
+
+Limits: the test uses `insecure_http_issuer = true` for Keycloak. It installs the local chart
+and image, not the published ones, and it verifies no signature. It uses the test proxy, not a
+Gateway or an Ingress of the chart.
+
+`test/scripts/kind_rules_test.exs` is part of `make check`. It checks the rules of the script
+and of the workflow with fake commands, with no Docker and no cluster.
+
+## Shared tree and waiting event tests (as built, PR #140 and #142)
+
+- `test/mqtt_lens_web/live_limits_mailbox_test.exs` checks the limit of the waiting events.
+- `test/mqtt_lens_web/live/topics_live_tree_cost_test.exs` checks the builds of the shared
+  topic tree. A property test compares the shared tree with a direct access check for random
+  roles.
+
 ## Coverage gate (as built, ml-1qx.2, ml-dek.1, ml-afc.10, ml-dek.9)
 
 - `scripts/ci/coverage.sh` is part of `make check`. It runs `mix test --cover` and reads the summary. It can also read a saved report: `coverage.sh REPORT`.
-- It passes only when each of these modules shows exactly `100.00%`:
+- It passes only when each of these 15 modules shows exactly `100.00%`:
   - `MqttLens.Authz`, `MqttLens.Authz.Scope`, `MqttLens.Authz.Role`, `MqttLens.Authz.Topic`
   - `MqttLens.Display`
   - `MqttLens.Auth.Sessions`, `MqttLens.Auth.Flows`, `MqttLens.Auth.Oidc`,
     `MqttLens.Config.Oidc`, `MqttLensWeb.Auth`, `MqttLensWeb.AuthController`
-  - `MqttLensWeb.LiveEvents`, `MqttLensWeb.TopicTree`, `MqttLensWeb.LiveLimits`
+  - `MqttLensWeb.LiveEvents`, `MqttLensWeb.TopicTree`, `MqttLensWeb.LiveLimits`,
+    `MqttLensWeb.TopicTreeCache`
 - It fails closed: a module that is missing from the report fails. It also fails when `mix test --cover` fails.
 - `mix.exs` sets `test_coverage: [summary: [threshold: 0]]`. `mix test --cover` has no global threshold, so `coverage.sh` is the only coverage gate.
 - `test/scripts/coverage_test.exs` proves both fail cases (module below 100% and module missing).
