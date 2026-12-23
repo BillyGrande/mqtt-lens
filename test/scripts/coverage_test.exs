@@ -30,7 +30,13 @@ defmodule MqttLens.CoverageScriptTest do
     "MqttLensWeb.AuthController"
   ]
   # ml-dek.9 criterion 1: the gate also checks the LiveView modules of M6.
-  @live ["MqttLensWeb.LiveEvents", "MqttLensWeb.TopicTree", "MqttLensWeb.LiveLimits"]
+  # ml-y05.35.2.2: also TopicTreeCache, because a shared tree must have the access of the page.
+  @live [
+    "MqttLensWeb.LiveEvents",
+    "MqttLensWeb.TopicTree",
+    "MqttLensWeb.TopicTreeCache",
+    "MqttLensWeb.LiveLimits"
+  ]
   @modules @authz ++ ["MqttLens.Display"] ++ @auth ++ @live
 
   setup do
