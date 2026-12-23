@@ -6,9 +6,9 @@ status: draft
 tags: [routes, liveview]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T15:13:00Z
+  at: 2026-12-23T21:20:00Z
 x-mqttlens-source: docs/DESIGN.md §4.4
-x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml-afc.11, ml-dek.3, ml-dek.4, ml-ljf]
+x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml-afc.11, ml-dek.3, ml-dek.4, ml-ljf, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11]
 ---
 
 # Routes and LiveViews
@@ -44,6 +44,11 @@ Tree:
 - `MqttLensWeb.TopicTree.children/3` gives the direct child levels of a node, with the number
   of visible topics at or under each child. Only visible topics count.
 - The assigns hold the children of the root and of the open nodes, not the full topic list.
+- As built (ml-y05.35.2.2, PR #142): the static render and the connected page get the tree only
+  from `MqttLensWeb.TopicTreeCache`, which shares one build between pages with the same access
+  and the same open nodes ([supervision tree](/architecture/supervision-tree.md),
+  "TopicTreeCache"). The static render accepts a tree that is at most one `tree_interval_ms`
+  old.
 - A node shows at most 500 children. The rest shows as "N more".
 - At most 50 nodes are open. `expand_node` works only for a node that is on the page and has
   children. An `expand_node` above the limit is ignored.
@@ -83,7 +88,8 @@ Detail:
 
 Live updates (only a connected page under the socket limit):
 
-- The page subscribes to the `Dispatcher` before its first `Store` read, and sets the heap
+- The page subscribes to the `Dispatcher` before its first read of the tree and of the
+  `Store`, and sets the heap
   limit ([resource safety](/architecture/resource-safety.md), "Process limits").
 - For each batch, the page first removes the items that the view scope hides. A hidden item
   causes no `Store` read and no change.
@@ -91,8 +97,13 @@ Live updates (only a connected page under the socket limit):
   topic, received time, size, QoS and retain, and no payload. The topic in an entry selects the
   topic. An item that the `Store` does not have any more gives no entry.
 - A batch with the selected topic reloads the detail and the count.
-- The tree is built again at most one time in each interval. The option is `tree_interval_ms`
-  of `config :mqtt_lens, MqttLensWeb.TopicsLive` (default 1 000 ms).
+- The page asks for the tree again at most one time in each interval. The option is
+  `tree_interval_ms` of `config :mqtt_lens, MqttLensWeb.TopicsLive` (default 1 000 ms). The
+  intervals of all pages start at the same times, so that they share the build. The tick
+  accepts a tree that was built after the last change that the page got. With no new topic
+  since the kept result, no tree is built.
+- An `expand_node` or a `set_filter` asks for a tree at once. It builds only if no kept result
+  has all topics of the `Store`.
 - A resync (from the `Dispatcher`, from `resume`, or after a mailbox overload) makes the
   message list empty and reloads the detail and the tree.
 - While paused, the page takes and drops batches and `:resync`. User events still work.

@@ -6,9 +6,9 @@ status: draft
 tags: [deployment, kubernetes, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T20:05:10Z
+  at: 2026-12-23T21:20:00Z
 x-mqttlens-source: docs/DESIGN.md §8
-x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12, ml-muf, ml-afc.11, ml-40j.3, ml-40j.2, ml-627.2, ml-627.3, ml-40j.7, ml-4by, ml-40j.8, ml-40j.9, ml-40j.10]
+x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12, ml-muf, ml-afc.11, ml-40j.3, ml-40j.2, ml-627.2, ml-627.3, ml-40j.7, ml-4by, ml-40j.8, ml-40j.9, ml-40j.10, ml-40j.11]
 ---
 
 # Kubernetes
@@ -114,7 +114,8 @@ public route of the first deployment exists before this check.
 This is the contract between the publish workflow (ml-40j.2), the chart (ml-627.2) and the kind
 test (ml-627.3). The method and its reasons are in
 [decision 0015](/decisions/0015-deployment-method.md). The publish workflow and the chart are
-built ([chart as built](#chart-as-built-ml-6272-pr-133)). The kind test is not built.
+built ([chart as built](#chart-as-built-ml-6272-pr-133)), and so is the kind test
+([tests](/architecture/testing.md), "Kind install test").
 
 | Item | Value |
 |---|---|
@@ -192,7 +193,9 @@ if `existingSecret`, `config` or a required network value is missing.
   version and SHA-256, and the schema commits, are fixed. The schemas are for Kubernetes 1.33.0.
 - `.github/workflows/chart.yml` runs `make chart` for each pull request and each push to `main`,
   with `contents: read` and no secrets.
-- No check installs the chart on a cluster. The kind test (ml-627.3) does this.
+- These checks do not install the chart. The kind test (`make kind`, `kind.yml`, ml-627.3,
+  PR #141) installs it on a throwaway kind cluster
+  ([tests](/architecture/testing.md), "Kind install test").
 
 ## Owner decisions of 2026-12-23 (first deployment)
 
@@ -393,10 +396,11 @@ Limits:
    named it on 2026-12-23.
 8. **DNS egress.** The chart permits DNS only to pods in `kube-system`. A cluster with a
    node-local DNS cache, or with its DNS in another namespace, can block the DNS queries. No test
-   covers this. The chart has no value for a different DNS peer.
-9. **README and `port-forward`.** The chart README says to try the app with
-   `kubectl port-forward` before the review. A login does not work with `port-forward` alone
-   (concern 4, option B). ml-627.3 has this sentence in its Files list.
+   covers this: the kind test has its DNS in `kube-system`. The chart has no value for a different DNS peer.
+9. **README and `port-forward` (closed, ml-627.3, PR #141).** The chart README now says to
+   serve `https://<public_host>` with a TLS proxy that only the user can use, for example in
+   front of `kubectl port-forward`. The port-forward alone is not sufficient: the login goes
+   back to `https://<public_host>/auth/callback`. The kind test checks this redirect.
 
 # Citations
 

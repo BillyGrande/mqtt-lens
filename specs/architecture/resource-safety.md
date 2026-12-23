@@ -6,9 +6,9 @@ status: draft
 tags: [resource-safety, beam, dos]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T20:05:10Z
+  at: 2026-12-23T21:20:00Z
 x-mqttlens-source: docs/DESIGN.md §7.3-7.5
-x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10, ml-dek.5, ml-dek.4, ml-40j.9, ml-4by, ml-40j.10]
+x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10, ml-dek.5, ml-dek.4, ml-40j.9, ml-4by, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11]
 ---
 
 # Store limits (T6)
@@ -245,22 +245,53 @@ The log event `store_limit` is rate-limited: at most one line per minute for eac
   in the `Dispatcher` and in each LiveView mailbox (for example 500 × 264 192 bytes, about
   132 MB, for one batch). With the copy a batch holds only the topic bytes, and the memory of
   the batches is not in `byte_budget`.
-- LiveView processes set `Process.flag(:max_heap_size, %{size: <~64 MiB>, kill: true, error_logger: true})`.
-  A runaway process dies; the browser reconnects.
+- LiveView processes set `Process.flag(:max_heap_size, %{size: <~64 MiB>, kill: true, error_logger: true, include_shared_binaries: true})`.
+  The binaries that the process refers to count too, because the frames of waiting events are
+  binaries outside the heap. A runaway process dies; the browser reconnects.
 - LiveView processes check `Process.info(self(), :message_queue_len)` when a batch arrives.
   Above 50 batches, they drop the queue and do a resync.
+- A LiveView with more than 100 waiting messages stops at its next event (see "Limit of the
+  waiting events").
 - `Broker`, `Store` and `Dispatcher` use `:message_queue_data, :off_heap`.
 - The message list in the UI is a LiveView stream with `limit: 200`, so neither the server
   process nor the browser keeps all messages.
 - As built (ml-dek.4, PR #119): `TopicsLive` sets the heap limit (64 MiB, in words) only on a
   connected mount under the socket limit. The static render runs in the HTTP request process
-  and has no limit. The mailbox check is `Dispatcher.overloaded?/0` at each batch, then
+  and has no limit; it takes its tree from the shared cache. The mailbox check is `Dispatcher.overloaded?/0` at each batch, then
   `Dispatcher.drain/0` and a resync. A paused page drops each batch and does not do the check.
 - As built (ml-40j.9, PR #137): the public endpoint accepts at most 800 connections and a
   WebSocket message in fragments of at most 65 536 bytes. The numbers and the memory reason are
   in [web security](/features/web-security.md), "Request limits".
 - As built (ml-4by, PR #136): the release has a fixed port table (`ERL_MAX_PORTS`, default
   65536; [deployment](/architecture/deployment.md), "Pod and release security").
+
+## Limit of the waiting events (as built, ml-y05.35.2.1, PR #140)
+
+- Before an event runs, the event hook of `MqttLensWeb.LiveLimits` reads the length of the
+  mailbox. With more than 100 waiting messages, the app logs `rate_limited` with the `sub` and
+  `limit=live_events`, with no value of an event, and stops the LiveView process. The event
+  does not run. The client connects again.
+- This applies to each event of a connected LiveView, also to an ignored one. It does not use
+  the clock. The count has all messages, so also the batches of the `Dispatcher`.
+- The limit is a constant in the code, not a config value.
+- Reason for 100: a key that repeats sends about 30 events per second, so a normal user can
+  have some tens of events that wait behind slow ones.
+- Memory reason, for a pod limit of 1 GiB: a waiting event keeps its WebSocket frame of at
+  most 64 KiB, so 100 frames are 6.25 MiB, and 25 MiB for the 4 sockets of one session. More
+  frames can arrive while one event runs. For this, the heap limit of `TopicsLive` (64 MiB,
+  binaries included) is the limit in bytes: 256 MiB for 4 sockets.
+- Test: `test/mqtt_lens_web/live_limits_mailbox_test.exs`.
+
+## Shared topic trees (as built, ml-y05.35.2.2, PR #142)
+
+- `MqttLensWeb.TopicTreeCache` keeps at most 32 MiB and 256 results. The size of a result is
+  `:erlang.external_size/1` of its key and its tree. The oldest result goes first. The newest
+  result always stays, also when it alone is above 32 MiB, so that the calls that wait for it
+  share its build.
+- The builds run one at a time in the cache process. After a build the process runs a garbage
+  collection, so the list of all topic names does not stay until the next build.
+- A page does not hold the full list of topic names. It holds only its tree
+  ([routes](/features/routes.md), "TopicsLive").
 
 # Atom safety (T7)
 
@@ -276,7 +307,8 @@ The log event `store_limit` is rate-limited: at most one line per minute for eac
 1. **Topics are never removed.** After `max_topics` new topics are dropped until restart. Open:
    is a topic eviction (for example topics with no message for N hours) necessary after the beta?
 2. **Mailbox check is approximate.** `message_queue_len` counts all messages, not only batches.
-   The LiveView limit of 50 uses this count. This is sufficient for T8.
+   The LiveView limits of 50 (batches) and 100 (events) use this count. This is sufficient for
+   T8.
 3. **Ingest bound is soft.** While the `Broker` waits in one `Store.put/1` call, the queue can
    grow above `ingest_queue_max`. Example: 1 Gbit/s for the full `store_call_timeout_ms`
    (1 000 ms) is about 125 MB more. A normal `put/1` takes microseconds. Open: can the emqtt

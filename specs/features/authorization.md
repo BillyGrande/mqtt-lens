@@ -6,12 +6,12 @@ status: approved
 tags: [authz, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T13:15:00Z
+  at: 2026-12-23T21:20:00Z
 verified:
   - by: human:BillyGrande
     at: 2026-11-28T00:00:00Z
 x-mqttlens-source: docs/DESIGN.md §5
-x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1, ml-1qx.2.1.2, ml-1qx.2.1.2.1, ml-1qx.2.1.3, ml-1qx.2.1.5, ml-1qx.2.1.6, ml-1qx.2.1.7, ml-6rc.1, ml-dek.2, ml-dek.3, ml-dek.4]
+x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1, ml-1qx.2.1.2, ml-1qx.2.1.2.1, ml-1qx.2.1.3, ml-1qx.2.1.5, ml-1qx.2.1.6, ml-1qx.2.1.7, ml-6rc.1, ml-dek.2, ml-dek.3, ml-dek.4, ml-y05.35.2.2, ml-40j.11]
 ---
 
 # Authorization
@@ -127,6 +127,12 @@ The check runs on the server, before any data goes into a render:
 
 - Tree: a node is listed only if the user can see at least one topic under it.
   Counts include only the visible topics. (Otherwise the counts leak hidden topics.)
+- Shared trees (as built, ml-y05.35.2.2, PR #142): pages share a built tree only through
+  `MqttLensWeb.TopicTreeCache`. The key is the full `scope.checked` of the view scope and the
+  set of open nodes, so a result never goes to a page with a different access
+  ([supervision tree](/architecture/supervision-tree.md), "TopicTreeCache"). A property test
+  compares the shared tree with a direct access check for random roles
+  (`test/mqtt_lens_web/live/topics_live_tree_cost_test.exs`).
 - Topic detail and history: "not found" if not allowed, the same as a topic that does not exist.
 - Live updates: each message in a batch is checked against the scope and the view filter.
 - The user's view filter can only narrow what the role allows. It never widens it.
