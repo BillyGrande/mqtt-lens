@@ -1,0 +1,11 @@
+# Negative control only: opens all ingress to the app. kind.sh removes it after the check.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: control-allow-all
+  namespace: mqtt-lens
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - {}

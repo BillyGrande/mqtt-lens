@@ -1,0 +1,52 @@
+{
+  "realm": "example",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "groups": [{ "name": "readers", "path": "/readers" }],
+  "clients": [
+    {
+      "clientId": "mqtt-lens",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "@CLIENT_SECRET@",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocol": "openid-connect",
+      "redirectUris": ["https://mqtt-lens.example.com/auth/callback"],
+      "webOrigins": ["https://mqtt-lens.example.com"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://mqtt-lens.example.com/auth/logged-out"
+      },
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "full.path": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "claim.name": "groups"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "reader",
+      "enabled": true,
+      "email": "reader@example.com",
+      "emailVerified": true,
+      "firstName": "Read",
+      "lastName": "Example",
+      "credentials": [{ "type": "password", "value": "@USER_PASSWORD@", "temporary": false }],
+      "groups": ["/readers"]
+    }
+  ]
+}

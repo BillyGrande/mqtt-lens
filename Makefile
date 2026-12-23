@@ -1,4 +1,4 @@
-.PHONY: setup check lint test tamper integration e2e chart
+.PHONY: setup check lint test tamper integration e2e chart kind
 
 setup:
 	mix deps.get
@@ -48,3 +48,7 @@ e2e:
 # Helm chart: helm lint, helm template, kubeconform. Needs helm and network. Needs no cluster.
 chart:
 	scripts/ci/chart.sh
+
+# Install test on a throwaway kind cluster. Needs Docker, kubectl, helm and Node. Not part of make check.
+kind:
+	scripts/ci/kind.sh

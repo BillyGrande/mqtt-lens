@@ -1,0 +1,56 @@
+# Probe pods with no NetworkPolicy, and the MQTT publisher of the test.
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: probe
+  namespace: proxy
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: probe
+      image: debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+      command: [sleep, infinity]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: probe
+  namespace: monitoring
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: probe
+      image: debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+      command: [sleep, infinity]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: probe
+  namespace: other
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: probe
+      image: debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+      command: [sleep, infinity]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: publisher
+  namespace: broker
+spec:
+  terminationGracePeriodSeconds: 0
+  enableServiceLinks: false
+  containers:
+    - name: publisher
+      image: eclipse-mosquitto:2.0@sha256:6a332cc7a8dbe011cbc076180cbb76b37c6f0f55809682ea08e7980ef0112ad9
+      command: [sleep, infinity]
+      env:
+        - name: PUBLISHER_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: publisher
+              key: password
