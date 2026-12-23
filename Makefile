@@ -1,4 +1,4 @@
-.PHONY: setup check lint test tamper integration
+.PHONY: setup check lint test tamper integration e2e
 
 setup:
 	mix deps.get
@@ -40,3 +40,7 @@ tamper:
 
 integration:
 	scripts/ci/integration.sh
+
+# Browser test (Playwright, Chromium only). Needs Docker and Node. Not part of make check.
+e2e:
+	scripts/ci/e2e.sh
