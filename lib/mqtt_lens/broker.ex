@@ -8,9 +8,10 @@ defmodule MqttLens.Broker do
   the store keeps the message, `Dispatcher.push/2`. A message that fails a check is dropped and
   counted with the `[:mqtt_lens, :ingest, :dropped]` telemetry event.
 
-  The `Broker` owns the reconnect: exponential backoff from 1 s to 60 s with full jitter,
-  reset after a connect and a subscribe that succeed. It never publishes and sets no Will
-  message.
+  The `Broker` owns the reconnect: exponential backoff from 1 s to 60 s with full jitter. The
+  retry count goes back to 0 only after a connection stayed up, with a successful subscribe,
+  for 60 s without a break. Thus a connection that fails soon after connect and subscribe does
+  not make a fast reconnect loop. The `Broker` never publishes and sets no Will message.
 
   Options of `start_link/1`: `:broker` (the map of `MqttLens.Config.Broker.load!/2`),
   `:limits` (the map of `MqttLens.Config.Limits.load!/1`), `:store` (a module with `put/1`),
@@ -35,6 +36,8 @@ defmodule MqttLens.Broker do
 
   @backoff_min 1_000
   @backoff_max 60_000
+  # A connection that is up for this time resets the retry count.
+  @stable_ms 60_000
   @connect_timeout_s 10
 
   defstruct [
@@ -48,6 +51,8 @@ defmodule MqttLens.Broker do
     client: nil,
     connection: :down,
     attempt: 0,
+    # Identifies the connection that is up, in the message of its stable timer.
+    stable_ref: nil,
     dropping: false,
     received: 0,
     dropped: 0
@@ -111,6 +116,11 @@ defmodule MqttLens.Broker do
   end
 
   def handle_info(:reconnect, %{client: nil} = state), do: {:noreply, connect(state)}
+
+  # The reference must be the one of the connection that is up now: the timer of a lost
+  # connection has no effect.
+  def handle_info({:stable, ref}, %{stable_ref: ref} = state) when is_reference(ref),
+    do: {:noreply, %{state | attempt: 0, stable_ref: nil}}
 
   # Unknown messages, and the exit of a client that is already closed, get no reaction. A
   # FunctionClauseError would put the arguments (topics) in the crash report (T17).
@@ -272,7 +282,9 @@ defmodule MqttLens.Broker do
   defp up(state) do
     log(:info, "broker_connected", event: :broker_connected)
     :telemetry.execute(@connection, %{count: 1}, %{state: :up})
-    %{state | connection: :up, attempt: 0}
+    ref = make_ref()
+    Process.send_after(self(), {:stable, ref}, @stable_ms)
+    %{state | connection: :up, stable_ref: ref}
   end
 
   # The client was up (or is half up) and is lost.
@@ -288,7 +300,7 @@ defmodule MqttLens.Broker do
     end
 
     Process.send_after(self(), :reconnect, backoff(state.attempt))
-    %{state | client: nil, connection: :down, attempt: state.attempt + 1}
+    %{state | client: nil, connection: :down, stable_ref: nil, attempt: state.attempt + 1}
   end
 
   defp log_disconnected(reason, nil) do
