@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Coverage gate for the Authz and Auth modules (ml-1qx.2, ml-afc.10).
+# Coverage gate for the security modules (ml-1qx.2, ml-afc.10, ml-dek.9).
 # Usage: scripts/ci/coverage.sh [REPORT]
 #   With REPORT: read the `mix test --cover` summary from the file REPORT.
 #   Without REPORT: run `mix test --cover` and read its output. Fail when mix fails.
@@ -11,6 +11,7 @@ modules=(
   MqttLens.Authz MqttLens.Authz.Scope MqttLens.Authz.Role MqttLens.Authz.Topic MqttLens.Display
   MqttLens.Auth.Sessions MqttLens.Auth.Flows MqttLens.Auth.Oidc MqttLens.Config.Oidc
   MqttLensWeb.Auth MqttLensWeb.AuthController
+  MqttLensWeb.LiveEvents MqttLensWeb.TopicTree MqttLensWeb.LiveLimits
 )
 
 if [ "$#" -gt 1 ]; then
