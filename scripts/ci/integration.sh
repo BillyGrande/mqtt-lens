@@ -34,6 +34,9 @@ printf '%s' "$conf" | grep -q '/realms/example' || { echo "integration: wrong re
 echo "integration: ingest tests (:emqx, subscribe-only user against EMQX)"
 mix test --only emqx
 
+echo "integration: Auth tests (:integration, full login and logout against Keycloak)"
+mix test --only integration
+
 echo "integration: image tests (:docker, builds and runs the container image)"
 mix test --only docker
 

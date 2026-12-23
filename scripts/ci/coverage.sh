@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# Coverage gate for the Authz modules (ml-1qx.2).
+# Coverage gate for the Authz and Auth modules (ml-1qx.2, ml-afc.10).
 # Usage: scripts/ci/coverage.sh [REPORT]
 #   With REPORT: read the `mix test --cover` summary from the file REPORT.
 #   Without REPORT: run `mix test --cover` and read its output. Fail when mix fails.
-# Pass only when each Authz module has exactly 100.00% in the percentage column.
+# Pass only when each listed module has exactly 100.00% in the percentage column.
 # Fail closed: a module that is missing from the report fails.
 set -euo pipefail
 
-modules=(MqttLens.Authz MqttLens.Authz.Scope MqttLens.Authz.Role MqttLens.Authz.Topic MqttLens.Display)
+modules=(
+  MqttLens.Authz MqttLens.Authz.Scope MqttLens.Authz.Role MqttLens.Authz.Topic MqttLens.Display
+  MqttLens.Auth.Sessions MqttLens.Auth.Flows MqttLens.Auth.Oidc MqttLens.Config.Oidc
+  MqttLensWeb.Auth MqttLensWeb.AuthController
+)
 
 if [ "$#" -gt 1 ]; then
   echo "usage: coverage.sh [REPORT]" >&2
@@ -49,4 +53,4 @@ done
 if [ "$fail" -ne 0 ]; then
   exit 1
 fi
-echo "coverage.sh: all Authz modules at 100.00%"
+echo "coverage.sh: all gated modules at 100.00%"

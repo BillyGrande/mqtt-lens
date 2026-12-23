@@ -20,7 +20,7 @@
       "description": "Example only. The secret below is a fake value for local use; every deployment sets its own client secret.",
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
-      "secret": "not-a-real-secret-example-only",
+      "secret": "fake-oidc-client-secret-example-only",
       "bearerOnly": false,
       "consentRequired": false,
       "frontchannelLogout": false,
@@ -33,7 +33,7 @@
       "webOrigins": ["http://localhost:4000"],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "http://localhost:4000/"
+        "post.logout.redirect.uris": "http://localhost:4000/auth/logged-out"
       },
       "protocolMappers": [
         {
@@ -72,6 +72,16 @@
       "lastName": "Example",
       "credentials": [{ "type": "password", "value": "not-a-real-password-ops", "temporary": false }],
       "groups": ["/mqtt-lens/ops"]
+    },
+    {
+      "username": "no-role-user",
+      "enabled": true,
+      "email": "no-role-user@example.invalid",
+      "emailVerified": true,
+      "firstName": "Norole",
+      "lastName": "Example",
+      "credentials": [{ "type": "password", "value": "not-a-real-password-no-role", "temporary": false }],
+      "groups": []
     }
   ]
 }
