@@ -6,9 +6,9 @@ status: draft
 tags: [testing]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T15:13:00Z
+  at: 2026-12-23T18:45:00Z
 x-mqttlens-source: docs/DESIGN.md §11
-x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9, ml-dek.7]
+x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9, ml-dek.7, ml-46y, ml-627.2, ml-40j.2, ml-40j.7]
 ---
 
 # Tests
@@ -127,8 +127,21 @@ These are LiveView tests in `make check`.
   list.
 - The tests do not send event names that start with `lv:`. LiveView handles these before
   `handle_event/3`.
-- Open point (ml-46y): the payload tests of `topics_live_xss_test.exs` can fail at random in
-  the step `:early_list`. The cause is not proved.
+- Fixed (ml-46y, PR #131): the payload tests of `topics_live_xss_test.exs` failed at random in
+  the step `:early_list`. The cause is proved, and it was in the test, not in `lib/`: the tree
+  timer (10 ms in the test) could run before or after the `:early_list` render, so the item page
+  and the twin page were different. Now the test sets a long interval for this step, renders
+  `:early_list`, then sends the timer message `:tree_tick` itself and renders `:early_tree`. If
+  `lib/` renames that message, this step fails.
+
+## Deployment checks (as built)
+
+- `test/scripts/helm_chart_test.exs` and `test/scripts/publish_workflow_test.exs` are part of
+  `make check`. `make chart` checks the chart with no cluster
+  ([deployment](/architecture/deployment.md), "Chart as built").
+- The publish workflow runs only in a simulator, with no push
+  ([supply chain](/architecture/supply-chain.md), "Publish workflow").
+- The kind test (ml-627.3) is planned. It is not built.
 
 ## Coverage gate (as built, ml-1qx.2, ml-dek.1, ml-afc.10, ml-dek.9)
 

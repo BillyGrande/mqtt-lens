@@ -5,9 +5,9 @@ description: The owner pushes a tag, a workflow publishes the signed image and t
 status: draft
 tags: [deployment, release, helm, supply-chain, security]
 generated:
-  by: claude-opus-5-6
-  at: 2026-12-23T17:29:27Z
-x-mqttlens-beads: [ml-40j.3, ml-40j.2, ml-627.2, ml-627.3]
+  by: claude-sonnet-5-6
+  at: 2026-12-23T18:45:00Z
+x-mqttlens-beads: [ml-40j.3, ml-40j.2, ml-627.2, ml-627.3, ml-40j.7]
 ---
 
 # Context
@@ -27,6 +27,14 @@ These rules stay: the owner makes each tag and each deployment (H5,
 [merge on the owner's word](/decisions/0012-merge-on-owner-word.md)), and no public route exists
 before the M8 security review passes ([no IP allow-list](/decisions/0005-no-ip-allow-list.md)).
 
+Later on 2026-12-23 the owner made two exceptions for the first deployment
+([deployment](/architecture/deployment.md), "Owner decisions of 2026-12-23"):
+
+- A public route is permitted before the M8 security review. The public app then has no security
+  review yet. The review still comes.
+- The owner told the main session to install the app on the cluster that the owner named. The
+  owner still makes the tag.
+
 # Decision
 
 This is a proposal. It is not in force until the owner approves it.
@@ -38,12 +46,14 @@ This is a proposal. It is not in force until the owner approves it.
    The rules are in [supply chain](/architecture/supply-chain.md), "Publish workflow".
 3. **Pin.** The published chart holds the digest of the published image. Thus one chart version
    selects one image. The owner selects the chart by version. The cluster pulls the image by digest.
-4. **Install.** The owner verifies the signatures, then runs `helm upgrade --install` by hand.
+4. **Install.** The owner (or the main session, on a direct instruction of the owner) verifies
+   the signatures, then runs `helm upgrade --install` by hand.
    The steps are in [deployment](/architecture/deployment.md), "First deployment (owner steps)".
 5. **Two repositories.** The chart in this repo is generic. The values of a real cluster are in
    the deployment repo of the owner. The split is below.
 6. **No public route by default.** `httpRoute.enabled` and `ingress.enabled` are `false`.
-   The M8 security review is the gate for a public route.
+   The M8 security review is the gate for a public route. The first deployment has an owner
+   exception.
 
 ## Who owns which file
 
@@ -96,13 +106,17 @@ values file stay the same.
   pushes an image or a chart by hand.
 - A version is never published two times. A bad version is corrected with a new version.
 - Agents test the chart only with `helm lint`, `helm template`, `helm package` and a kind cluster.
-  Agents have no access to a real cluster.
+  Agents do not use a real cluster, except on a direct instruction of the owner.
+- As built: the publish workflow (PR #132) and the chart (PR #133) are on `main`
+  ([supply chain](/architecture/supply-chain.md), [deployment](/architecture/deployment.md)).
+  The kind test (ml-627.3) is not built.
 - A cluster does not check signatures. The check is a step of the owner (option A).
 
 # Open questions
 
 1. **Approval of option A.** The owner confirms the recommendation, or selects option B.
-2. **Private install before M8.** Is an install with no HTTPRoute and no Ingress permitted before
+2. **Private install before M8.** Closed for the first deployment by the owner exception of
+   2026-12-23. Open for each other deployment: is an install with no HTTPRoute and no Ingress permitted before
    the M8 security review passes? The options and the proposal are in
    [deployment](/architecture/deployment.md), concern 4.
 3. **Protection of the tag.** Agents on the machine of the owner use the GitHub account of the

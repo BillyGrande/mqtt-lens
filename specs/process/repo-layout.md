@@ -5,9 +5,10 @@ description: Target layout of the repository.
 status: draft
 tags: [process, layout]
 generated:
-  by: claude-sonnet-5-5
-  at: 2026-11-24T10:19:47Z
+  by: claude-sonnet-5-6
+  at: 2026-12-23T18:45:00Z
 x-mqttlens-source: docs/DEVELOPMENT.md §10
+x-mqttlens-beads: [ml-40j.4, ml-40j.7]
 ---
 
 # Repository layout (target)
@@ -26,8 +27,8 @@ LICENSE                   Apache-2.0
 .beads/                   beads config (data in Dolt, synced through refs/dolt/data)
 specs/                    OKF bundle (/process/okf-specs.md)
 lib/ test/ assets/ config/ priv/
-deploy/                   generic example manifests + docker-compose for EMQX + Keycloak
+deploy/                   generic Helm chart (helm/mqtt-lens) + docker-compose for EMQX + Keycloak
 evals/                    after the MVP (/process/evals.md)
-.github/workflows/        ci.yml, integration.yml, weekly-scan.yml
-Makefile                  setup | check | lint | test | integration  (non-zero exit on failure)
+.github/workflows/        ci.yml, integration.yml, e2e.yml, image.yml, chart.yml, publish.yml, weekly-scan.yml
+Makefile                  setup | check | lint | test | integration | e2e | chart | tamper  (non-zero exit on failure)
 ```
