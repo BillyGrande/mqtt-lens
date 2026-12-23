@@ -125,11 +125,15 @@ app_pod() {
     --output 'jsonpath={.items[0].metadata.name}'
 }
 
-# True when the broker in the deployment $1 has the session of the app.
+# True when the broker in the deployment $1 has the session of the app. `emqx ctl` of EMQX
+# 6.2 ends with status 1 when it lists a client, so the output decides. An output that is not
+# a client list is an error, not "no client".
 broker_has_app() {
   local out
-  out="$(k --namespace broker exec "deployment/$1" -- emqx ctl clients list)" || return 1
-  [[ "$out" == *mqtt-lens-kind*"connected=true"* ]]
+  out="$(k --namespace broker exec "deployment/$1" -- emqx ctl clients list 2>&1)" || true
+  [[ "$out" == *"Client("* || "$out" == *"No clients."* ]] ||
+    fail "no client list from the broker $1: $out"
+  grep -q '^Client(mqtt-lens-kind,.* connected=true' <<<"$out"
 }
 
 # Prints "open", "timeout" or "refused". An exec that does not work is an error.
