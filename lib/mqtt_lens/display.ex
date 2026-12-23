@@ -121,15 +121,20 @@ defmodule MqttLens.Display do
   end
 
   # Removes an incomplete last UTF-8 sequence. Any other invalid data is an error.
-  defp drop_incomplete_tail(data) do
-    case :unicode.characters_to_binary(data) do
-      text when is_binary(text) ->
-        {:ok, text}
+  defp drop_incomplete_tail(data), do: data |> :unicode.characters_to_binary() |> utf8_prefix()
 
-      {_, prefix, rest} ->
-        # OTP reports some impossible sequences as incomplete too, so check the rest.
-        if Enum.any?(@completions, &String.valid?(rest <> &1)), do: {:ok, prefix}, else: :error
-    end
+  @doc false
+  # The valid text of a result of :unicode.characters_to_binary/1. Public only for tests.
+  @spec utf8_prefix(binary() | {:error | :incomplete, binary(), binary() | iolist()}) ::
+          {:ok, binary()} | :error
+  def utf8_prefix(text) when is_binary(text), do: {:ok, text}
+
+  def utf8_prefix({_, prefix, rest}) do
+    # The BIF gives the rest as a list if it stops and continues inside a bad sequence.
+    rest = IO.iodata_to_binary(rest)
+
+    # OTP reports some impossible sequences as incomplete too, so check the rest.
+    if Enum.any?(@completions, &String.valid?(rest <> &1)), do: {:ok, prefix}, else: :error
   end
 
   # At most @max_bytes of valid UTF-8, cut at a code point boundary.
