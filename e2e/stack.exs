@@ -13,6 +13,7 @@
 
 defmodule E2e.Stack do
   alias MqttLens.Config
+  alias MqttLensWeb.TopicTree
   alias MqttLensWeb.XssCorpus
 
   @support "test/support/integration"
@@ -137,6 +138,7 @@ defmodule E2e.Stack do
       name: payload.name,
       source: payload.source,
       topic: topic,
+      topicAttribute: TopicTree.to_attribute(topic),
       shownTopic: shown,
       text:
         case payload.text do
