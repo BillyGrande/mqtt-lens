@@ -54,7 +54,7 @@ defmodule MqttLensWeb.TopicsLiveUpdatesTest do
   | `[phx-click="resume"]` | One button, only when the page is paused. |
 
   An entry has no payload. The raw topic is not in the list, except in the attribute
-  `phx-value-topic`.
+  `phx-value-topic`. There each CR is `"+"` (ml-ljf, `topics_live_cr_test.exs`).
 
   ## Not fixed by these tests
 

@@ -25,7 +25,8 @@ defmodule MqttLensWeb.TopicsLiveXssTest do
   `data-tree-node`, `phx-value-node` and `phx-value-topic` have the raw topic path (contract of
   ml-dek.3): the server must get back the name as it is stored. A browser runs nothing from
   these attributes and does not show them. For these three attributes only, the test permits
-  the exact path of the item and no other value. Each other attribute has no exception.
+  the exact path of the item and no other value. Each other attribute has no exception. A CR in
+  the path is `"+"` in these attributes, because an HTML parser changes CR to LF (ml-ljf).
 
   Not async: the tests replace the registered processes `MqttLens.Auth.Sessions` and
   `MqttLens.Store`, and change the application env.
@@ -169,8 +170,8 @@ defmodule MqttLensWeb.TopicsLiveXssTest do
     text
   end
 
-  # An HTML parser changes CR and CRLF in the source to LF, also in an attribute.
-  defp parsed(text), do: String.replace(text, ["\r\n", "\r"], "\n")
+  # The path as the raw path attributes hold it: each CR is "+" (ml-ljf).
+  defp attribute_path(path), do: String.replace(path, "\r", "+")
 
   # All elements of the page: {tag, attributes}.
   defp elements(tree) do
@@ -206,7 +207,7 @@ defmodule MqttLensWeb.TopicsLiveXssTest do
   end
 
   defp assert_inert(pages, topic) do
-    paths = topic |> path() |> Enum.map(&parsed/1)
+    paths = topic |> path() |> Enum.map(&attribute_path/1)
 
     for {step, html} <- pages do
       tree = html |> parse() |> LazyHTML.to_tree()
@@ -224,7 +225,7 @@ defmodule MqttLensWeb.TopicsLiveXssTest do
   end
 
   defp assert_inert_attribute(name, value, paths, place) when name in @raw_path_attrs,
-    do: assert(parsed(value) in paths, "not the path of the topic: #{place}")
+    do: assert(value in paths, "not the path of the topic: #{place}")
 
   defp assert_inert_attribute(name, value, _paths, place) do
     refute name =~ ~r/\Aon/i, "event handler attribute #{place}"
@@ -303,7 +304,7 @@ defmodule MqttLensWeb.TopicsLiveXssTest do
 
         # The tree: only the first level at first, then all levels.
         shown_levels = String.split(shown, "/")
-        nodes = topic |> path() |> Enum.map(&parsed/1) |> Enum.zip(shown_levels)
+        nodes = topic |> path() |> Enum.map(&attribute_path/1) |> Enum.zip(shown_levels)
         first = Map.new(Enum.take(nodes, 1))
 
         for step <- [:early_tree, :static, :connected],

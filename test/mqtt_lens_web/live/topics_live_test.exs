@@ -41,7 +41,8 @@ defmodule MqttLensWeb.TopicsLiveTest do
 
   In the tree, `<node>` is the `node` value of `MqttLensWeb.TopicTree.children/3`: the raw
   path, not sanitized. The raw path is only in the three attributes `data-tree-node`,
-  `phx-value-node` and `phx-value-topic`.
+  `phx-value-node` and `phx-value-topic`. There each CR is `"+"` (ml-ljf,
+  `topics_live_cr_test.exs`).
 
   | Selector | Element |
   |---|---|
