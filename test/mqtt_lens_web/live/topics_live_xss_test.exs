@@ -46,6 +46,7 @@ defmodule MqttLensWeb.TopicsLiveXssTest do
 
   @raw_path_attrs ["data-tree-node", "phx-value-node", "phx-value-topic"]
   @views ["text", "json", "hex"]
+  @tree_interval_ms 10
 
   setup do
     put_test_env(LiveLimits,
@@ -54,7 +55,7 @@ defmodule MqttLensWeb.TopicsLiveXssTest do
       sockets_total: 1_000
     )
 
-    put_test_env(TopicsLive, tree_interval_ms: 10)
+    put_test_env(TopicsLive, tree_interval_ms: @tree_interval_ms)
     start_test_sessions(max_per_sub: 1_000)
     :ok
   end
@@ -106,10 +107,17 @@ defmodule MqttLensWeb.TopicsLiveXssTest do
     start_test_store()
 
     # A page that is open before the topic exists gets it from a batch.
+    # The interval is long, so the timer cannot refresh the tree before the first render. Then
+    # the test sends the message of the timer (ml-46y).
     {:ok, early, _html} = live(new_conn(), "/")
+    Application.put_env(:mqtt_lens, TopicsLive, tree_interval_ms: 60_000)
     early_list = batch(early, topic, payload)
-    wait_until(fn -> present?(render(early), "[data-tree-node]") end)
+    Application.put_env(:mqtt_lens, TopicsLive, tree_interval_ms: @tree_interval_ms)
+    refute present?(early_list, "[data-tree-node]"), "the tree refresh came before :early_list"
+    send(early.pid, :tree_tick)
+    _ = :sys.get_state(early.pid)
     early_tree = render(early)
+    assert present?(early_tree, "[data-tree-node]"), "no tree refresh before :early_tree"
 
     conn = get(new_conn(), "/")
     static = html_response(conn, 200)
