@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "mqtt-lens.fullname" . }}
+  labels:
+    {{- include "mqtt-lens.labels" . | nindent 4 }}
+data:
+  mqtt-lens.toml: {{ required "config is required: set it to the text of mqtt-lens.toml" .Values.config | toJson }}

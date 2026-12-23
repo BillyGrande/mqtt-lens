@@ -1,0 +1,57 @@
+# Values of the mqtt-lens chart. See README.md. values.schema.json refuses unknown keys.
+
+image:
+  repository: ghcr.io/billygrande/mqtt-lens
+  # Empty: the appVersion of the chart.
+  tag: ""
+  # "sha256:<64 hex>". If set, the pod uses repository@digest and ignores the tag.
+  digest: ""
+
+imagePullSecrets: []
+
+# REQUIRED. The name of a Secret that you make. It is mounted at /run/secrets/mqtt-lens.
+# The chart never makes a Secret.
+existingSecret: ""
+
+# REQUIRED. The text of mqtt-lens.toml. It goes into a ConfigMap, so it must have no secret.
+config: ""
+
+# The app keeps messages in memory. Set the limit to agree with limits.byte_budget
+# in config (the default of the app is 256 MiB).
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+nodeSelector: {}
+tolerations: []
+
+networkPolicy:
+  enabled: true
+  # REQUIRED when enabled. The namespace of the reverse proxy: it can reach port 4000.
+  proxyNamespace: ""
+  # REQUIRED when enabled. The namespace of the metrics collector: it can reach port 9090.
+  monitoringNamespace: ""
+  egress:
+    # REQUIRED when enabled. A list of {to: [NetworkPolicyPeer], ports: [TCP port]}.
+    broker: []
+    # REQUIRED when enabled. The issuer origin and each other back-channel origin.
+    oidc: []
+
+# No public route by default. Do not turn one on before the security review of the app.
+httpRoute:
+  enabled: false
+  host: ""
+  # Each entry: name, and optionally namespace, sectionName, port.
+  parentRefs: []
+
+ingress:
+  enabled: false
+  host: ""
+  className: ""
+  annotations: {}
+  # Name of a TLS Secret that you (or cert-manager) make for the host.
+  tlsSecretName: ""

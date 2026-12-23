@@ -1,0 +1,103 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "mqtt-lens.fullname" . }}
+  labels:
+    {{- include "mqtt-lens.labels" . | nindent 4 }}
+spec:
+  # Fixed: the sessions are in the memory of the pod.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "mqtt-lens.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "mqtt-lens.labels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ .Values.config | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mqtt-lens
+          image: {{ include "mqtt-lens.image" . | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: PHX_SERVER
+              value: "true"
+            # The release writes a copy of sys.config here at each start.
+            - name: RELEASE_TMP
+              value: /app/tmp
+          ports:
+            - name: http
+              containerPort: 4000
+              protocol: TCP
+            - name: ops
+              containerPort: 9090
+              protocol: TCP
+          # /readyz fails while the broker is down, so only readiness uses it.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: ops
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: ops
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: ops
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/mqtt-lens
+              readOnly: true
+            - name: secrets
+              mountPath: /run/secrets/mqtt-lens
+              readOnly: true
+            - name: tmp
+              mountPath: /app/tmp
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "mqtt-lens.fullname" . }}
+        - name: secrets
+          secret:
+            secretName: {{ required "existingSecret is required: the name of a Secret that you make" .Values.existingSecret | quote }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

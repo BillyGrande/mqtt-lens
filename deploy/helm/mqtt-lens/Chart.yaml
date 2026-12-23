@@ -1,0 +1,9 @@
+apiVersion: v2
+name: mqtt-lens
+description: Read-only web viewer for an MQTT broker, with OIDC login.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/BillyGrande/mqtt-lens
+sources:
+  - https://github.com/BillyGrande/mqtt-lens

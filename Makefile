@@ -1,4 +1,4 @@
-.PHONY: setup check lint test tamper integration e2e
+.PHONY: setup check lint test tamper integration e2e chart
 
 setup:
 	mix deps.get
@@ -44,3 +44,7 @@ integration:
 # Browser test (Playwright, Chromium only). Needs Docker and Node. Not part of make check.
 e2e:
 	scripts/ci/e2e.sh
+
+# Helm chart: helm lint, helm template, kubeconform. Needs helm and network. Needs no cluster.
+chart:
+	scripts/ci/chart.sh

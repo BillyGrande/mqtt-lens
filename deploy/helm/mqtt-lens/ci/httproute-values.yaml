@@ -1,0 +1,37 @@
+# Example with an HTTPRoute (Gateway API). All names are examples.
+existingSecret: mqtt-lens-secrets
+config: |
+  public_host = "mqtt-lens.example.com"
+  check_origin = ["https://mqtt-lens.example.com"]
+
+  [oidc]
+  issuer = "https://idp.example.com/realms/example"
+  client_id = "mqtt-lens"
+  client_secret_file = "/run/secrets/mqtt-lens/oidc_client_secret"
+
+  [broker]
+  host = "broker.example.com"
+  port = 8883
+  tls = true
+  username = "mqtt-lens"
+networkPolicy:
+  proxyNamespace: proxy
+  monitoringNamespace: monitoring
+  egress:
+    broker:
+      - to:
+          - ipBlock:
+              cidr: 192.0.2.10/32
+        ports: [8883]
+    oidc:
+      - to:
+          - ipBlock:
+              cidr: 198.51.100.10/32
+        ports: [443]
+httpRoute:
+  enabled: true
+  host: mqtt-lens.example.com
+  parentRefs:
+    - name: public-gateway
+      namespace: proxy
+      sectionName: https

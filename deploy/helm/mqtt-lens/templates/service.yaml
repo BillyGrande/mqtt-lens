@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "mqtt-lens.fullname" . }}
+  labels:
+    {{- include "mqtt-lens.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "mqtt-lens.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 4000
+      targetPort: http
+      protocol: TCP
+---
+# The operations port has its own Service, so that a public route cannot reach it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "mqtt-lens.fullname" . }}-metrics
+  labels:
+    {{- include "mqtt-lens.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "mqtt-lens.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 9090
+      targetPort: ops
+      protocol: TCP
