@@ -25,3 +25,27 @@
 [data-phx-session], [data-phx-teleported-src] { display: contents }
 
 /* This file is for your main application CSS */
+
+/* TopicsLive: topic tree and topic detail */
+.topics-page { @apply mx-auto max-w-7xl space-y-4 p-4 text-sm; }
+.topics-header { @apply flex items-center justify-between gap-4 border-b border-zinc-300 pb-3; }
+.topics-filter { @apply flex gap-2; }
+.topics-filter input { @apply w-full max-w-md rounded border border-zinc-300 px-2 py-1; }
+.topics-button { @apply cursor-pointer rounded border border-zinc-300 px-3 py-1 hover:bg-zinc-100; }
+.topics-button[aria-pressed="true"] { @apply border-zinc-800 bg-zinc-800 text-white; }
+.topics-muted { @apply text-zinc-500; }
+.topics-error { @apply text-red-700; }
+.topics-columns { @apply grid items-start gap-4 md:grid-cols-[minmax(16rem,1fr)_2fr]; }
+.topic-tree { @apply overflow-x-auto rounded border border-zinc-300 p-2; }
+.topic-tree ul ul { @apply ml-3 border-l border-zinc-200 pl-2; }
+.tree-row { @apply flex items-center gap-2 py-0.5 whitespace-nowrap; }
+.tree-toggle { @apply inline-block w-5 shrink-0 text-center font-mono; }
+button.tree-toggle { @apply cursor-pointer rounded border border-zinc-300; }
+.tree-topic { @apply cursor-pointer text-blue-700 underline; }
+.tree-count { @apply ml-auto pl-3 text-zinc-500 tabular-nums; }
+.topic-detail { @apply min-w-0 space-y-3 rounded border border-zinc-300 p-3; }
+.topic-detail h2 { @apply font-mono text-base font-semibold break-all; }
+.detail-meta { @apply flex flex-wrap gap-x-4 gap-y-1 text-zinc-600; }
+.detail-views { @apply flex gap-2; }
+.detail-notice { @apply text-amber-700; }
+.topic-detail pre { @apply max-h-[32rem] overflow-auto rounded bg-zinc-100 p-2 font-mono whitespace-pre-wrap break-all; }
