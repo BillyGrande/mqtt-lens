@@ -15,10 +15,15 @@ defmodule MqttLens.LogFilter do
       exception becomes its module; any other reason becomes `:redacted`. The last message,
       the state, the queue and the process dictionary are removed. The module names in the
       stack frames stay, so the crash stays visible.
+    * The location of a stack frame keeps only known values: a printable `:file`, an integer
+      `:line` and the atom `:module` of `:error_info`. All other keys are removed, also the
+      `cause` of a failed binary construction, which holds the bad value. A frame of an
+      unknown shape becomes `:redacted`.
     * All other log events are not changed (`:ignore`).
 
   The filter never raises: an event of an unknown shape is not changed, or it is dropped when
-  the rewrite fails.
+  the rewrite fails. An unknown shape of a stack frame or of its location does not drop the
+  crash report: only the unknown value is removed.
 
   Spec: architecture/observability.md ("Crash reports and library log events (T17)"), owner
   decision ml-mna.3.6.
@@ -116,15 +121,32 @@ defmodule MqttLens.LogFilter do
 
   defp process_info(info) do
     Enum.map(info, fn
-      {:initial_call, mfa} -> {:initial_call, frame_mfa(mfa)}
-      {:error_info, {class, why, stack}} -> {:error_info, {class, reason(why), stack(stack)}}
-      {:error_info, _} -> {:error_info, {:error, :redacted, []}}
-      {:dictionary, dict} -> {:dictionary, dictionary(dict)}
-      {:messages, _} -> {:messages, []}
-      {:current_stacktrace, stack} -> {:current_stacktrace, stack(stack)}
-      {:process_label, _} -> {:process_label, :redacted}
-      {key, value} -> {key, value}
-      _other -> :redacted
+      {:initial_call, mfa} ->
+        {:initial_call, frame_mfa(mfa)}
+
+      {:error_info, {class, why, stack}} when class in [:error, :exit, :throw] ->
+        {:error_info, {class, reason(why), stack(stack)}}
+
+      {:error_info, _} ->
+        {:error_info, {:error, :redacted, []}}
+
+      {:dictionary, dict} ->
+        {:dictionary, dictionary(dict)}
+
+      {:messages, _} ->
+        {:messages, []}
+
+      {:current_stacktrace, stack} ->
+        {:current_stacktrace, stack(stack)}
+
+      {:process_label, _} ->
+        {:process_label, :redacted}
+
+      {key, value} ->
+        {key, value}
+
+      _other ->
+        :redacted
     end)
   end
 
@@ -158,7 +180,7 @@ defmodule MqttLens.LogFilter do
   defp statem_reason(other), do: exit_reason(other)
 
   defp reason(why) when is_atom(why), do: why
-  defp reason(%{__exception__: true, __struct__: module}), do: module
+  defp reason(%{__exception__: true, __struct__: module}) when is_atom(module), do: module
   defp reason({:shutdown, why}) when is_atom(why), do: {:shutdown, why}
   defp reason(_why), do: :redacted
 
@@ -178,15 +200,54 @@ defmodule MqttLens.LogFilter do
   defp proper_list?([_ | tail]), do: proper_list?(tail)
   defp proper_list?(_other), do: false
 
-  defp frame({m, f, args, loc}) when is_list(args), do: {m, f, length(args), loc}
-  defp frame({m, f, arity, loc}) when is_integer(arity), do: {m, f, arity, loc}
-  defp frame({fun, args, loc}) when is_list(args), do: {fun, length(args), loc}
-  defp frame({fun, arity, loc}) when is_integer(arity), do: {fun, arity, loc}
+  # Allow-list: only the known parts of a frame and of its location go into the report.
+  defp frame({m, f, args, loc}) when is_atom(m) and is_atom(f) do
+    case arity(args) do
+      :unknown -> :redacted
+      arity -> {m, f, arity, location(loc)}
+    end
+  end
+
+  defp frame({fun, args, loc}) when is_function(fun) do
+    case arity(args) do
+      :unknown -> :redacted
+      arity -> {fun, arity, location(loc)}
+    end
+  end
+
   defp frame(_other), do: :redacted
 
-  defp frame_mfa({m, f, args}) when is_list(args), do: {m, f, length(args)}
-  defp frame_mfa({m, f, arity}) when is_integer(arity), do: {m, f, arity}
+  defp frame_mfa({m, f, args}) when is_atom(m) and is_atom(f) do
+    case arity(args) do
+      :unknown -> :redacted
+      arity -> {m, f, arity}
+    end
+  end
+
   defp frame_mfa(_other), do: :redacted
+
+  # The args of a frame, or their number.
+  defp arity(arity) when is_integer(arity) and arity >= 0, do: arity
+
+  defp arity(args) do
+    if proper_list?(args), do: length(args), else: :unknown
+  end
+
+  defp location(location) do
+    if proper_list?(location), do: Enum.flat_map(location, &location_entry/1), else: []
+  end
+
+  defp location_entry({:file, file}) do
+    if :io_lib.printable_unicode_list(file), do: [file: file], else: []
+  end
+
+  defp location_entry({:line, line}) when is_integer(line), do: [line: line]
+
+  # The Elixir translator needs the module. The cause holds the bad value.
+  defp location_entry({:error_info, %{module: module}}) when is_atom(module),
+    do: [error_info: %{module: module}]
+
+  defp location_entry(_other), do: []
 
   # --- emqtt log events -----------------------------------------------------
 
