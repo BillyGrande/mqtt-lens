@@ -11,6 +11,11 @@ defmodule MqttLens.LogFilterRestTest do
     * The `crash_reason` metadata stays `{reason, stacktrace}` and has no value.
     * The event is not dropped.
 
+  The same is true for each other exception with a value in its text or in its stack, for
+  example KeyError, FunctionClauseError and MatchError (criterion 6). Only what is on an
+  allow-list goes into the log. The tests also use an exception module that only this file has,
+  so a list of known exceptions with a value is not sufficient.
+
   The events come from their real source: `Task`, the emulator and Bandit. The application is
   active, so its primary filter runs before the translator of Elixir. The test handler gets
   each event after all primary filters, and the test formats it as the console does.
@@ -48,6 +53,44 @@ defmodule MqttLens.LogFilterRestTest do
     end
   end
 
+  defmodule OddError do
+    @moduledoc false
+    defexception [:value]
+
+    @impl true
+    def message(%{value: value}), do: "odd value: #{inspect(value)}"
+  end
+
+  defmodule Failure do
+    @moduledoc false
+    # Each function call stays in a tuple, so the frame of `fail/2` stays in the stack.
+
+    def fail(:key_of_map, value), do: {:done, map(:name, value).missing}
+    def fail(:key_fetch, value), do: {:done, Map.fetch!(map(:name, value), :missing)}
+    def fail(:key_is_value, value), do: {:done, Map.fetch!(map(:name, 1), value)}
+    def fail(:function_clause, value), do: {:done, only_zero(value)}
+    def fail(:case_clause, value), do: {:done, case(value, do: (0 -> :zero))}
+    def fail(:runtime, value), do: raise("text: #{inspect(value)}")
+    def fail(:odd, value), do: raise(OddError, value: value)
+    def fail(:erlang, value), do: :erlang.error({:odd_reason, value})
+    def fail(:throw, value), do: throw({:odd_throw, value})
+
+    def fail(:match, value) do
+      {:ok, result} = value
+      {:done, result}
+    end
+
+    # The process ends with an exception struct, not with the reason of the VM.
+    def refail(kind, value) do
+      fail(kind, value)
+    rescue
+      error -> reraise error, __STACKTRACE__
+    end
+
+    defp only_zero(0), do: :zero
+    defp map(key, value), do: Map.new([{key, value}])
+  end
+
   defmodule Job do
     @moduledoc false
     # The kind and the value for the HTTP tests. They are not in the request, so they are not
@@ -58,8 +101,10 @@ defmodule MqttLens.LogFilterRestTest do
     def put(job), do: Agent.update(__MODULE__, fn _old -> job end)
 
     def run do
-      {kind, value} = Agent.get(__MODULE__, & &1)
-      byte_size(Builder.build(kind, value))
+      case Agent.get(__MODULE__, & &1) do
+        {:fail, kind, value} -> Failure.fail(kind, value)
+        {kind, value} -> byte_size(Builder.build(kind, value))
+      end
     end
   end
 
@@ -177,6 +222,74 @@ defmodule MqttLens.LogFilterRestTest do
     for path <- ["/plug", "/router", "/live"], {kind, value} <- cases() do
       {{path, kind}, line(kind, value), fn -> request(port, path, {kind, value}) end}
     end
+  end
+
+  # The other failures (criterion 6), with the exception type that the log must name. A
+  # throw and an error reason of Erlang code have no exception type.
+  defp failures do
+    [
+      key_of_map: "KeyError",
+      key_fetch: "KeyError",
+      key_is_value: "KeyError",
+      function_clause: "FunctionClauseError",
+      match: "MatchError",
+      case_clause: "CaseClauseError",
+      runtime: "RuntimeError",
+      odd: "OddError",
+      erlang: "",
+      throw: ""
+    ]
+  end
+
+  # {name, exception type, place, function that starts the crash}.
+  defp other_crashes(path) do
+    start = failure_starter(path)
+
+    for {kind, type} <- failures(), {name, run} <- start.(kind, @payload) do
+      {{name, kind}, type, elem(unfiltered_failure(kind, @payload), 1), run}
+    end
+  end
+
+  defp failure_starter(:task) do
+    fn kind, value ->
+      [
+        fun: fn -> elem(Task.start(fn -> Failure.fail(kind, value) end), 1) end,
+        exception: fn -> elem(Task.start(fn -> Failure.refail(kind, value) end), 1) end,
+        args: fn -> elem(Task.start(Failure, :fail, [kind, value]), 1) end
+      ]
+    end
+  end
+
+  defp failure_starter(:spawn) do
+    fn kind, value ->
+      [
+        fun: fn -> spawn(fn -> Failure.fail(kind, value) end) end,
+        exception: fn -> spawn(fn -> Failure.refail(kind, value) end) end,
+        args: fn -> spawn(Failure, :fail, [kind, value]) end
+      ]
+    end
+  end
+
+  defp failure_starter(:http) do
+    port = start_http()
+
+    fn kind, value ->
+      for path <- ["/plug", "/router", "/live"] do
+        {path, fn -> request(port, path, {:fail, kind, value}) end}
+      end
+    end
+  end
+
+  # The text of the failure with no filter, and its place: the first frame of `Failure`.
+  defp unfiltered_failure(kind, value) do
+    Failure.fail(kind, value)
+    flunk("fail(#{inspect(kind)}, _) does not fail")
+  catch
+    class, reason ->
+      {Failure, function, args, location} = List.keyfind(__STACKTRACE__, Failure, 0)
+      arity = if is_list(args), do: length(args), else: args
+      line = Keyword.fetch!(location, :line)
+      {Exception.format(class, reason, __STACKTRACE__), {function, arity, line}}
   end
 
   defp supervised_task(kind, value) do
@@ -351,12 +464,59 @@ defmodule MqttLens.LogFilterRestTest do
     end
   end
 
+  # --- the same for the other exceptions (criterion 6) --------------------------------------
+
+  defp assert_other_no_value(path) do
+    for {name, _type, _place, run} <- other_crashes(path) do
+      {log, events} = crash(run)
+      assert leaks(log) == [], "#{inspect(name)}: the log has a part of the value:\n#{log}"
+      messages = Enum.map(events, & &1.msg)
+      assert leaks(dump(messages)) == [], "#{inspect(name)}: the message has a part of the value"
+    end
+  end
+
+  defp assert_other_type_and_place(path) do
+    for {name, type, {function, arity, line}, run} <- other_crashes(path) do
+      {log, _events} = crash(run)
+      assert log =~ "[error]", "#{inspect(name)}: no error log:\n#{log}"
+      assert log =~ type, "#{inspect(name)}: no exception type #{type}:\n#{log}"
+      assert log =~ "#{@file_name}:#{line}", "#{inspect(name)}: no line:\n#{log}"
+
+      assert log =~ "#{inspect(Failure)}.#{function}/#{arity}",
+             "#{inspect(name)}: no function with its arity:\n#{log}"
+    end
+  end
+
+  defp assert_other_clean_metadata(path) do
+    for {name, _type, {function, arity, _line}, run} <- other_crashes(path) do
+      {_log, events} = crash(run)
+      reasons = crash_reasons(events)
+      assert reasons != [], "#{inspect(name)}: no crash_reason"
+
+      assert leaks(dump(Enum.map(events, & &1.meta))) == [],
+             "#{inspect(name)}: the metadata (crash_reason) has a part of the value"
+
+      for reason <- reasons do
+        assert {_type, [_ | _] = stack} = reason
+        assert Enum.any?(stack, &match?({Failure, ^function, ^arity, _}, &1)), inspect(name)
+      end
+    end
+  end
+
   # --- control ------------------------------------------------------------------------------
 
   test "control: leaks/1 finds the value in the exception text of each case" do
     for {kind, value} <- cases() do
       {message, _line} = unfiltered(kind, value)
       assert leaks(message) != [], "leaks/1 finds nothing for #{kind}: #{message}"
+    end
+  end
+
+  test "control: leaks/1 finds the value in the text of each other failure" do
+    for {kind, type} <- failures() do
+      {text, _place} = unfiltered_failure(kind, @payload)
+      assert leaks(text) != [], "leaks/1 finds nothing for #{kind}: #{text}"
+      assert text =~ type
     end
   end
 
@@ -373,6 +533,21 @@ defmodule MqttLens.LogFilterRestTest do
 
       test "the crash_reason metadata has no value (criterion 3)",
         do: assert_clean_metadata(@path)
+    end
+  end
+
+  # --- criterion 6 --------------------------------------------------------------------------
+
+  for {path, title} <- [task: "Task", spawn: "plain process", http: "HTTP request"] do
+    describe "#{title}: other exceptions (criterion 6)" do
+      @path path
+
+      test "the log has no value", do: assert_other_no_value(@path)
+
+      test "the log names the type, module, function and line",
+        do: assert_other_type_and_place(@path)
+
+      test "the crash_reason metadata has no value", do: assert_other_clean_metadata(@path)
     end
   end
 
