@@ -666,7 +666,7 @@ defmodule MqttLens.BrokerTest do
       :ok = FakeMqttClient.server_disconnect(client, 0x8B)
       assert_receive {:telemetry, @connection, _, %{state: :down}}, 1_000
 
-      # Backoff was reset by the connect and subscribe: attempt 0, at most 1 s.
+      # The first retry of this Broker: attempt 0, at most 1 s.
       assert_receive {:fake_mqtt, :connect, client2, _opts}, 1_500
       assert is_pid(client2) and client2 != client
       assert_receive {:fake_mqtt, :subscribe, ^client2, _}, 1_000
@@ -687,7 +687,8 @@ defmodule MqttLens.BrokerTest do
       end)
     end
 
-    test "the delay resets after a connect and a subscribe that succeed" do
+    # ml-y05.33: only 60 s of a stable connection reset the delay (broker_backoff_test.exs).
+    test "the delay does not reset directly after a connect and a subscribe that succeed" do
       start_stack()
 
       # Two failed connects: attempts 0 and 1 (at most 1 s + 2 s).
@@ -699,16 +700,23 @@ defmodule MqttLens.BrokerTest do
         assert_receive {:fake_mqtt, :connect, nil, _}, 1_500
         {client, _} = await_connected(broker, 3_000)
 
-        # Without a reset the next delays have caps of 4 s, 8 s and 16 s.
-        Enum.reduce(1..3, client, fn _, current ->
+        # The trace shows the range of each random delay (the limit + 1).
+        session = :trace.session_create(:broker_test, self(), [])
+        1 = :trace.function(session, {:rand, :uniform, 1}, true, [:global])
+        1 = :trace.process(session, broker, true, [:call])
+
+        # With no reset the next delays have caps of 4 s, 8 s and 16 s.
+        Enum.reduce([4_001, 8_001, 16_001], client, fn range, current ->
           :ok = FakeMqttClient.server_disconnect(current, 0x8B)
-          started = System.monotonic_time(:millisecond)
-          assert_receive {:fake_mqtt, :connect, next, _} when is_pid(next), 1_300
-          assert_receive {:fake_mqtt, :subscribe, ^next, _}, 1_000
-          assert System.monotonic_time(:millisecond) - started <= 1_300
-          sync(broker)
+          assert_receive {:trace, ^broker, :call, {:rand, :uniform, [^range]}}, 1_000
+          # Do not wait for the real delay.
+          send(broker, :reconnect)
+          {next, _} = await_connected(broker)
+          assert next != current
           next
         end)
+
+        :trace.session_destroy(session)
       end)
     end
   end
