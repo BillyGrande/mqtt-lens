@@ -8,7 +8,7 @@ defmodule MqttLensWeb.TopicsLive do
     * `scope` comes from `MqttLensWeb.Auth` and never changes. `view_scope` is `scope`,
       narrowed with the view filter. The tree and the detail use only `view_scope`.
     * Each event goes through `MqttLensWeb.LiveEvents.check/3` first.
-    * The Store is read for a topic only after `Authz.visible?/2`. This is also true for
+    * The Store is read for a topic (entry and message count) only after `Authz.visible?/2`. This is also true for
       each item of a Dispatcher batch: the Dispatcher sends all topics to all subscribers.
 
   The assigns hold the children of the root and of the expanded nodes, never the full
@@ -64,7 +64,7 @@ defmodule MqttLensWeb.TopicsLive do
     socket =
       socket
       |> assign(view_scope: socket.assigns.scope, filter: "", filter_error: false)
-      |> assign(expanded: MapSet.new(), selected: nil, detail: nil, view: "text")
+      |> assign(expanded: MapSet.new(), selected: nil, count: 0, detail: nil, view: "text")
       |> assign(paused: false, tree_timer: nil)
       |> stream(:messages, [], limit: @max_messages)
       |> build_tree()
@@ -288,22 +288,25 @@ defmodule MqttLensWeb.TopicsLive do
   defp load_topic(socket, topic) do
     with true <- Authz.visible?(socket.assigns.view_scope, topic),
          %Store.Entry{} = entry <- Store.last(topic) do
-      socket |> assign(selected: entry) |> build_detail()
+      socket |> assign(selected: entry, count: Store.count(topic)) |> build_detail()
     else
       _hidden_or_missing -> assign(socket, selected: :not_found, detail: :not_found)
     end
   end
 
-  defp build_detail(%{assigns: %{selected: %Store.Entry{} = entry, view: view}} = socket),
-    do: assign(socket, detail: detail(entry, view))
+  defp build_detail(%{assigns: %{selected: %Store.Entry{} = entry}} = socket) do
+    %{view: view, count: count} = socket.assigns
+    assign(socket, detail: detail(entry, view, count))
+  end
 
   defp build_detail(socket), do: socket
 
-  defp detail(entry, view) do
+  defp detail(entry, view, count) do
     {data, view_error, view_cut} = payload_view(entry, view)
 
     %{
       topic: entry.topic,
+      count: count,
       data: data,
       view_error: view_error,
       evicted: entry.payload == nil,

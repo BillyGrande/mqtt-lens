@@ -167,6 +167,7 @@ defmodule MqttLensWeb.TopicComponents do
     <section id="topic-detail" class="topic-detail">
       <h2 id="detail-topic">{Display.sanitize(@detail.topic)}</h2>
       <div class="detail-meta">
+        <span id="detail-count">Messages received: {@detail.count}</span>
         <span id="detail-size">{@detail.size} bytes</span>
         <span id="detail-qos">QoS {@detail.qos}</span>
         <span id="detail-retain" data-retain={to_string(@detail.retain)}>

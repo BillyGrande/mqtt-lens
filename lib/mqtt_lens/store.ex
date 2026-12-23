@@ -8,7 +8,9 @@ defmodule MqttLens.Store do
   Tables (all `:protected`, named, `read_concurrency: true`):
 
     * entries: `:ordered_set`, `{{topic, seq}, %Entry{}}`
-    * topics: `:ordered_set`, `{topic, last_seq, entry_count}`
+    * topics: `:ordered_set`, `{topic, last_seq, entry_count, total_count}`. `total_count`
+      is the number of stored messages since the Store started; ring buffer and eviction
+      do not change it, and it is not part of the byte budget.
     * history index: `:ordered_set`, `{{last_seq, topic}}`, topics with history other than
       the last message
     * payload index: `:ordered_set`, `{{last_seq, topic}}`, topics whose last message has a
@@ -78,7 +80,7 @@ defmodule MqttLens.Store do
   @doc "All topic names, sorted."
   @spec topics() :: [binary()]
   def topics do
-    :ets.select(@topics, [{{:"$1", :_, :_}, [], [:"$1"]}])
+    :ets.select(@topics, [{{:"$1", :_, :_, :_}, [], [:"$1"]}])
   rescue
     ArgumentError -> []
   end
@@ -105,6 +107,19 @@ defmodule MqttLens.Store do
   end
 
   def history(_topic), do: []
+
+  @doc """
+  The number of stored messages of a topic since the Store started. It is 0 for an unknown
+  topic, for a term that is not a binary and when the table is missing.
+  """
+  @spec count(term()) :: non_neg_integer()
+  def count(topic) when is_binary(topic) do
+    :ets.lookup_element(@topics, topic, 4, 0)
+  rescue
+    ArgumentError -> 0
+  end
+
+  def count(_topic), do: 0
 
   @doc "Counters of the store."
   @spec stats() :: %{
@@ -285,13 +300,13 @@ defmodule MqttLens.Store do
     entry = build_entry(msg, topic, state)
     seq = entry.seq
 
-    count = drop_old_index_keys(topic_row)
+    {count, total} = drop_old_index_keys(topic_row)
     :ets.insert(@entries, {{topic, seq}, entry})
     cost = @overhead_bytes + byte_size(topic) + byte_size(entry.payload)
     state = %{state | entries: state.entries + 1, bytes: state.bytes + cost}
 
     {state, count} = ring_drop(state, topic, count + 1)
-    :ets.insert(@topics, {topic, seq, count})
+    :ets.insert(@topics, {topic, seq, count, total + 1})
     if count > 1, do: :ets.insert(@hist_idx, {{seq, topic}})
 
     {state, evicted} = evict(state, %{history: {0, 0}, payload: {0, 0}})
@@ -308,19 +323,20 @@ defmodule MqttLens.Store do
     {topic, %{state | topics: state.topics + 1, bytes: bytes}}
   end
 
-  defp topic_term(_topic, {stored, _seq, _count}, state), do: {stored, state}
+  defp topic_term(_topic, {stored, _seq, _count, _total}, state), do: {stored, state}
 
   defp cut_copy(payload, max) when byte_size(payload) > max,
     do: :binary.copy(binary_part(payload, 0, max))
 
   defp cut_copy(payload, _max), do: :binary.copy(payload)
 
-  defp drop_old_index_keys(nil), do: 0
+  # Returns the entry count and the total count of the old topic row.
+  defp drop_old_index_keys(nil), do: {0, 0}
 
-  defp drop_old_index_keys({topic, last_seq, count}) do
+  defp drop_old_index_keys({topic, last_seq, count, total}) do
     :ets.delete(@hist_idx, {last_seq, topic})
     :ets.delete(@pay_idx, {last_seq, topic})
-    count
+    {count, total}
   end
 
   # Ring buffer: drops the oldest entry when the topic has too many. Returns the new count.
@@ -374,9 +390,9 @@ defmodule MqttLens.Store do
   end
 
   defp evict_history(state, key, topic) do
-    [{^topic, last_seq, count}] = :ets.lookup(@topics, topic)
+    [{^topic, _last_seq, count, _total}] = :ets.lookup(@topics, topic)
     {state, freed} = drop_oldest(state, topic)
-    :ets.insert(@topics, {topic, last_seq, count - 1})
+    :ets.update_element(@topics, topic, {3, count - 1})
     if count - 1 <= 1, do: :ets.delete(@hist_idx, key)
     {state, freed}
   end
