@@ -39,6 +39,21 @@ defmodule MqttLensWeb.TopicTree do
     end)
   end
 
+  # A path in a button attribute has each CR as "+", because an HTML parser changes a CR
+  # (and CRLF) in an attribute to LF. This is not ambiguous: a topic name has no "+"
+  # (MQTT-3.3.2-2), so the ingest drops such a name and `Authz.visible?/2` is false for it.
+
+  @doc "The form of a path for a `data-tree-node` or `phx-value-*` attribute."
+  @spec to_attribute(binary()) :: binary()
+  def to_attribute(path), do: String.replace(path, "\r", "+")
+
+  @doc """
+  The path of a value from such an attribute. Only for a path, not for a topic filter:
+  there `"+"` is a wildcard. The result still needs the access check.
+  """
+  @spec from_attribute(binary()) :: binary()
+  def from_attribute(value), do: String.replace(value, "+", "\r")
+
   # Counts a visible topic below `head`. The prefix test is cheap, so it runs first.
   defp add(acc, topic, head, head_size, scope) do
     case topic do
