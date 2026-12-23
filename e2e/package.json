@@ -1,0 +1,8 @@
+{
+  "name": "mqtt-lens-e2e",
+  "private": true,
+  "description": "Browser test of TopicsLive (make e2e). The app and the release do not use it.",
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}
