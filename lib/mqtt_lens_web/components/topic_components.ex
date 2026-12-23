@@ -1,0 +1,160 @@
+defmodule MqttLensWeb.TopicComponents do
+  @moduledoc """
+  The elements of `MqttLensWeb.TopicsLive`: the filter form, the topic tree and the
+  topic detail.
+
+  Topic names and levels are shown through `MqttLens.Display.sanitize/1`, and HEEx
+  escapes all text. The path as it is stored is only in the attributes that send it
+  back to the server.
+  """
+  use Phoenix.Component
+
+  alias MqttLens.Display
+
+  attr :filter, :string, required: true
+  attr :error, :boolean, required: true
+
+  def filter_form(assigns) do
+    ~H"""
+    <form id="filter-form" class="topics-filter" phx-submit="set_filter">
+      <input
+        type="text"
+        name="filter"
+        value={@filter}
+        maxlength="1024"
+        autocomplete="off"
+        spellcheck="false"
+        aria-label="View filter"
+        placeholder="View filter, for example telemetry/+/temp"
+      />
+      <button type="submit" class="topics-button">Apply</button>
+    </form>
+    <p :if={@error} id="filter-error" class="topics-error">
+      This is not a valid topic filter. The view did not change.
+    </p>
+    """
+  end
+
+  attr :tree, :map, required: true
+  attr :expanded, :any, required: true
+
+  def tree(assigns) do
+    ~H"""
+    <nav id="topic-tree" class="topic-tree" aria-label="Topics">
+      <p :if={@tree.nodes == []} class="topics-muted">No topics.</p>
+      <.branch branch={@tree} expanded={@expanded} />
+    </nav>
+    """
+  end
+
+  attr :branch, :map, required: true
+  attr :expanded, :any, required: true
+
+  defp branch(assigns) do
+    ~H"""
+    <ul>
+      <li :for={node <- @branch.nodes} data-tree-node={node.node}>
+        <div class="tree-row">
+          <button
+            :if={node.expandable?}
+            type="button"
+            class="tree-toggle"
+            phx-click="expand_node"
+            phx-value-node={node.node}
+            aria-expanded={to_string(MapSet.member?(@expanded, node.node))}
+            aria-label="Open or close"
+          >
+            {if node.branch, do: "-", else: "+"}
+          </button>
+          <span :if={!node.expandable?} class="tree-toggle"></span>
+          <button
+            :if={node.topic?}
+            type="button"
+            class="tree-topic"
+            phx-click="select_topic"
+            phx-value-topic={node.node}
+          >
+            <.level level={node.level} />
+          </button>
+          <span :if={!node.topic?}><.level level={node.level} /></span>
+          <span class="tree-count" data-tree-count>{node.count}</span>
+        </div>
+        <.branch :if={node.branch} branch={node.branch} expanded={@expanded} />
+      </li>
+    </ul>
+    <p :if={@branch.more > 0} class="topics-muted" data-tree-more>{@branch.more} more</p>
+    """
+  end
+
+  attr :level, :string, required: true
+
+  # An empty level has no text, so it gets a mark that is not part of the name.
+  defp level(assigns) do
+    ~H"""
+    <span data-tree-level>{Display.sanitize(@level)}</span><span
+      :if={@level == ""}
+      class="topics-muted"
+    >(empty)</span>
+    """
+  end
+
+  attr :detail, :any, required: true, doc: "nil, :not_found or the map of the topic"
+  attr :view, :string, required: true
+
+  def detail(%{detail: nil} = assigns) do
+    ~H"""
+    <section id="topic-detail" class="topic-detail">
+      <p class="topics-muted">Select a topic.</p>
+    </section>
+    """
+  end
+
+  def detail(%{detail: :not_found} = assigns) do
+    ~H"""
+    <section id="topic-detail" class="topic-detail">
+      <p id="topic-not-found">Topic not found.</p>
+    </section>
+    """
+  end
+
+  def detail(assigns) do
+    ~H"""
+    <section id="topic-detail" class="topic-detail">
+      <h2 id="detail-topic">{Display.sanitize(@detail.topic)}</h2>
+      <div class="detail-meta">
+        <span id="detail-size">{@detail.size} bytes</span>
+        <span id="detail-qos">QoS {@detail.qos}</span>
+        <span id="detail-retain" data-retain={to_string(@detail.retain)}>
+          {if @detail.retain, do: "Retained", else: "Not retained"}
+        </span>
+        <time id="detail-received-at" datetime={DateTime.to_iso8601(@detail.received_at)}>
+          {Calendar.strftime(@detail.received_at, "%Y-%m-%d %H:%M:%S UTC")}
+        </time>
+      </div>
+      <div class="detail-views">
+        <button
+          :for={{name, label} <- [{"text", "Text"}, {"json", "JSON"}, {"hex", "Hex"}]}
+          type="button"
+          class="topics-button"
+          phx-click="set_view"
+          phx-value-view={name}
+          aria-pressed={to_string(@view == name)}
+        >
+          {label}
+        </button>
+      </div>
+      <p :if={@detail.cut} id="detail-truncated" class="detail-notice">
+        The payload is cut. Original size: {@detail.size} bytes.
+      </p>
+      <p :if={@detail.evicted} id="detail-evicted" class="detail-notice">
+        The payload is no longer in memory.
+      </p>
+      <p :if={@detail.view_error} id="detail-view-error" class="topics-error">
+        {@detail.view_error}
+      </p>
+      <%!-- The parser drops one LF after <pre>, so a LF of the payload is kept. --%>
+      <pre :if={@detail.data} id="detail-payload">{"\n" <> @detail.data}</pre>
+    </section>
+    """
+  end
+end
