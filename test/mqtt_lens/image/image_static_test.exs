@@ -11,6 +11,9 @@ defmodule MqttLens.Image.StaticTest do
   #     (no "push: true", no registry login), and has read-only contents permission.
   #   6 image-check.sh exists, is executable, and checks uid, entrypoint and *.so.
   #   7 integration.sh runs "mix test --only docker"; test_helper.exs excludes :docker.
+  #   8 rel/env.sh.eex (ml-4by): exports ERL_MAX_PORTS with the default 65536, keeps a
+  #     value of the user, and has a comment that gives the reason. Without it the BEAM
+  #     sizes its port table from the open-file limit and the pod is OOMKilled.
   use ExUnit.Case, async: true
 
   @root Path.expand("../../..", __DIR__)
@@ -125,6 +128,58 @@ defmodule MqttLens.Image.StaticTest do
       for [ref] <- uses do
         assert ref =~ ~r/@[0-9a-f]{40}$/, "action not pinned by sha: #{ref}"
       end
+    end
+  end
+
+  describe "rel/env.sh.eex and the port table (ml-4by)" do
+    @describetag :tmp_dir
+
+    # Render the template as mix release does, source it in sh, and return the
+    # environment that a child process gets (so only exported variables).
+    defp release_env(tmp_dir, user_value) do
+      script = Path.join(tmp_dir, "env.sh")
+
+      rendered =
+        EEx.eval_string(read!("rel/env.sh.eex"),
+          assigns: [release: %{name: :mqtt_lens, version: "0.0.0"}]
+        )
+
+      File.write!(script, rendered)
+
+      {out, 0} =
+        System.cmd("sh", ["-c", ~s(. "$1" && env), "sh", script],
+          env: [{"ERL_MAX_PORTS", user_value}]
+        )
+
+      for line <- String.split(out, "\n"), String.starts_with?(line, "ERL_MAX_PORTS=") do
+        String.replace_prefix(line, "ERL_MAX_PORTS=", "")
+      end
+    end
+
+    test "exports ERL_MAX_PORTS=65536 by default", %{tmp_dir: tmp_dir} do
+      # 65536 is far above the connection limit of the app (1 000 or fewer, ml-40j.9)
+      # plus the files and sockets of the release.
+      assert release_env(tmp_dir, nil) == ["65536"]
+    end
+
+    test "keeps a value of the user", %{tmp_dir: tmp_dir} do
+      assert release_env(tmp_dir, "4096") == ["4096"]
+      assert release_env(tmp_dir, "131072") == ["131072"]
+    end
+
+    test "has a comment that gives the reason" do
+      comments =
+        "rel/env.sh.eex"
+        |> read!()
+        |> String.split("\n")
+        |> Enum.map(&String.trim/1)
+        |> Enum.filter(&(String.starts_with?(&1, "#") and not String.starts_with?(&1, "#!")))
+        |> Enum.join(" ")
+
+      assert comments =~ ~r/open[- ]files?|nofile|ulimit/i,
+             "no comment about the open-file limit"
+
+      assert comments =~ ~r/memory|OOM/i, "no comment about the memory use"
     end
   end
 
