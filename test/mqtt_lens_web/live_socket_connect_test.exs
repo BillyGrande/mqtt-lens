@@ -455,6 +455,9 @@ defmodule MqttLensWeb.LiveSocketConnectTest do
 
   # The cookie that the endpoint writes for `session`, with a CSRF token in it.
   defp cookie(session, secret_key_base \\ Endpoint.config(:secret_key_base)) do
+    # delete_csrf_token/0 drops the CSRF state of the process only after load_state/2.
+    # Without it, all cookies of one test have the same state and accept the same tokens.
+    Plug.CSRFProtection.load_state(secret_key_base, nil)
     Plug.CSRFProtection.delete_csrf_token()
     csrf = Plug.CSRFProtection.get_csrf_token()
     session = Map.put(session, "_csrf_token", Plug.CSRFProtection.dump_state())
