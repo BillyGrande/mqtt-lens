@@ -19,6 +19,12 @@ defmodule MqttLens.LogFilter do
       `:line` and the atom `:module` of `:error_info`. All other keys are removed, also the
       `cause` of a failed binary construction, which holds the bad value. A frame of an
       unknown shape becomes `:redacted`.
+    * Crash events of a Task, of a plain process (from the emulator) and of an HTTP request
+      (from Bandit): the filter replaces the message with its own text. The text and the
+      `crash_reason` metadata have only the exception module (or an atom reason, else
+      `:redacted`) and, for each stack frame, the module, function, arity, file and line.
+      Only the metadata keys of an allow-list stay. An unknown shape gives a line with
+      `:redacted`; the event is not dropped.
     * All other log events are not changed (`:ignore`).
 
   The filter never raises: an event of an unknown shape is not changed, or it is dropped when
@@ -53,7 +59,25 @@ defmodule MqttLens.LogFilter do
     _, _ -> :stop
   end
 
+  # The metadata keys that stay in a crash event with our own text.
+  @crash_meta [:time, :gl, :pid, :domain, :mfa, :file, :line, :request_id, :stream_id]
+
   # --- dispatch -------------------------------------------------------------
+
+  defp rewrite(%{msg: {:report, %{label: {Task.Supervisor, :terminating}} = report}} = event),
+    do: crash_event(event, "Task", fn -> task_reason(report) end)
+
+  # The emulator: the crash of a plain process. The last arg is {reason, stacktrace}.
+  defp rewrite(
+         %{msg: {[?E, ?r, ?r, ?o, ?r, ?\s, ?i, ?n, ?\s | _], args}, meta: %{error_logger: log}} =
+           event
+       )
+       when is_map_key(log, :emulator),
+       do: crash_event(event, "Process", fn -> List.last(args) end)
+
+  # Bandit makes the exception text before it logs. Only crash_reason is used.
+  defp rewrite(%{meta: %{domain: [:elixir, :bandit | _], crash_reason: why}} = event),
+    do: crash_event(event, "HTTP request", fn -> why end)
 
   defp rewrite(%{msg: {:report, %{label: label} = report}} = event) do
     case rewrite_labeled(label, report) do
@@ -63,6 +87,62 @@ defmodule MqttLens.LogFilter do
   end
 
   defp rewrite(event), do: rewrite_emqtt(event)
+
+  # --- Task, plain process and HTTP request ---------------------------------
+
+  defp task_reason(%{report: %{reason: why}}), do: why
+  defp task_reason(_report), do: :redacted
+
+  # `fetch` gets the reason from the event. If a step fails, the line stays with no detail.
+  defp crash_event(%{meta: meta} = event, source, fetch) do
+    {type, stack} =
+      try do
+        crash_reason(fetch.())
+      rescue
+        _ -> {:redacted, []}
+      catch
+        _, _ -> {:redacted, []}
+      end
+
+    meta = meta |> Map.take(@crash_meta) |> Map.put(:crash_reason, {type, stack})
+    %{event | msg: {:string, crash_text(source, meta, type, stack)}, meta: meta}
+  end
+
+  defp crash_reason({why, stack} = reason) when is_list(stack) do
+    if proper_list?(stack) and stacktrace?(stack),
+      do: {type(why, stack), stack(stack)},
+      else: {type(reason, []), []}
+  end
+
+  defp crash_reason(why), do: {type(why, []), []}
+
+  # The exception module of the reason. It is taken before the reason is removed: the VM
+  # gives tuples such as {:badmatch, value}.
+  defp type(%{__exception__: true} = why, _stack), do: reason(why)
+
+  defp type(why, stack) do
+    case Exception.normalize(:error, why, stack) do
+      %ErlangError{} -> reason(why)
+      exception -> reason(exception)
+    end
+  end
+
+  defp crash_text(source, meta, type, stack) do
+    [source, pid_text(meta), " terminating\n** ", type_text(type), Enum.map(stack, &frame_text/1)]
+  end
+
+  defp pid_text(%{pid: pid}) when is_pid(pid), do: [" ", inspect(pid)]
+  defp pid_text(_meta), do: []
+
+  defp type_text(type) do
+    case Atom.to_string(if is_atom(type), do: type, else: :none) do
+      "Elixir." <> _ -> ["(", inspect(type), ") details removed"]
+      _ -> ["(stop) ", inspect(type)]
+    end
+  end
+
+  defp frame_text(:redacted), do: "\n    :redacted"
+  defp frame_text(frame), do: ["\n    ", Exception.format_stacktrace_entry(frame)]
 
   # --- OTP crash reports ----------------------------------------------------
 
