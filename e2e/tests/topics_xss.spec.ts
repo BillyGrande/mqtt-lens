@@ -12,6 +12,8 @@ const root = join(__dirname, "..", "..");
 type Item = {
   name: string;
   topic: string;
+  // The value of phx-value-topic for this topic.
+  topicAttribute: string;
   shownTopic: string;
   text: string;
   json: string | null;
@@ -130,11 +132,11 @@ async function expectNoScript(page: Page, problems: string[], context: string) {
 async function selectTopic(page: Page, item: Item) {
   await expect(async () => {
     const handle = await page.evaluateHandle(
-      (topic) =>
+      (value) =>
         [...document.querySelectorAll("#topic-tree button.tree-topic")].find(
-          (button) => button.getAttribute("phx-value-topic") === topic,
+          (button) => button.getAttribute("phx-value-topic") === value,
         ) ?? document.querySelector("#topic-tree button.tree-toggle[aria-expanded='false']"),
-      item.topic,
+      item.topicAttribute,
     );
     const button = handle.asElement();
     expect(button, `no tree button for ${item.name}`).not.toBeNull();
