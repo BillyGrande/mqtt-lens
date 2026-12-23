@@ -1,5 +1,16 @@
 # Log
 
+## 2026-12-23
+
+- As-built update for the merged M4 and M6 work (ml-afc.10 and the tasks below). Code did not change.
+  - ml-afc.8 (PR #114) and ml-afc.9 (PR #111): [OIDC login](/features/oidc-login.md) has the as-built userinfo call and logout. [Routes](/features/routes.md) has the logout statuses.
+  - ml-afc.10 (PR #118): [Tests](/architecture/testing.md) "Coverage gate" lists all 14 gated modules. [OIDC login](/features/oidc-login.md) names the test realm user with no group.
+  - ml-afc.11 (PR #115): [Web security](/features/web-security.md) has the `/auth/*` limit, the client IP module and the refused `trusted_proxies` forms; concern 1 is closed as built (no owner decision). [Overview](/architecture/overview.md): no `remote_ip`. [Supervision tree](/architecture/supervision-tree.md), [deployment](/architecture/deployment.md) and [code layout](/architecture/code-layout.md) changed to agree.
+  - ml-dek.1 (PR #110), ml-sma (PR #121): [Web security](/features/web-security.md) has the as-built view limits of `MqttLens.Display`. The cut rule did not change.
+  - ml-dek.2 to ml-dek.4 and ml-dek.6 (PR #112, #117, #119, #113): [Routes](/features/routes.md) "TopicsLive", [authorization](/features/authorization.md), [resource safety](/architecture/resource-safety.md) and [observability](/architecture/observability.md) have the as-built behaviour.
+  - ml-dek.5 (PR #122): [Supervision tree](/architecture/supervision-tree.md) "Store" has the topic row shape. `Store.count/1` was in the spec already.
+  - New concerns: [observability](/architecture/observability.md) (events and metrics that are not built), [web security](/features/web-security.md) 3 and 4 (ml-bf6, ml-06q).
+
 ## 2026-12-22
 
 - As-built update after PR #107 (ml-mna.14). [Resource safety](/architecture/resource-safety.md) concern 4: the measured result of 9a. The missing retained messages came from the EMQX retainer publish rate limit (`retainer.max_publish_rate`, default 1 000/s), not from the app. The test now publishes at 800/s and asserts the full account of 20 001 messages. The app had no `:queue_full` drop at the default EMQX delivery rate; this does not show the behavior with a broker that has no delivery limit. The concern stays open for the owner. [Broker ingest](/features/broker-ingest.md) did not change. `generated` of resource-safety changed; `status` did not change.

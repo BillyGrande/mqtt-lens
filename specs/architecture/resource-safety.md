@@ -6,9 +6,9 @@ status: draft
 tags: [resource-safety, beam, dos]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-22T16:53:07Z
+  at: 2026-12-23T13:15:00Z
 x-mqttlens-source: docs/DESIGN.md §7.3-7.5
-x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10, ml-dek.5]
+x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10, ml-dek.5, ml-dek.4]
 ---
 
 # Store limits (T6)
@@ -252,6 +252,10 @@ The log event `store_limit` is rate-limited: at most one line per minute for eac
 - `Broker`, `Store` and `Dispatcher` use `:message_queue_data, :off_heap`.
 - The message list in the UI is a LiveView stream with `limit: 200`, so neither the server
   process nor the browser keeps all messages.
+- As built (ml-dek.4, PR #119): `TopicsLive` sets the heap limit (64 MiB, in words) only on a
+  connected mount under the socket limit. The static render runs in the HTTP request process
+  and has no limit. The mailbox check is `Dispatcher.overloaded?/0` at each batch, then
+  `Dispatcher.drain/0` and a resync. A paused page drops each batch and does not do the check.
 
 # Atom safety (T7)
 

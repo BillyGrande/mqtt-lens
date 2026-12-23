@@ -6,9 +6,9 @@ status: draft
 tags: [auth, oidc, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-22T16:53:07Z
+  at: 2026-12-23T13:15:00Z
 x-mqttlens-source: docs/DESIGN.md §4.1-4.2
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2, ml-afc.12, ml-afc.1, ml-afc.4, ml-afc.7]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2, ml-afc.12, ml-afc.1, ml-afc.4, ml-afc.7, ml-afc.8, ml-afc.9, ml-afc.10]
 ---
 
 # OIDC login
@@ -310,7 +310,8 @@ page"). `/` without a session redirects to `/login`.
 
 `MqttLensWeb.AuthController` has `GET /auth/login` and `GET /auth/callback`.
 `MqttLens.Auth.Oidc.exchange_code/4` sends the code and checks the ID token. `GET /login`,
-logout and `groups_source = "userinfo"` are not part of this change.
+logout and `groups_source = "userinfo"` are not part of this change (for them, see the two
+sections below).
 
 | Case | Status | Log event |
 |---|---|---|
@@ -320,20 +321,55 @@ logout and `groups_source = "userinfo"` are not part of this change.
 | Callback: error of the token endpoint (also a token response with no ID token) | 400 | `login_failed` |
 | Callback: the ID token is refused (signature, `alg`, `iss`, `aud`, `azp`, `exp`, `iat`, `nonce`) | 400 | `login_failed` |
 | Callback: the provider is not ready (after the flow and `state` checks) | 503 | none |
-| Callback: `groups_source = "userinfo"` (until ml-afc.8) | 403 page | `login_failed` |
+| Callback: the userinfo step fails (`groups_source = "userinfo"`) | 403 page | `login_failed` |
 | Callback: no role | 403 page | `login_denied` |
 | Callback: `Auth.Sessions` is full | 503 | `login_failed` |
 
 - A 400 or 503 response has a `text/plain` body with only the reason phrase.
 - Each callback response deletes the `__Host-mlens-flow` cookie. A flow is used up also when a
   later check fails.
-- With `groups_source = "userinfo"` the app does not send the code to the token endpoint.
 - "Discovery at startup" says that `/auth/callback` returns 503 when the provider is not ready.
   As built, the flow and `state` checks come first, so a request that fails them gets 400.
 - The `login_failed` reason is an atom. It has no token, code or claim value.
 - `oidcc` gets only the algorithms that are in the discovery document and in {RS256, PS256,
   ES256}. The app always sends the PKCE verifier. It checks `alg`, `iss`, `aud`, `azp`, `exp`,
   `iat` and `nonce` itself too. `config/config.exs` sets the `oidcc` clock skew to 60 s.
+
+## As built (ml-afc.8, PR #114: `groups_source = "userinfo"`)
+
+`MqttLens.Auth.Oidc.exchange_code/4` does the userinfo call after the ID token checks. The
+access token does not leave this module.
+
+- The app does not use `oidcc_userinfo`. It sends one `GET` with `:httpc`: TLS options of the
+  other provider requests, no redirect, no second try, a new connection, and one deadline of
+  10 s for the full call.
+- The app accepts only status 200, `Content-Type: application/json` (with or without
+  parameters), a JSON object and a `sub` that is equal to the ID token `sub`.
+- Each other case gives the 403 page, no session and `login_failed`. The reason is one of
+  `userinfo_unavailable` (no `userinfo_endpoint` in discovery, or no access token),
+  `userinfo_request` (connection error or timeout), `userinfo_status` (also a redirect),
+  `userinfo_content_type`, `userinfo_body` and `userinfo_sub`.
+- A missing `userinfo_endpoint` does not stop startup. The login fails.
+- The app keeps only the `groups_claim` value of the response. It never follows
+  `_claim_sources`. A response with no `groups_claim` value gives 403 and `login_denied`.
+- No test covers a token response with an ID token and no access token.
+
+## As built (ml-afc.9, PR #111: login flow step 3)
+
+`DELETE /auth/logout` and `GET /auth/logged-out` are in `MqttLensWeb.AuthController`.
+
+- With a valid session, the app deletes it in `Auth.Sessions` (this closes its sockets), logs
+  `logout` with `sub`, drops the session cookie and then does RP-initiated or local logout.
+- With no valid session, the app drops the session cookie, makes no provider request, and
+  redirects to `/login`. It writes no `logout` event.
+- All logout redirects have status 303.
+- RP-initiated logout sends only `id_token_hint` and `post_logout_redirect_uri` (no
+  `client_id`), after the query that `end_session_endpoint` has already.
+- With `logout = "auto"`, the app does local logout when the provider is not ready or discovery
+  has no `end_session_endpoint`.
+- `GET /auth/logged-out` uses the router pipeline `:static_page`: the standard security
+  headers, and no session, flash or CSRF token. It reads and writes no cookie.
+- The `TopicsLive` page has the logout form. It is a normal HTTP form, not a LiveView event.
 
 # Reference setup: Keycloak
 
@@ -351,6 +387,10 @@ The client settings:
 - Client authentication: client secret for the MVP. Later: `private_key_jwt` (oidcc supports it).
 - Mapper: `groups` claim in the ID token, full path on.
 - An upstream IdP (for example Entra ID) can enforce MFA before Keycloak gets the identity.
+
+As built (ml-afc.10, PR #118): `deploy/keycloak/realm-example.json` has these settings for the
+test realm. It also has the user `no-role-user` with no group. All passwords and the client
+secret in the file are fake example values.
 
 # Concerns and open questions
 

@@ -5,10 +5,10 @@ description: Test levels and what each level checks.
 status: draft
 tags: [testing]
 generated:
-  by: claude-opus-5-5
-  at: 2026-12-12T16:00:00Z
+  by: claude-sonnet-5-6
+  at: 2026-12-23T13:15:00Z
 x-mqttlens-source: docs/DESIGN.md §11
-x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8]
+x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9]
 ---
 
 # Tests
@@ -60,12 +60,19 @@ stage 1b.
   ([supply chain](/architecture/supply-chain.md), "Browser test dependencies").
 - The Node files are in `e2e/` only. The app and the release do not use them.
 
-## Coverage gate (as built, ml-1qx.2)
+## Coverage gate (as built, ml-1qx.2, ml-dek.1, ml-afc.10, ml-dek.9)
 
 - `scripts/ci/coverage.sh` is part of `make check`. It runs `mix test --cover` and reads the summary. It can also read a saved report: `coverage.sh REPORT`.
-- It passes only when `MqttLens.Authz`, `MqttLens.Authz.Scope`, `MqttLens.Authz.Role` and `MqttLens.Authz.Topic` each show exactly `100.00%`. It fails closed: a module that is missing from the report fails. It also fails when `mix test --cover` fails.
+- It passes only when each of these modules shows exactly `100.00%`:
+  - `MqttLens.Authz`, `MqttLens.Authz.Scope`, `MqttLens.Authz.Role`, `MqttLens.Authz.Topic`
+  - `MqttLens.Display`
+  - `MqttLens.Auth.Sessions`, `MqttLens.Auth.Flows`, `MqttLens.Auth.Oidc`,
+    `MqttLens.Config.Oidc`, `MqttLensWeb.Auth`, `MqttLensWeb.AuthController`
+  - `MqttLensWeb.LiveEvents`, `MqttLensWeb.TopicTree`, `MqttLensWeb.LiveLimits`
+- It fails closed: a module that is missing from the report fails. It also fails when `mix test --cover` fails.
 - `mix.exs` sets `test_coverage: [summary: [threshold: 0]]`. `mix test --cover` has no global threshold, so `coverage.sh` is the only coverage gate.
 - `test/scripts/coverage_test.exs` proves both fail cases (module below 100% and module missing).
+- Only the unit tests count. The `:integration` tests run in `make integration` only.
 
 # Citations
 

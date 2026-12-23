@@ -5,10 +5,10 @@ description: Application supervisor children, the LiveView process model, and th
 status: draft
 tags: [architecture, otp]
 generated:
-  by: claude-opus-5-5
-  at: 2026-12-12T18:00:00Z
+  by: claude-sonnet-5-6
+  at: 2026-12-23T13:15:00Z
 x-mqttlens-source: docs/DESIGN.md §3
-x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1, ml-mna.6, ml-mna.1.12, ml-dek, ml-dek.5]
+x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1, ml-mna.6, ml-mna.1.12, ml-dek, ml-dek.5, ml-afc.11, ml-dek.6]
 ---
 
 # Supervision tree
@@ -21,7 +21,9 @@ The request path above the supervisor is in [architecture overview](/architectur
         ├─ Phoenix.PubSub             name MqttLens.PubSub
         ├─ MqttLens.Auth.Sessions     ETS: SHA-256(token) → session; sweeper
         ├─ MqttLens.Auth.Flows        ETS: login flow state (TTL 5 min)
+        ├─ MqttLensWeb.LiveLimits.Registry   socket slots of the LiveView limits
         ├─ MqttLens.Auth.Oidc         oidcc provider worker (only when :oidc env is set)
+        ├─ MqttLens.RateLimit         hammer ETS buckets of /auth/*
         ├─ MqttLens.IngestSupervisor  (rest_for_one, no module of its own)
         │    ├─ MqttLens.Store        ETS ordered_set: topic tree, last value, history, byte budget
         │    ├─ MqttLens.Dispatcher   batches new messages every 250 ms → PubSub
@@ -57,6 +59,8 @@ start options, so tests can use small limits.
 
 - `MqttLens.Store` is a GenServer. It owns its ETS tables (`:protected`,
   `read_concurrency: true`). It is the only writer, so the byte budget stays consistent.
+- As built (ml-dek.5, PR #122): the row of a topic in the topics table is
+  `{topic, last_update_seq, entry_count, message_count}`.
 - `init/1` does startup check 1 (store floor) with its own `@overhead_bytes` and the limits of
   its start options. If the check fails, `init/1` returns
   `{:stop, {:store_floor, floor, byte_budget}}` and no `Store` process stays alive. A caller
@@ -258,11 +262,12 @@ processes they can contain topics, payloads and the broker password. Thus:
 
 The application supervisor (one_for_one, name `MqttLens.Supervisor`) starts its children in
 this order (owner decision 2026-12-11, ml-afc.5; as built in ml-mna.6, PR #102):
-`MqttLensWeb.Telemetry`, `Phoenix.PubSub`, `Auth.Sessions`, `Auth.Flows`, the `Auth.Oidc`
-children, the ingest supervisor `MqttLens.IngestSupervisor`, then the endpoints
+`MqttLensWeb.Telemetry`, `Phoenix.PubSub`, `Auth.Sessions`, `Auth.Flows`, the
+`MqttLensWeb.LiveLimits.Registry` (ml-dek.6), the `Auth.Oidc` children, `MqttLens.RateLimit`
+(ml-afc.11), the ingest supervisor `MqttLens.IngestSupervisor`, then the endpoints
 (`MqttLensWeb.Endpoint`, `MqttLensWeb.OpsEndpoint`). `Auth.Oidc` is a child only when the
-`:oidc` app env is set (production; tests start it with `start_supervised`). `RateLimit` is not
-a child yet. This is the dependency order:
+`:oidc` app env is set (production; tests start it with `start_supervised`). This is the
+dependency order:
 
 - `Phoenix.PubSub` starts before `Auth.Sessions`, because `Auth.Sessions` broadcasts on it.
   At shutdown the children stop in reverse order, so `Phoenix.PubSub` stops after

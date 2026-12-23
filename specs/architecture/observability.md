@@ -5,10 +5,10 @@ description: Log events, filtered parameters and Prometheus metrics.
 status: draft
 tags: [logging, metrics, audit]
 generated:
-  by: claude-sonnet-5-5
-  at: 2026-12-12T18:00:00Z
+  by: claude-sonnet-5-6
+  at: 2026-12-23T13:15:00Z
 x-mqttlens-source: docs/DESIGN.md §9
-x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6]
+x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6]
 ---
 
 # Logging, audit and metrics
@@ -43,6 +43,17 @@ x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5
   `mqtt_lens.dispatcher.resync.count` (sum), `mqtt_lens.broker.connection.count` (sum, tag
   `state`) and `vm.system_counts.atom_count` (last value). A tag value is a fixed atom, never a
   topic or a payload.
+
+## M4 and M6 events (as built)
+
+- `logout` (sub): one time for each logout with a valid session.
+- `authz_denied` (sub, event, reason): a rejected LiveView event
+  ([authorization](/features/authorization.md)).
+- `rate_limited` (ip): each refused `/auth/*` request. `rate_limited` (sub,
+  `limit=live_events`): a LiveView that the event limit stops.
+- Not built: the events `session_expired` and `process_killed` (a killed LiveView gives only
+  the OTP error report), and the metrics "LiveView sockets", "logins by result" and
+  "rate-limit hits". See "Concerns and open questions".
 
 ## Crash reports and library log events (T17)
 
@@ -79,3 +90,9 @@ x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5
   - It leaves all other log events unchanged. The filter never raises: an event of an unknown
     shape stays unchanged, or the filter drops it when the rewrite fails. Its tests send events
     with a known topic, payload and password and check the output.
+
+# Concerns and open questions
+
+1. **Events and metrics that are not built.** The list above names `session_expired`,
+   `process_killed` and the metrics "LiveView sockets", "logins by result" and "rate-limit
+   hits". The code does not have them. Open: which task builds them, or does the list change?
