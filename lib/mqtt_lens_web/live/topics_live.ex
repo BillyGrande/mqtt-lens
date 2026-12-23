@@ -111,7 +111,9 @@ defmodule MqttLensWeb.TopicsLive do
     Process.flag(:max_heap_size, %{
       size: div(@max_heap_bytes, :erlang.system_info(:wordsize)),
       kill: true,
-      error_logger: true
+      error_logger: true,
+      # The frames of waiting events are binaries outside the heap.
+      include_shared_binaries: true
     })
 
     :ok = Dispatcher.subscribe()
