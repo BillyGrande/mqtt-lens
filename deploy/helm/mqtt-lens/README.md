@@ -4,8 +4,10 @@ This chart installs mqtt-lens on a Kubernetes cluster. The rules are in
 `specs/architecture/deployment.md`.
 
 **The app has no security review yet.** `httpRoute.enabled` and `ingress.enabled` are `false`.
-Keep them off until the review is done. To try the app before that, use
-`kubectl port-forward`.
+Keep them off until the review is done. To try the app before that, serve
+`https://<public_host>` with a TLS proxy that only you can use, for example on your machine in
+front of `kubectl port-forward`. The port-forward alone is not sufficient: the login goes back
+to `https://<public_host>/auth/callback`.
 
 The chart makes:
 

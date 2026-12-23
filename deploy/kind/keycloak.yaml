@@ -1,0 +1,46 @@
+# Keycloak with the realm that kind.sh makes from realm.json. Plain HTTP inside the
+# throwaway cluster only, so the app has insecure_http_issuer = true in this test.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  namespace: idp
+spec:
+  selector:
+    matchLabels: {app: keycloak}
+  template:
+    metadata:
+      labels: {app: keycloak}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.4@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007
+          args: [start-dev, --import-realm]
+          env:
+            - name: KC_HOSTNAME
+              value: http://keycloak.idp.svc.cluster.local:8080
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+          readinessProbe:
+            httpGet: {path: /health/ready, port: 9000}
+            periodSeconds: 5
+            failureThreshold: 90
+          volumeMounts:
+            - name: realm
+              mountPath: /opt/keycloak/data/import
+              readOnly: true
+      volumes:
+        - name: realm
+          secret:
+            secretName: keycloak-realm
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  namespace: idp
+spec:
+  selector: {app: keycloak}
+  ports:
+    - port: 8080

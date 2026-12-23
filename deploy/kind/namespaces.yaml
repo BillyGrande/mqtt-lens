@@ -1,0 +1,32 @@
+# The app namespace has the Pod Security Standard "restricted".
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mqtt-lens
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: proxy
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: other
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: broker
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: idp

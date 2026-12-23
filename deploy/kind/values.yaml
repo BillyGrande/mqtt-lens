@@ -1,0 +1,30 @@
+# Chart values of the kind test. kind.sh sets image.digest.
+existingSecret: mqtt-lens-secrets
+config: |
+  public_host = "mqtt-lens.example.com"
+  check_origin = ["https://mqtt-lens.example.com"]
+  trusted_proxies = ["10.244.0.0/16"]
+
+  [oidc]
+  issuer = "http://keycloak.idp.svc.cluster.local:8080/realms/example"
+  insecure_http_issuer = true
+  client_id = "mqtt-lens"
+  client_secret_file = "/run/secrets/mqtt-lens/oidc_client_secret"
+
+  [broker]
+  host = "emqx.broker.svc.cluster.local"
+  port = 1883
+  username = "mqtt-lens"
+  client_id = "mqtt-lens-kind"
+
+  [[roles]]
+  name = "readers"
+  groups = ["/readers"]
+  allow = ["#"]
+  deny = ["hidden/#"]
+networkPolicy:
+  proxyNamespace: proxy
+  monitoringNamespace: monitoring
+  egress:
+    broker: [{to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: broker}}, podSelector: {matchLabels: {app: emqx}}}], ports: [1883]}]
+    oidc: [{to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: idp}}, podSelector: {matchLabels: {app: keycloak}}}], ports: [8080]}]
