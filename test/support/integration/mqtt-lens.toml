@@ -1,0 +1,17 @@
+# Config of the Keycloak integration tests (make integration). Fake values only.
+# insecure_http_issuer is for tests and development only. Never set it in production.
+public_host = "localhost"
+check_origin = ["https://localhost"]
+
+[oidc]
+issuer = "http://localhost:8080/realms/example"
+insecure_http_issuer = true
+client_id = "mqtt-lens"
+client_secret_file = "test/support/integration/secrets/oidc_client_secret"
+scopes = ["openid", "profile", "email"]
+
+[[roles]]
+name = "dev-read"
+groups = ["/mqtt-lens/dev"]
+allow = ["telemetry/dev/#", "events/dev/#"]
+deny = ["events/dev/secrets/#"]
