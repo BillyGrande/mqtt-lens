@@ -5,10 +5,10 @@ description: Dependency pinning, CI gates and supply chain controls.
 status: draft
 tags: [supply-chain, ci]
 generated:
-  by: claude-sonnet-5-6
-  at: 2026-12-23T15:13:00Z
+  by: claude-opus-5-6
+  at: 2026-12-23T17:29:27Z
 x-mqttlens-source: docs/DESIGN.md §10
-x-mqttlens-beads: [ml-dek, ml-dek.8]
+x-mqttlens-beads: [ml-dek, ml-dek.8, ml-40j.3, ml-40j.2]
 ---
 
 # Supply chain
@@ -29,8 +29,43 @@ x-mqttlens-beads: [ml-dek, ml-dek.8]
   - `mix deps.unlock --check-unused`
   - `mix test` (with coverage of `Authz`, `Auth` and `Display` at 100%)
 - Minimal dependencies. Each new dependency needs a reason in the PR description.
-- SBOM (`mix sbom.cyclonedx`). Image signing with cosign (stage 2).
+- SBOM (`mix sbom.cyclonedx`). The published image and the published chart are signed with cosign
+  (see "Publish workflow").
 - Renovate or Dependabot for Hex packages and base images.
+
+## Publish workflow (plan, ml-40j.2)
+
+The method is in [decision 0015](/decisions/0015-deployment-method.md). The names and the chart
+values are in [deployment](/architecture/deployment.md), "Image and chart contract".
+
+The workflow does these steps in sequence. A failure stops it.
+
+1. **Start.** Only a push of a tag `vX.Y.Z` or `vX.Y.Z-<pre-release>` starts it. It has no
+   `pull_request`, branch or `workflow_dispatch` trigger.
+2. **Check before the first push to the registry.** The tag is a correct version. The commit of
+   the tag is on `origin/main`. The version is not in GHCR.
+3. **Image.** It builds for `linux/amd64` and `linux/arm64`. `scripts/ci/image-check.sh` passes on
+   the amd64 image before the push. The image gets only the version tag, and no `latest` tag. It
+   has SBOM and provenance attestations.
+4. **Image signature.** cosign signs the image digest.
+5. **Chart**, after the image job. In a copy of the chart, the workflow sets the version,
+   `appVersion` and `image.digest`. It runs `helm lint`, makes the package and pushes it.
+6. **Chart signature.** cosign signs the chart digest.
+
+Rules:
+
+- **Keyless signature.** cosign uses the GitHub OIDC identity of the workflow. There is no signing
+  key and no extra secret. The certificate names the file `publish.yml` and the tag. A person who
+  verifies a signature must check this identity and the issuer. Without this check, a signature
+  from a different workflow is also accepted.
+- **Permissions.** The default is `contents: read`. Only the jobs that need them have
+  `packages: write` and `id-token: write`. The registry login uses `GITHUB_TOKEN`.
+- **Pins.** Each action is pinned by a full commit SHA. No untrusted value, for example the tag
+  name, is put directly in a `run` step.
+- **One publish for each version.** The workflow refuses a version that is in GHCR. If a run
+  stops after the image push, do not delete the version and do not move the tag. Run only the
+  failed jobs again if that is possible. If it is not possible, publish a new version.
+- `image.yml` does not change. It builds on each pull request and pushes nothing.
 
 ## Browser test dependencies (owner decision 2026-12-12, D4, ml-dek.8)
 
@@ -86,8 +121,22 @@ The job uses Node 26.15.1 (`actions/setup-node`). See concern 2.
    Proposal: accept for M6, because the job has no secrets and builds no release.
 2. **Node version (D4).** As built: the CI job pins Node 26.15.1 with `actions/setup-node`.
    The owner did not confirm this yet.
+3. **A tag push starts a publish.** The controls are the "owner only" rule and the check that the
+   commit is on `main`. An agent that uses the GitHub login of the owner looks the same as the
+   owner to GitHub. See open question 3 of [decision 0015](/decisions/0015-deployment-method.md).
+4. **Version in `mix.exs`.** `mix.exs` has its own version. The plan does not compare it with the
+   tag. If the two are different, the release in the image has a wrong version. Proposal: the
+   release PR sets the version, and a new task adds a check to the workflow.
+5. **An OCI tag can move.** The refusal to overwrite is a check in the workflow, not a rule of
+   GHCR. A person with write access to the package can replace a version. A replaced version has a
+   different digest and no correct signature. Thus the owner verifies before each install.
+6. **Checks of the tagged commit.** The workflow checks that the commit is on `main`. It does not
+   run `make check` again. The branch protection of `main` is the control. The owner looks at the
+   checks of the commit before the tag.
 
 # Citations
 
 1. [Threat model](/architecture/threat-model.md)
 2. [Tests](/architecture/testing.md)
+3. [Deployment method](/decisions/0015-deployment-method.md)
+4. [Kubernetes deployment](/architecture/deployment.md)
