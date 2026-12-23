@@ -5,8 +5,8 @@ description: The key anonymous = true in [broker] lets the app connect with no u
 status: draft
 tags: [mqtt, broker, security]
 generated:
-  by: claude-sonnet-5-6
-  at: 2026-12-23T20:05:10Z
+  by: claude-opus-5-6
+  at: 2026-12-23T20:59:35Z
 x-mqttlens-beads: [ml-mna.7, ml-mna.7.4, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.8, ml-40j.8, ml-40j.10]
 ---
 
@@ -42,7 +42,7 @@ user of its own. Thus the broker cannot give a subscribe-only rule to the app on
    (`deploy/helm/mqtt-lens/README.md`), with a risk text and `tls = true`. Each other file that
    sets it must be clearly for local test only. The reason does not change: the default stays
    fail closed, and nobody gets anonymous access without a clear choice.
-   **Proposed change (2026-12-23, ml-40j.10); the owner did not approve it yet.** The earlier
+   **Changed by an owner decision on 2026-12-23 (ml-40j.10).** The earlier
    text was: "No shipped example or default config sets `anonymous = true`. The one exception
    is a file that is clearly for local test only."
 7. The deployment owner accepts the risk in writing for each production use.
