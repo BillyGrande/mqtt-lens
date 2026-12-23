@@ -1,11 +1,12 @@
 defmodule MqttLensWeb.Plugs.Ops do
   @moduledoc """
-  Routes of the ops endpoint (port 9090): /healthz, /readyz and a /metrics
-  placeholder. Everything else is 404. No HTML is sent.
+  Routes of the ops endpoint (port 9090): /healthz, /readyz and /metrics
+  (Prometheus text format). Everything else is 404. No HTML is sent.
   """
   use Plug.Router
 
   alias MqttLens.Auth.Oidc
+  alias MqttLensWeb.Telemetry.Exporter
 
   plug :match
   plug :dispatch
@@ -21,9 +22,10 @@ defmodule MqttLensWeb.Plugs.Ops do
       else: send_text(conn, "not ready\n", 503)
   end
 
-  # Placeholder; the content comes with the observability task.
   get "/metrics" do
-    send_text(conn, "")
+    conn
+    |> put_resp_content_type("text/plain; version=0.0.4")
+    |> send_resp(200, Exporter.render())
   end
 
   match _ do

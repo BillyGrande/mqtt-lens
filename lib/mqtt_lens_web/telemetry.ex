@@ -1,6 +1,14 @@
 defmodule MqttLensWeb.Telemetry do
+  @moduledoc """
+  The telemetry supervisor. It owns the tables of the metrics and of the `store_limit`
+  log and attaches their handlers. The handlers need no process of their own, so a
+  crash of a child or of this supervisor does not stop the ingest.
+  """
   use Supervisor
   import Telemetry.Metrics
+
+  alias MqttLensWeb.Telemetry.DropLog
+  alias MqttLensWeb.Telemetry.Exporter
 
   def start_link(arg) do
     Supervisor.start_link(__MODULE__, arg, name: __MODULE__)
@@ -8,6 +16,11 @@ defmodule MqttLensWeb.Telemetry do
 
   @impl true
   def init(_arg) do
+    :ok = Exporter.new_table()
+    :ok = DropLog.new_table()
+    :ok = Exporter.attach()
+    :ok = DropLog.attach()
+
     children = [
       # Telemetry poller will execute the given period measurements
       # every 10_000ms. Learn more here: https://telemetry-metrics.hexdocs.pm
