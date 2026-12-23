@@ -31,6 +31,9 @@ defmodule MqttLensWeb.TopicsLiveTreeCostTest do
     * **Memory.** The number or the size of the kept results has a limit, for each number of
       different views: less than 64 MiB for 300 views with 500 names of 1 000 bytes.
     * **Crash reports.** `format_status/1` shows no topic name and no filter.
+    * **Unknown messages.** An unknown call stops the cache with the reason `:unexpected_call`,
+      and the supervisor starts it again. An unknown cast or message changes nothing. The log
+      has no value of the message.
 
   ## Contract: `TopicsLive`
 
@@ -58,6 +61,7 @@ defmodule MqttLensWeb.TopicsLiveTreeCostTest do
   use MqttLensWeb.ConnCase, async: false
   use ExUnitProperties
 
+  import ExUnit.CaptureLog
   import MqttLensWeb.StoreFixtures
   import Phoenix.LiveViewTest
 
@@ -509,6 +513,73 @@ defmodule MqttLensWeb.TopicsLiveTreeCostTest do
       status = :sys.get_status(TopicTreeCache)
       refute inspect(status, limit: :infinity, printable_limit: :infinity) =~ "SECRET"
     end
+  end
+
+  describe "an unknown message to the cache process (T17)" do
+    setup do
+      # A value in the log at any level counts, so the test lets each level through.
+      level = Logger.level()
+      Logger.configure(level: :debug)
+      on_exit(fn -> Logger.configure(level: level) end)
+
+      # The state also has values that must not be in the log.
+      store!("site/SECRET-topic")
+      scope = scope(["#"], ["SECRET-filter/#"])
+      assert %{nodes: [_site]} = TopicTreeCache.fetch(scope, MapSet.new(["site"]))
+      # The form of a fetch, but with no scope.
+      message = {:fetch, "SECRET-scope", MapSet.new(["SECRET-node"]), 0}
+      %{cache: Process.whereis(TopicTreeCache), message: message}
+    end
+
+    test "a call stops it with a fixed reason, and a new cache starts",
+         %{cache: cache, message: message} do
+      ref = Process.monitor(cache)
+
+      log =
+        capture_log(fn ->
+          assert {:unexpected_call, {GenServer, :call, _args}} =
+                   catch_exit(GenServer.call(cache, message, @timeout))
+
+          assert_receive {:DOWN, ^ref, :process, ^cache, :unexpected_call}, @timeout
+          wait_until(fn -> Process.whereis(TopicTreeCache) not in [nil, cache] end)
+        end)
+
+      assert log =~ "terminating"
+      refute log =~ "SECRET"
+      assert_cache_works()
+    end
+
+    test "a cast changes nothing", %{cache: cache, message: message} do
+      assert_ignored(cache, fn -> GenServer.cast(cache, message) end)
+    end
+
+    test "a message changes nothing", %{cache: cache, message: message} do
+      assert_ignored(cache, fn -> send(cache, message) end)
+    end
+  end
+
+  # The cache stays the same process with the same state, and the log has no value.
+  defp assert_ignored(cache, send_fun) do
+    ref = Process.monitor(cache)
+    state = :sys.get_state(cache, @timeout)
+
+    log =
+      capture_log(fn ->
+        send_fun.()
+        # The cache handled the message before this call.
+        assert :sys.get_state(cache, @timeout) == state
+      end)
+
+    refute log =~ "SECRET"
+    assert_cache_works()
+    assert Process.whereis(TopicTreeCache) == cache
+    refute_received {:DOWN, ^ref, :process, _pid, _reason}
+  end
+
+  defp assert_cache_works do
+    store!("lab/after")
+    scope = scope(["#"])
+    assert TopicTreeCache.fetch(scope, MapSet.new(["lab"])) == reference(scope, ["lab"])
   end
 
   # --- pages ---------------------------------------------------------------------------
