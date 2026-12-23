@@ -17,13 +17,17 @@ The chart makes:
 
 The chart never makes a Secret.
 
+Each `kubectl` and `helm` command that contacts the cluster has `--kubeconfig <file>`. The
+default context can be a different cluster. `<file>` has only the context of the correct
+cluster.
+
 ## 1. Make the namespace
 
 The pod obeys the Pod Security Standard `restricted`.
 
 ```sh
-kubectl create namespace mqtt-lens
-kubectl label namespace mqtt-lens pod-security.kubernetes.io/enforce=restricted
+kubectl --kubeconfig <file> create namespace mqtt-lens
+kubectl --kubeconfig <file> label namespace mqtt-lens pod-security.kubernetes.io/enforce=restricted
 ```
 
 ## 2. Make the Secret
@@ -39,7 +43,7 @@ openssl rand -base64 32 | tr -d '\n' > signing_salt
 openssl rand -base64 32 | tr -d '\n' > encryption_salt
 # Put the client secret in the file oidc_client_secret and the password in mqtt_password.
 
-kubectl --namespace mqtt-lens create secret generic mqtt-lens-secrets \
+kubectl --kubeconfig <file> --namespace mqtt-lens create secret generic mqtt-lens-secrets \
   --from-file=secret_key_base --from-file=signing_salt --from-file=encryption_salt \
   --from-file=oidc_client_secret --from-file=mqtt_password
 ```
@@ -50,13 +54,13 @@ For an anonymous broker (see below), the Secret must have no password key. With 
 app does not start.
 
 ```sh
-kubectl --namespace mqtt-lens create secret generic mqtt-lens-secrets \
+kubectl --kubeconfig <file> --namespace mqtt-lens create secret generic mqtt-lens-secrets \
   --from-file=secret_key_base --from-file=signing_salt --from-file=encryption_salt \
   --from-file=oidc_client_secret
 ```
 
 A change of the Secret does not restart the pod. Run
-`kubectl rollout restart deployment` after a change.
+`kubectl --kubeconfig <file> --namespace mqtt-lens rollout restart deployment` after a change.
 
 ## 3. Write the values
 
@@ -113,8 +117,15 @@ For an anonymous broker, the `[broker]` table has `anonymous = true` and no `use
 ```toml
 [broker]
 host = "broker.example.com"
+port = 8883
+tls = true
 anonymous = true
 ```
+
+**Risk of `anonymous = true`.** The app has no broker user of its own. Thus the broker has no
+subscribe-only control for the app: an error in the app can let it publish. Use this only on a
+trusted network. Keep `tls = true`. If `tls` is absent, it is `false`, and all messages go over
+the network in clear text.
 
 For a broker with a private CA, add the CA certificate to the Secret as `ca.crt` and set
 `ca_file = "/run/secrets/mqtt-lens/ca.crt"` in `[broker]`.
@@ -170,39 +181,82 @@ ingress:
   tlsSecretName: mqtt-lens-tls
 ```
 
-## 6. Verify the signature
+## 6. Pull and verify
 
-The publish workflow signs the image and the chart with cosign (keyless). Replace the version
-in the identity and the digest with the values of your release.
+The publish workflow signs the image and the chart with cosign (keyless). Do these steps
+before each install and each upgrade. If one check fails, stop. Replace `0.1.0` with the
+version of your release in all commands.
+
+### The commit of the release
+
+The workflow file of a tag comes from the commit of that tag. Thus a signature alone does not
+show that the commit was reviewed. Find the commit of the tag in a clone of this repository,
+and check that it is on `main`:
+
+```sh
+git fetch origin main refs/tags/v0.1.0:refs/tags/v0.1.0
+git rev-parse 'v0.1.0^{commit}'
+git merge-base --is-ancestor <commit> refs/remotes/origin/main && echo "on main"
+```
+
+`<commit>` is the full commit ID that `git rev-parse` shows. The last command must show
+`on main`. If it does not, stop.
+
+### The chart
+
+```sh
+helm pull oci://ghcr.io/billygrande/charts/mqtt-lens --version 0.1.0
+```
+
+`helm pull` shows the digest of the chart in the line `Digest:`, and it writes the file
+`mqtt-lens-0.1.0.tgz`. Verify that digest:
 
 ```sh
 cosign verify \
   --certificate-identity "https://github.com/BillyGrande/mqtt-lens/.github/workflows/publish.yml@refs/tags/v0.1.0" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  --certificate-github-workflow-sha <commit> \
   ghcr.io/billygrande/charts/mqtt-lens@sha256:<chart digest>
+```
 
+### The image
+
+The published chart has the digest of its image in `image.digest`. Read it from the file that
+you pulled, then verify that digest:
+
+```sh
+helm show values ./mqtt-lens-0.1.0.tgz
 cosign verify \
   --certificate-identity "https://github.com/BillyGrande/mqtt-lens/.github/workflows/publish.yml@refs/tags/v0.1.0" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  --certificate-github-workflow-sha <commit> \
   ghcr.io/billygrande/mqtt-lens@sha256:<image digest>
 ```
 
+Do not set `image.repository` or `image.digest` in `values.yaml`. Then the cluster pulls the
+image that you verified.
+
 ## 7. Install
 
+Install the file that you verified. Do not download the chart again, because a tag in the
+registry can move.
+
 ```sh
-helm install mqtt-lens oci://ghcr.io/billygrande/charts/mqtt-lens --version 0.1.0 \
-  --namespace mqtt-lens --values values.yaml
+helm install mqtt-lens ./mqtt-lens-0.1.0.tgz \
+  --kubeconfig <file> --namespace mqtt-lens --values values.yaml
 ```
 
-The published chart has the digest of its image in `image.digest`. `imagePullSecrets` is for a
-private registry package. `nodeSelector` and `tolerations` are optional. The image is for
-amd64 and arm64.
+`imagePullSecrets` is for a private registry package. `nodeSelector` and `tolerations` are
+optional. The image is for amd64 and arm64.
 
 ## 8. Upgrade
 
+First pull and verify the new version: do all of section 6 with that version. Then upgrade
+with the verified file.
+
 ```sh
-helm upgrade mqtt-lens oci://ghcr.io/billygrande/charts/mqtt-lens --version <new version> \
-  --namespace mqtt-lens --values values.yaml
+helm upgrade mqtt-lens ./mqtt-lens-<new-version>.tgz \
+  --kubeconfig <file> --namespace mqtt-lens --values values.yaml
 ```
 
 The old pod stops before the new pod starts. The app is not available for a short time, and
@@ -210,13 +264,26 @@ the users log in again.
 
 ## 9. Roll back by digest
 
-To go back to an earlier image, set its digest. `image.digest` wins over `image.tag`.
+To go back to an earlier image, set its digest. `image.digest` wins over `image.tag`. First
+verify the earlier image. `<earlier commit>` is the commit of the earlier tag (section 6).
 
 ```sh
-helm upgrade mqtt-lens oci://ghcr.io/billygrande/charts/mqtt-lens --version <version> \
-  --namespace mqtt-lens --values values.yaml \
+git merge-base --is-ancestor <earlier commit> refs/remotes/origin/main && echo "on main"
+cosign verify \
+  --certificate-identity "https://github.com/BillyGrande/mqtt-lens/.github/workflows/publish.yml@refs/tags/v<earlier-version>" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  --certificate-github-workflow-sha <earlier commit> \
+  ghcr.io/billygrande/mqtt-lens@sha256:<earlier image digest>
+```
+
+If both checks pass, upgrade with the chart file that you verified for the current release:
+
+```sh
+helm upgrade mqtt-lens ./mqtt-lens-<version>.tgz \
+  --kubeconfig <file> --namespace mqtt-lens --values values.yaml \
   --set image.digest=sha256:<earlier image digest>
 ```
 
-To go back to the chart and the values of an earlier release, use `helm history mqtt-lens` and
-`helm rollback mqtt-lens <revision>`.
+To go back to the chart and the values of an earlier release, use
+`helm history mqtt-lens --kubeconfig <file> --namespace mqtt-lens` and
+`helm rollback mqtt-lens <revision> --kubeconfig <file> --namespace mqtt-lens`.
