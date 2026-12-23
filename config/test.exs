@@ -3,6 +3,9 @@ import Config
 # We don't run a server during test. If one is required,
 # you can enable the server option below.
 config :mqtt_lens, MqttLensWeb.Endpoint,
+  # The app base URL (ml-afc.10). MqttLens.Config.Oidc makes the redirect URI of the Keycloak
+  # tests from it: http://localhost:4000/auth/callback. Nothing listens on this port.
+  url: [scheme: "http", host: "localhost", port: 4000],
   http: [ip: {127, 0, 0, 1}, port: 4002],
   secret_key_base: "KcuttQOYn3fTkBNXzIaFHnhWXpJTSjjwzaanSmtYGmnGM2DmoY7s7NOJ9fZXv8gc",
   server: false,

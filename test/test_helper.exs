@@ -72,11 +72,12 @@ defmodule MqttLens.TestApp do
   end
 
   @doc """
-  Stop the application, put the env values (`:start_broker`, `:broker`, `:limits`) and start
-  it again. Returns the old env for `restore_app/1`.
+  Stop the application, put the env values (for example `:start_broker`, `:broker`, `:limits`,
+  `:oidc`) and start it again. Returns the old env for `restore_app/1`.
   """
   def restart_app(env) when is_list(env) do
-    old = for key <- @env_keys, do: {key, Application.fetch_env(@app, key)}
+    keys = Enum.uniq(@env_keys ++ Keyword.keys(env))
+    old = for key <- keys, do: {key, Application.fetch_env(@app, key)}
     :ok = Application.stop(@app)
     for {key, value} <- env, do: Application.put_env(@app, key, value)
     {:ok, _} = Application.ensure_all_started(@app)
@@ -101,4 +102,4 @@ end
 
 MqttLens.TestApp.stop_ingest()
 
-ExUnit.start(exclude: [:docker, :emqx])
+ExUnit.start(exclude: [:docker, :emqx, :integration])

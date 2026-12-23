@@ -7,10 +7,10 @@ defmodule MqttLens.CoverageScriptTest do
   #   output. When mix test fails (exit not 0), the script fails.
   # The summary rows have the form `|    100.00% | MqttLens.Authz.Topic   |`.
   # Exit 0 only when each of MqttLens.Authz, MqttLens.Authz.Scope, MqttLens.Authz.Role,
-  # MqttLens.Authz.Topic and MqttLens.Display (ml-dek.1) has a row with 100.00%. A module
-  # below 100% or without a row (missing from the report) fails (exit not 0), and the
-  # output names it.
-  # Spec: features/authorization.md, architecture/testing.md. Task: ml-1qx.2.
+  # MqttLens.Authz.Topic, MqttLens.Display (ml-dek.1) and the Auth modules (ml-afc.10, the
+  # list @auth) has a row with 100.00%. A module below 100% or without a row (missing from
+  # the report) fails (exit not 0), and the output names it.
+  # Spec: features/authorization.md, architecture/testing.md. Tasks: ml-1qx.2, ml-afc.10.
   use ExUnit.Case, async: true
 
   @script Path.expand("../../scripts/ci/coverage.sh", __DIR__)
@@ -18,7 +18,16 @@ defmodule MqttLens.CoverageScriptTest do
 
   @authz ["MqttLens.Authz", "MqttLens.Authz.Scope", "MqttLens.Authz.Role", "MqttLens.Authz.Topic"]
   # ml-dek.1 criterion 9: the gate also checks MqttLens.Display.
-  @modules @authz ++ ["MqttLens.Display"]
+  # ml-afc.10 criterion 10: the gate also checks the Auth modules.
+  @auth [
+    "MqttLens.Auth.Sessions",
+    "MqttLens.Auth.Flows",
+    "MqttLens.Auth.Oidc",
+    "MqttLens.Config.Oidc",
+    "MqttLensWeb.Auth",
+    "MqttLensWeb.AuthController"
+  ]
+  @modules @authz ++ ["MqttLens.Display"] ++ @auth
 
   setup do
     dir = Path.join(System.tmp_dir!(), "coverage-#{System.unique_integer([:positive])}")
