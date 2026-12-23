@@ -5,10 +5,10 @@ description: Pod and release security, network policy, configuration and secrets
 status: draft
 tags: [deployment, kubernetes, security]
 generated:
-  by: claude-sonnet-5-6
-  at: 2026-12-23T13:15:00Z
+  by: claude-opus-5-6
+  at: 2026-12-23T17:29:27Z
 x-mqttlens-source: docs/DESIGN.md §8
-x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12, ml-muf, ml-afc.11]
+x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12, ml-muf, ml-afc.11, ml-40j.3, ml-40j.2, ml-627.2, ml-627.3]
 ---
 
 # Kubernetes
@@ -102,6 +102,148 @@ deployment before the first public route exists.
   not change the `https://` rule. Details: "Test and development exception: http issuer" in
   [OIDC login](/features/oidc-login.md).
 
+## Image and chart contract
+
+This is the contract between the publish workflow (ml-40j.2), the chart (ml-627.2) and the kind
+test (ml-627.3). The method and its reasons are in
+[decision 0015](/decisions/0015-deployment-method.md). It is a plan: the as-built notes come
+after the merge of each task.
+
+| Item | Value |
+|---|---|
+| Image | `ghcr.io/billygrande/mqtt-lens` |
+| Image tag | The version with no `v`, for example `0.1.0`. No `latest` tag. |
+| Chart source | `deploy/helm/mqtt-lens`, chart name `mqtt-lens` |
+| Published chart | `oci://ghcr.io/billygrande/charts/mqtt-lens` |
+| Chart version | Chart version = `appVersion` = the version with no `v` |
+
+| Chart value | Default | Rule |
+|---|---|---|
+| `image.repository` | `ghcr.io/billygrande/mqtt-lens` | The image with no tag. |
+| `image.tag` | `""` | If it is empty, the chart uses `appVersion`. |
+| `image.digest` | `""` in this repo | If it is set, the pod uses `repository@digest`, and the tag has no effect. The published chart has the digest of the published image. |
+| `existingSecret` | none, required | The name of a Secret that the user makes. The chart mounts it at `/run/secrets/mqtt-lens`. **The chart never makes a Secret.** |
+| `config` | none, required | The text of `mqtt-lens.toml`. The chart puts it in a ConfigMap and mounts it at `/etc/mqtt-lens`. It must not hold a secret. |
+| `httpRoute.enabled` | `false` | No public route by default. |
+| `ingress.enabled` | `false` | No public route by default. |
+
+The README of the chart gives the names of the other values: proxy namespace, monitoring
+namespace, and the egress to the broker and the OIDC provider.
+
+The default `false` is not a control, because a user can set `true`. The gate for a public route
+is the M8 security review. No tool enforces this gate: the owner obeys it.
+
+## First deployment (owner steps)
+
+Only the owner does these steps. An agent never does them. The namespace `mqtt-lens`, the file
+`values.yaml` and the version `0.1.0` are examples.
+
+**Name the cluster in each command.** The default context of a machine can be a different
+cluster. Each command to the cluster has `--kubeconfig <file>`. That file has only the context of
+the correct cluster.
+
+1. **Check the cluster.** The CNI must enforce NetworkPolicy. If it does not, the policies of
+   this page have no effect and give no error.
+   ```
+   kubectl --kubeconfig <file> config current-context
+   kubectl --kubeconfig <file> get nodes
+   ```
+2. **Publish.** Do the release steps in
+   [environments, release and maintain](/process/environments-release-maintain.md). Wait until
+   the workflow passes.
+3. **Check the visibility** of the two GHCR packages (image and chart). If the image package is
+   private, the cluster cannot pull it without a pull secret (concern 6).
+4. **Make the namespace** with the Pod Security label.
+   ```
+   kubectl --kubeconfig <file> create namespace mqtt-lens
+   kubectl --kubeconfig <file> label namespace mqtt-lens pod-security.kubernetes.io/enforce=restricted
+   ```
+5. **Make the Secret** from files. Do not put a value on the command line, because it stays in
+   the shell history. The Secret has these entries:
+
+   | Entry | Rule |
+   |---|---|
+   | `secret_key_base`, `signing_salt`, `encryption_salt` | Random values, different for each deployment. |
+   | `oidc_client_secret` | The name must agree with `client_secret_file` in `mqtt-lens.toml`. |
+   | `mqtt_password` | Do not add it if `anonymous = true` ([configuration and secrets](#configuration-and-secrets)). |
+
+   ```
+   kubectl --kubeconfig <file> --namespace mqtt-lens create secret generic mqtt-lens --from-file=<directory>
+   ```
+   The directory has only these files, and it is not in a git repo. Remove it after this step. An
+   other secret source, for example External Secrets, can replace this step.
+6. **Write `values.yaml`** in the deployment repo: `existingSecret`, `config`, the namespaces
+   and the egress values. Do not set `image.digest`. Do not set `insecure_http_issuer`. Commit
+   the file and the selected chart version.
+7. **Pull and verify.** `helm pull` shows the digest of the chart. `helm show values` shows
+   `image.digest`. Run `cosign verify` for the chart and for the image. If one check fails, stop.
+   ```
+   helm pull oci://ghcr.io/billygrande/charts/mqtt-lens --version 0.1.0
+   helm show values ./mqtt-lens-0.1.0.tgz
+   cosign verify <name>@<digest> \
+     --certificate-identity https://github.com/BillyGrande/mqtt-lens/.github/workflows/publish.yml@refs/tags/v0.1.0 \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+   ```
+   `<name>` is `ghcr.io/billygrande/charts/mqtt-lens` for the chart and
+   `ghcr.io/billygrande/mqtt-lens` for the image.
+8. **Install the verified file**, not a new download.
+   ```
+   helm upgrade --install mqtt-lens ./mqtt-lens-0.1.0.tgz \
+     --kubeconfig <file> --namespace mqtt-lens --values values.yaml --wait
+   ```
+9. **Check the result.** The pod is ready. Its image is `repository@digest` with the digest of
+   step 7. The NetworkPolicies are there. There is no Ingress and no HTTPRoute.
+   ```
+   kubectl --kubeconfig <file> --namespace mqtt-lens get pods,networkpolicy,ingress
+   kubectl --kubeconfig <file> --namespace mqtt-lens get pods -o jsonpath='{.items[*].spec.containers[*].image}'
+   ```
+   If the cluster has the Gateway API, also look at `httproute`.
+10. **Test the rollback** ([rollback by digest](#rollback-by-digest)). This needs a second
+    published version.
+11. **Only after the M8 security review passes:** make the public route. Obey the
+    [reverse proxy contract](#reverse-proxy-contract), and put the addresses of the proxy pods in
+    `trusted_proxies`. Set `httpRoute.enabled` or `ingress.enabled` to `true`. Then do steps 8
+    and 9 again. Now the route is there. Test the login, the topic tree and the live updates.
+
+It is an open question if steps 1 to 10 are permitted before M8 (concern 4).
+
+**Upgrade:** do steps 6 to 9 with the new version. If only the Secret changes, Helm finds no
+change, and the pod does not read the new values. Then restart the pod by hand
+(`kubectl rollout restart`).
+
+An upgrade and a rollback stop the one pod before the new pod starts. There is a short time with
+no service. The sessions are in memory, so each user must log in again.
+
+## Rollback by digest
+
+Each published chart version holds one image digest. Thus an earlier Helm revision also has the
+earlier digest. A rollback does not use a tag, and it does not need a new build.
+
+**Normal rollback: an earlier revision.** This sets back the chart, the values, the config and
+the image digest.
+
+1. Find the last good revision and go back to it.
+   ```
+   helm history mqtt-lens --kubeconfig <file> --namespace mqtt-lens
+   helm rollback mqtt-lens <revision> --kubeconfig <file> --namespace mqtt-lens --wait
+   ```
+2. Do the check of step 9 above. The pod has the digest of the last good version.
+3. Set the deployment repo back to the same chart version and values. If you do not do this, the
+   next `helm upgrade` can install the bad version again.
+
+**Image only.** Use this if the chart and the config must stay. Verify the earlier digest with
+cosign, set `image.digest` to it in `values.yaml`, and do steps 8 and 9 above. Remove
+`image.digest` from `values.yaml` at the next upgrade. If it stays there, it replaces the digest
+of each new chart, and the old image continues to run with no error.
+
+Limits:
+
+- A rollback does not set back the Secret, because the chart does not own it.
+- The earlier image must still be in GHCR. Do not delete a published version that a deployment
+  can go back to.
+- The kind test (ml-627.3) checks an upgrade to a second digest and `helm rollback`. The owner
+  also tests the rollback on the real cluster before the first public route.
+
 # Concerns and open questions
 
 1. **Egress to a host name.** A Kubernetes NetworkPolicy allows IP blocks, not host names. The
@@ -115,6 +257,36 @@ deployment before the first public route exists.
 3. **WebSocket over HTTP/2 (RFC 8441).** P2 asks for HTTP/1.1 to port 4000. This spec does
    not say if Bandit accepts an extended CONNECT on HTTP/2. A proxy that can send only HTTP/2
    to the backend is out of scope until a test shows that it works.
+4. **Private install before M8 (owner decision necessary).** A private install has no HTTPRoute
+   and no Ingress. The M8 gate is for a public route, so its text does not refuse a private
+   install. But [decision 0005](/decisions/0005-no-ip-allow-list.md) says that the app is public
+   from the first deployment, so it does not plan one. Options:
+   - **A. Not permitted.** Before M8 passes, only the kind test runs. Risk: the first real
+     install and the first public route come at the same time, and there is no time before the
+     route for the rollback test on the real cluster.
+   - **B. Permitted, with no route.** Steps 1 to 10 are possible before M8. They show the pull by
+     digest, the restricted pod, the NetworkPolicies, the broker connection and the rollback.
+     They do not show a login: the login goes back to `https://` on the public host, and the
+     session cookie is `Secure`, so `kubectl port-forward` alone is not sufficient. Risk: code
+     with no security review has the broker password and the OIDC client secret, and reads real
+     topics.
+   - **C. Permitted, with a route that only a private network can reach.** This also permits a
+     login test. Risk: the chart cannot tell a private Gateway from a public Gateway, so one
+     wrong setting makes the app public.
+
+   The architect proposes B, with a broker user and an OIDC client that are only for this
+   install. Until the owner decides, option A applies.
+5. **Check of P1 to P6 before the route.** This page says that the security review checks P1 to
+   P6 on the deployment before the first public route exists. The check needs a proxy with a
+   route. With option A or B of concern 4 there is no such route. Open: does the review check P1
+   to P6 on a kind cluster, or on a private route (option C)?
+6. **Visibility of the GHCR packages.** A new package can be private after the first publish. The
+   owner makes it public by hand, or the cluster uses a pull secret. The contract has no chart
+   value for a pull secret. Proposal: public packages, because the repo is public. The owner
+   reads the GitHub documentation first, because the change is possibly not reversible.
+7. **Which cluster.** The specs do not name the cluster, and they must not. The default context
+   of a development machine can be a cluster that has no relation to this project. The owner
+   selects the cluster and its kubeconfig file before step 1.
 
 # Citations
 
@@ -124,3 +296,6 @@ deployment before the first public route exists.
 4. [Web security](/features/web-security.md)
 5. [Broker and provider agnostic, publish-ready roles](/decisions/0013-broker-and-provider-agnostic.md)
 6. [Routes](/features/routes.md)
+7. [Deployment method](/decisions/0015-deployment-method.md)
+8. [Supply chain](/architecture/supply-chain.md)
+9. [Environments, release and maintain](/process/environments-release-maintain.md)
