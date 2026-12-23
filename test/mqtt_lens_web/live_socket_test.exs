@@ -23,6 +23,8 @@ defmodule MqttLensWeb.LiveSocketTest do
   import Bitwise
   import Phoenix.ConnTest
 
+  alias MqttLensWeb.ConnCase
+
   @endpoint MqttLensWeb.Endpoint
 
   @max_frame_size 65_536
@@ -156,7 +158,8 @@ defmodule MqttLensWeb.LiveSocketTest do
   defp live_socket_opts do
     sockets = MqttLensWeb.Endpoint.__sockets__()
 
-    assert {"/live", Phoenix.LiveView.Socket, opts} =
+    # The socket with the login check (ml-40j.9), not the open Phoenix.LiveView.Socket.
+    assert {"/live", MqttLensWeb.LiveSocket, opts} =
              List.keyfind(sockets, "/live", 0),
            "no /live socket in #{inspect(sockets)}"
 
@@ -189,7 +192,30 @@ defmodule MqttLensWeb.LiveSocketTest do
     socket
   end
 
-  # A GET /login gives the session cookie and the CSRF token of that session.
+  # The cookie of a new login. The /live socket needs a valid session (ml-40j.9). An own
+  # `sub` for each login: a sixth session of one `sub` would delete the oldest one.
+  defp login_cookie do
+    token = ConnCase.create_session!(%{sub: "live-socket-#{System.unique_integer([:positive])}"})
+
+    options = MqttLensWeb.Endpoint.session_options()
+
+    # No page is rendered here, so the cookie has no CSRF token yet.
+    conn =
+      Enum.reduce(
+        ConnCase.session_for(token),
+        :get
+        |> Plug.Test.conn("/")
+        |> Map.put(:secret_key_base, MqttLensWeb.Endpoint.config(:secret_key_base))
+        |> Plug.Session.call(Plug.Session.init(options))
+        |> Plug.Conn.fetch_session(),
+        fn {key, value}, conn -> Plug.Conn.put_session(conn, key, value) end
+      )
+
+    conn = Plug.Conn.send_resp(conn, 200, "")
+    "#{options[:key]}=#{conn.resp_cookies[options[:key]].value}"
+  end
+
+  # A GET /login with a login gives the session cookie and the CSRF token of that session.
   defp session_and_csrf!(port) do
     socket = tcp_connect!(port)
 
@@ -198,6 +224,7 @@ defmodule MqttLensWeb.LiveSocketTest do
         "GET /login HTTP/1.1\r\n",
         "host: localhost:#{port}\r\n",
         "accept: text/html\r\n",
+        "cookie: #{login_cookie()}\r\n",
         "connection: close\r\n\r\n"
       ])
 
