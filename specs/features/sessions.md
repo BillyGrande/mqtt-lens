@@ -5,10 +5,10 @@ description: Server-side sessions, cookie settings, timeouts and socket lifetime
 status: draft
 tags: [auth, sessions, security]
 generated:
-  by: claude-opus-5-5
-  at: 2026-12-11T18:00:00Z
+  by: claude-sonnet-5-6
+  at: 2026-12-23T20:05:10Z
 x-mqttlens-source: docs/DESIGN.md §4.3, §4.5
-x-mqttlens-beads: [ml-6rc.2, ml-afc.2, ml-afc.12.1, ml-afc.5, ml-afc.5.1]
+x-mqttlens-beads: [ml-6rc.2, ml-afc.2, ml-afc.12.1, ml-afc.5, ml-afc.5.1, ml-40j.9, ml-40j.10]
 ---
 
 # Sessions
@@ -34,6 +34,25 @@ x-mqttlens-beads: [ml-6rc.2, ml-afc.2, ml-afc.12.1, ml-afc.5, ml-afc.5.1]
 
 # Socket lifetime (T12)
 
+- The upgrade of `/live/websocket` needs a valid session (as built, ml-40j.9, PR #137).
+  `MqttLensWeb.LiveSocket` looks up the session token of the session cookie. It answers 403
+  and starts no WebSocket process when:
+  - the request has no session cookie, or a bad one,
+  - the CSRF token in the connect parameters is missing or wrong, or
+  - the server has no live session for the token (logout, expiry, app restart).
+
+  The check does not change the last activity of the session, and it writes no log line of
+  its own.
+- What the browser does after a refused or failed socket (`assets/js/app.js`). The browser
+  does not give the HTTP status of the upgrade to the page. Thus the page sends `HEAD /`
+  after each socket error:
+  - The answer is a redirect to `/login`: the page stops the socket and goes to `/login`.
+  - No answer, or an error answer: the page does not change, and the socket tries again. Thus
+    a short time with no app does not end the page.
+  - A success answer (the session is valid): the socket tries again. After 10 failed tries
+    the page loads again, because its CSRF token can be old (for example after
+    a new login in another tab). It does not load again before a socket connects. A successful
+    socket connect sets the count back to 0.
 - At login, the session gets a `live_socket_id` = `"sessions:<token hash>"`.
 - At logout or session deletion, the app broadcasts `"disconnect"` on that ID. Phoenix closes
   every LiveView socket of that session.

@@ -6,9 +6,9 @@ status: draft
 tags: [resource-safety, beam, dos]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T13:15:00Z
+  at: 2026-12-23T20:05:10Z
 x-mqttlens-source: docs/DESIGN.md §7.3-7.5
-x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10, ml-dek.5, ml-dek.4]
+x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10, ml-dek.5, ml-dek.4, ml-40j.9, ml-4by, ml-40j.10]
 ---
 
 # Store limits (T6)
@@ -256,6 +256,11 @@ The log event `store_limit` is rate-limited: at most one line per minute for eac
   connected mount under the socket limit. The static render runs in the HTTP request process
   and has no limit. The mailbox check is `Dispatcher.overloaded?/0` at each batch, then
   `Dispatcher.drain/0` and a resync. A paused page drops each batch and does not do the check.
+- As built (ml-40j.9, PR #137): the public endpoint accepts at most 800 connections and a
+  WebSocket message in fragments of at most 65 536 bytes. The numbers and the memory reason are
+  in [web security](/features/web-security.md), "Request limits".
+- As built (ml-4by, PR #136): the release has a fixed port table (`ERL_MAX_PORTS`, default
+  65536; [deployment](/architecture/deployment.md), "Pod and release security").
 
 # Atom safety (T7)
 

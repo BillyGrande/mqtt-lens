@@ -5,10 +5,10 @@ description: Broker-neutral MQTT connection, the subscribe-only broker user, and
 status: draft
 tags: [mqtt, broker]
 generated:
-  by: claude-sonnet-5-5
-  at: 2026-12-12T18:00:00Z
+  by: claude-sonnet-5-6
+  at: 2026-12-23T20:05:10Z
 x-mqttlens-source: docs/DESIGN.md §7.1-7.2
-x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-mna.10, ml-mna.6, ml-mna.5.2]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-mna.10, ml-mna.6, ml-mna.5.2, ml-y05.33, ml-40j.8, ml-40j.10]
 ---
 
 # Broker requirements
@@ -44,9 +44,12 @@ broker-specific code. EMQX is the reference and test broker
 - The password is read from a file (a mounted Kubernetes Secret). It is not in an env var or a log.
   With `anonymous = true` there is no password, and the connect options that the `Broker` gives
   to the client have no `username` key and no `password` key.
-- Reconnect with exponential backoff and full jitter (1 s → 60 s). After a connect and a
-  subscribe that succeed, the backoff starts at 1 s again. The supervisor restarts the client
-  on a crash.
+- Reconnect with exponential backoff and full jitter (1 s → 60 s). The retry count goes back
+  to 0 only after the connection stayed up, with a successful subscribe, for 60 s without a
+  break (as built, ml-y05.33, PR #135). A connect and a subscribe that succeed do not reset it.
+  Thus a connection that fails soon after them does not make a fast reconnect loop. The
+  60 s time is a constant in `MqttLens.Broker`, not a config key. The supervisor restarts the
+  client on a crash.
 - Log events `broker_connected` and `broker_disconnected`. `broker_disconnected` logs only a
   reduced reason (T17): one atom from a fixed list in the code (`:normal`, `:closed`,
   `:timeout`, `:econnrefused`, `:nxdomain`, `:tls_error`, `:frame_too_large`,
@@ -239,10 +242,12 @@ with an explicit opt-in: `anonymous = true` in the `[broker]` table.
     IDs to anonymous clients. We recommend that the broker denies subscribe to `$SYS/#` for
     all anonymous clients, together with the deny-publish recommendation above. Even then, the
     control is weak. It does not stop a client that knows the `client_id` from the config.
-- Shipped examples: no example or default config in the repository sets `anonymous = true`.
-  This includes the files in `deploy/`, the compose files and the README. The one exception is
-  a file that is clearly for local test only (its name or its first comment line says so). The
-  test fixtures in `test/support/image` keep `anonymous = false`.
+- Shipped examples: no default config and no file that runs as it is sets `anonymous = true`.
+  One documentation example shows it: the chart README (`deploy/helm/mqtt-lens/README.md`),
+  with a risk text and `tls = true` (as built, ml-40j.8, PR #138). Each other file that sets
+  it must be clearly for local test only (its name or its first comment line says so). The
+  test fixtures in `test/support/image` keep `anonymous = false`. See
+  [decision 0014](/decisions/0014-anonymous-broker-opt-in.md), point 6.
 - Use: test and development, and a broker that is only reachable from the cluster network. A
   production deployment that uses it accepts the risk in writing (concern 1).
 
@@ -315,8 +320,9 @@ EMQX 6.2.2 is the reference and test broker ([decision 0011](/decisions/0011-ref
 6. **Oversize packet with MQTT 3.1.1.** The emqtt parser limit is `max_packet_bytes` (see
    "Broker connection"). A packet above it gives `frame_too_large` and a disconnect. The
    message is lost, and the messages in the same TCP read can be lost too. One big retained
-   message can cause a reconnect loop (with backoff up to 60 s), because the broker sends it
-   again after each subscribe. Proposal: the README tells MQTT 3.1.1 users to set the broker
+   message can cause a reconnect loop, because the broker sends it again after each subscribe.
+   Such a connection does not stay up for 60 s, so the retry count grows and the backoff goes
+   up to 60 s. Proposal: the README tells MQTT 3.1.1 users to set the broker
    listener max packet size to `max_packet_bytes` or lower, so the broker drops the big message
    and the connection stays up. Owner confirms.
 7. **emqtt log filter.** The log filter for emqtt events ([observability](/architecture/observability.md))
@@ -329,8 +335,8 @@ EMQX 6.2.2 is the reference and test broker ([decision 0011](/decisions/0011-ref
    subscribe-only control (T19), because there is no broker user of the app. It also lets each
    client that reaches the broker take over the `client_id` of the app (availability). Controls:
    default `false`, the exclusive rule with `username` and `mqtt_password` (a mix of both modes
-   stops startup), the `INSECURE:` warning at each startup, and no shipped example with
-   `anonymous = true`. Recommended: the broker denies publish and denies subscribe to `$SYS/#`
+   stops startup), the `INSECURE:` warning at each startup, and no default config with
+   `anonymous = true` (the one documentation example has a risk text). Recommended: the broker denies publish and denies subscribe to `$SYS/#`
    for all anonymous clients, and the deployment sets a `client_id` that is not easy to guess.
    The `client_id` is not a secret, so this is a weak control (see "Client ID takeover"). Open:
    does the BETA notice or the README name `anonymous = true` as unsafe for production?

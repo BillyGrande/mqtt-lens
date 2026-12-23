@@ -6,9 +6,9 @@ status: draft
 tags: [architecture, overview]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T13:15:00Z
+  at: 2026-12-23T20:05:10Z
 x-mqttlens-source: docs/DESIGN.md §1, §3
-x-mqttlens-beads: [ml-6rc.1, ml-gc6, ml-afc.12, ml-hp6, ml-muf, ml-afc.4, ml-afc.11]
+x-mqttlens-beads: [ml-6rc.1, ml-gc6, ml-afc.12, ml-hp6, ml-muf, ml-afc.4, ml-afc.11, ml-627.2, ml-40j.10]
 ---
 
 # Overview
@@ -44,7 +44,7 @@ The MVP scope is frozen (owner decision 2026-12-09, [MVP plan](/architecture/mvp
 6. One broker for each deployment. Any MQTT 3.1.1 or 5.0 broker that meets the broker requirements.
 7. **Read-only.** The MVP and the v0.1 beta have no publish feature. There is no publish code in the release.
    The role format is ready for publish later ([authorization](/features/authorization.md)).
-8. Container image (amd64 + arm64), Kubernetes manifests, health and metrics endpoints.
+8. Container image (amd64 + arm64), Helm chart (`deploy/helm/mqtt-lens`), health and metrics endpoints.
 
 ## Not in the MVP (later stages)
 

@@ -5,9 +5,9 @@ description: The key anonymous = true in [broker] lets the app connect with no u
 status: draft
 tags: [mqtt, broker, security]
 generated:
-  by: claude-opus-5-5
-  at: 2026-12-08T22:57:41Z
-x-mqttlens-beads: [ml-mna.7, ml-mna.7.4, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.8]
+  by: claude-sonnet-5-6
+  at: 2026-12-23T20:05:10Z
+x-mqttlens-beads: [ml-mna.7, ml-mna.7.4, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.8, ml-40j.8, ml-40j.10]
 ---
 
 # Context
@@ -37,8 +37,14 @@ user of its own. Thus the broker cannot give a subscribe-only rule to the app on
    "No Will message" does not change.
 5. With `anonymous = true` the app logs one `INSECURE:` warning (log event
    `broker_anonymous`) at each start of the application.
-6. No shipped example or default config sets `anonymous = true`. The one exception is a file
-   that is clearly for local test only.
+6. No default config and no file that runs as it is sets `anonymous = true`: the user must
+   write the key. One documentation example shows it: the chart README
+   (`deploy/helm/mqtt-lens/README.md`), with a risk text and `tls = true`. Each other file that
+   sets it must be clearly for local test only. The reason does not change: the default stays
+   fail closed, and nobody gets anonymous access without a clear choice.
+   **Proposed change (2026-12-23, ml-40j.10); the owner did not approve it yet.** The earlier
+   text was: "No shipped example or default config sets `anonymous = true`. The one exception
+   is a file that is clearly for local test only."
 7. The deployment owner accepts the risk in writing for each production use.
 8. Details: [broker ingest](/features/broker-ingest.md), "Anonymous broker access (opt-in)".
 
