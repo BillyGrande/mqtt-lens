@@ -121,6 +121,11 @@ defmodule MqttLensWeb.TopicsLiveScrollTest do
   defp broadcast(message),
     do: :ok = Phoenix.PubSub.broadcast(MqttLens.PubSub, "mqtt_lens:messages", message)
 
+  # Waits until the page has no tree update left. A batch starts a tree timer, and its update
+  # can come between two renders that a test compares (ml-t1f).
+  defp settle_tree(view),
+    do: wait_until(fn -> :sys.get_state(view.pid).socket.assigns.tree_timer == nil end)
+
   defp wait_until(fun, tries \\ 200) do
     cond do
       fun.() ->
@@ -284,6 +289,7 @@ defmodule MqttLensWeb.TopicsLiveScrollTest do
 
     test "a second hold changes nothing" do
       view = open_held()
+      settle_tree(view)
       before = stable(render(view))
       html = hold(view)
       assert stable(html) == before
@@ -366,6 +372,7 @@ defmodule MqttLensWeb.TopicsLiveScrollTest do
     test "with no hold it changes nothing" do
       view = open()
       batch(view, put_items!(1..3))
+      settle_tree(view)
       before = stable(render(view))
       assert stable(render_hook(view, "release", %{})) == before
     end
@@ -388,8 +395,7 @@ defmodule MqttLensWeb.TopicsLiveScrollTest do
   describe "the access rules in a hold" do
     test "a batch with only hidden topics reads nothing and changes nothing" do
       view = open_held()
-      # The tree update of the first batch is over.
-      Process.sleep(50)
+      settle_tree(view)
       before = stable(render(view))
       hidden = put_item!(@hidden, @hidden_payload)
 
@@ -450,6 +456,7 @@ defmodule MqttLensWeb.TopicsLiveScrollTest do
     test "a hold in a paused page does not show, and resume ends it" do
       view = open()
       batch(view, put_items!(1..3))
+      settle_tree(view)
       before = stable(click(view, "pause"))
       log = capture_log(fn -> assert stable(hold(view)) == before end)
       refute log =~ "authz_denied"
@@ -518,11 +525,11 @@ defmodule MqttLensWeb.TopicsLiveScrollTest do
       # The same topics again, so that the tree does not change.
       items = fn -> for _ <- 1..20, item <- put_items!(1..5), do: item end
       batch(view, items.())
-      Process.sleep(50)
+      settle_tree(view)
       before = state_words(view)
 
       for _ <- 1..20, do: batch(view, items.())
-      Process.sleep(50)
+      settle_tree(view)
 
       assert message_topics(render(view)) == topics(3..1//-1)
       # 2 000 messages. A kept `seq` with its list cell is at least two words.
@@ -569,6 +576,7 @@ defmodule MqttLensWeb.TopicsLiveScrollTest do
 
     test "a forged hold or release changes nothing and is logged with no value" do
       view = open_held()
+      settle_tree(view)
       html = stable(render(view))
 
       for event <- ["hold", "release"] do
