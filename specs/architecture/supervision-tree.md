@@ -6,9 +6,9 @@ status: draft
 tags: [architecture, otp]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T02:45:00Z
+  at: 2026-12-24T09:54:56Z
 x-mqttlens-source: docs/DESIGN.md §3
-x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1, ml-mna.6, ml-mna.1.12, ml-dek, ml-dek.5, ml-afc.11, ml-dek.6, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-y05.35.3.3, ml-e68, ml-40j.16]
+x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1, ml-mna.6, ml-mna.1.12, ml-dek, ml-dek.5, ml-afc.11, ml-dek.6, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-y05.35.3.3, ml-e68, ml-40j.16, ml-40j.18]
 ---
 
 # Supervision tree
@@ -289,6 +289,9 @@ These parts add no child to the application supervisor:
   `:connected` (the broker accepted one root or more), `:refused` (the broker refused all roots
   at the last subscribe) or `:not_connected` (all other states). `Broker.status/0` reads the
   table and never waits for the process. With no table it gives `:not_connected`.
+  A second row of the table (PR #155) says if the broker refused a part of the roots.
+  `Broker.partly_refused?/0` reads it, with no wait. With no table it gives `false`. One insert
+  writes both rows ([broker ingest](/features/broker-ingest.md)).
   `Broker.subscribe_status/0` subscribes the caller to the `{:broker_status, status}` messages
   on `MqttLens.PubSub`. Only a change sends a message. A failed broadcast does not stop the
   `Broker`.
