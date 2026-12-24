@@ -9,5 +9,7 @@ defmodule MqttLensWeb.AuthHTML do
   """
   use MqttLensWeb, :html
 
+  import MqttLensWeb.EntryComponents
+
   embed_templates "auth_html/*"
 end

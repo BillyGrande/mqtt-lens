@@ -6,5 +6,7 @@ defmodule MqttLensWeb.PageHTML do
   """
   use MqttLensWeb, :html
 
+  import MqttLensWeb.EntryComponents
+
   embed_templates "page_html/*"
 end

@@ -26,6 +26,31 @@
 
 /* This file is for your main application CSS */
 
+/* The pages before the login: /login, /auth/logged-out and the 403 page */
+.entry-page { display: grid; min-height: 100dvh; grid-template-columns: minmax(24rem, 2fr) 3fr; background: #fff; color: #10272f; }
+.entry-panel { display: flex; align-items: center; padding: 3rem clamp(1.5rem, 5vw, 5rem); }
+.entry-content { width: 100%; max-width: 24rem; }
+.entry-content h1 { @apply font-mono; font-size: 2.25rem; line-height: 1.1; font-weight: 600; letter-spacing: -0.04em; }
+.entry-lead { margin-top: 1rem; font-size: 1.125rem; color: #3d555d; text-wrap: balance; }
+.entry-button { display: block; width: 100%; margin-top: 2rem; padding: 0.75rem 1.25rem; border-radius: 0.375rem; background: #0b5563; color: #fff; font-weight: 600; text-align: center; cursor: pointer; }
+.entry-button:hover { background: #083f4a; }
+.entry-button:focus-visible { outline: 3px solid #e9a23b; outline-offset: 3px; }
+.entry-note { margin-top: 1.25rem; font-size: 0.875rem; color: #566c73; }
+.entry-art { @apply font-mono; width: 100%; height: 0; min-height: 100%; background: #0d2f38; font-size: 15px; }
+.lens-far { fill: #5b8490; }
+.lens-topic { text-anchor: end; }
+.lens-glass { fill: #f3faf9; }
+.lens-near .lens-topic { fill: #10272f; }
+.lens-near .lens-value { fill: #a8590a; font-weight: 600; }
+.lens-rim { fill: none; stroke: #e9a23b; stroke-width: 9; }
+.lens-handle { stroke: #e9a23b; stroke-width: 20; stroke-linecap: round; }
+@media (max-width: 48rem) {
+  .entry-page { grid-template-columns: 1fr; grid-template-rows: 15rem 1fr; }
+  .entry-art { order: -1; height: 15rem; min-height: 0; }
+  .entry-panel { align-items: flex-start; padding-top: 2.5rem; }
+  .entry-content { max-width: 28rem; margin-inline: auto; }
+}
+
 /* TopicsLive: topic tree and topic detail */
 .topics-page { @apply mx-auto max-w-7xl space-y-4 p-4 text-sm; }
 .topics-header { @apply flex items-center justify-between gap-4 border-b border-zinc-300 pb-3; }
