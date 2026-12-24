@@ -6,9 +6,9 @@ status: draft
 tags: [process, release, maintain]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T02:45:00Z
+  at: 2026-12-24T08:38:59Z
 x-mqttlens-source: docs/DEVELOPMENT.md §9
-x-mqttlens-beads: [ml-40j.3, ml-40j.7, ml-40j.12, ml-40j.16]
+x-mqttlens-beads: [ml-40j.3, ml-40j.7, ml-40j.12, ml-40j.16, ml-40j.5, ml-40j.17]
 ---
 
 # Environments, release and maintain
@@ -35,10 +35,11 @@ The full split is in [decision 0015](/decisions/0015-deployment-method.md), "Who
 
 ## Release steps
 
-1. An agent prepares a release PR: the changelog and the version in `mix.exs`.
+1. An agent prepares a release PR: the changelog and the version `X.Y.Z` in `mix.exs`.
 2. The PR is merged on the owner's word ([decision 0012](/decisions/0012-merge-on-owner-word.md)).
 3. The owner looks at the checks of the merged commit on `main`. All checks must pass.
-4. **The owner makes the tag** `vX.Y.Z` on that commit and pushes it. An agent never does this.
+4. **The owner makes the tag** `vX.Y.Z` (or `vX.Y.Z-<pre-release>`) on that commit and pushes
+   it. An agent never does this. The publish stops if `X.Y.Z` is not the version in `mix.exs`.
 5. The workflow publishes the signed image and the signed chart
    ([supply chain](/architecture/supply-chain.md), "Publish workflow"). The owner looks at the
    result.

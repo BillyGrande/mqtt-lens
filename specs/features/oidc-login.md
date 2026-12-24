@@ -6,9 +6,9 @@ status: draft
 tags: [auth, oidc, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T13:15:00Z
+  at: 2026-12-24T08:38:59Z
 x-mqttlens-source: docs/DESIGN.md §4.1-4.2
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2, ml-afc.12, ml-afc.1, ml-afc.4, ml-afc.7, ml-afc.8, ml-afc.9, ml-afc.10]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2, ml-afc.12, ml-afc.1, ml-afc.4, ml-afc.7, ml-afc.8, ml-afc.9, ml-afc.10, ml-y05.35.1.3, ml-y05.35.1.6, ml-40j.17]
 ---
 
 # OIDC login
@@ -132,6 +132,22 @@ Owner decision 2026-12-09 (D3, ml-afc.12, closes concern 3).
   store (`:public_key.cacerts_get/0`) and a host name check
   (`:public_key.pkix_verify_hostname_match_fun(:https)`). The request timeout is 10 s. The http
   issuer exception below is the only case with no TLS.
+
+### JWKS refresh in the callback (as built, ml-y05.35.1.6, PR #161)
+
+The callback asks the provider worker for the refresh with one call.
+
+- The limit of the call is the request timeout of the worker and 1.5 s (11.5 s with the default
+  of 10 s). The worker option `:request_timeout_ms` sets the request timeout. Production does
+  not set it.
+- A call that fails does not end the callback process. The call message has no `kid`.
+
+| Case | Status | Log event |
+|---|---|---|
+| The refresh gives no key that agrees (the load fails and the cached keys stay, or the 60 s are not over) | 400 | `login_failed` |
+| The worker does not answer in the limit of the call, or it stops during the call and a process has its name after that | 400 | `login_failed` |
+| The worker is not there | 503 | none |
+| The worker stops during the call and no process has its name after that | 503 | none |
 
 ## Test and development exception: http issuer
 
@@ -290,6 +306,8 @@ page"). `/` without a session redirects to `/login`.
        gives the 403 page and the log event `login_failed` (fail closed). The provider must
        send JSON userinfo when `groups_source = "userinfo"`.
    - Map the groups to roles ([authorization](/features/authorization.md)). **No role → 403 page, no session.**
+   - A new login ends the earlier session of the same browser, also when it ends with the 403
+     page ("As built (ml-y05.35.1.3, PR #158)").
    - Make a new session ([sessions](/features/sessions.md)) and redirect to `/`.
    - Keep only `sub`, `email`, `name`, roles and the `id_token` (for logout).
      Do not keep access or refresh tokens. The app does not call APIs for the user. (The one
@@ -334,6 +352,24 @@ sections below).
 - `oidcc` gets only the algorithms that are in the discovery document and in {RS256, PS256,
   ES256}. The app always sends the PKCE verifier. It checks `alg`, `iss`, `aud`, `azp`, `exp`,
   `iat` and `nonce` itself too. `config/config.exs` sets the `oidcc` clock skew to 60 s.
+
+## As built (ml-y05.35.1.3, PR #158: the earlier session of the browser)
+
+The earlier session is the session of the token in the session cookie of the callback request.
+When the provider answer proves the identity, `callback/2` deletes this session in
+`Auth.Sessions` (this closes its sockets) before it makes a new session. The token can be
+absent, unknown or expired.
+
+| Callback result | Earlier session | Session cookie |
+|---|---|---|
+| Login with a role | deleted | new session |
+| No role (403 page) | deleted | dropped |
+| The userinfo step fails (403 page) | deleted | dropped |
+| `Auth.Sessions` is full (503) | deleted | dropped |
+| Each case that fails before this point (400, or 503 for a provider that is not ready) | no change | no change |
+
+The sessions of other browsers of the same user do not change. This step writes no `logout`
+event.
 
 ## As built (ml-afc.8, PR #114: `groups_source = "userinfo"`)
 

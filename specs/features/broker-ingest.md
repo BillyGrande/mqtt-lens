@@ -6,9 +6,9 @@ status: draft
 tags: [mqtt, broker]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T02:45:00Z
+  at: 2026-12-24T08:38:59Z
 x-mqttlens-source: docs/DESIGN.md §7.1-7.2
-x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-mna.10, ml-mna.6, ml-mna.5.2, ml-y05.33, ml-40j.8, ml-40j.10, ml-40j.13, ml-y05.35.3.3, ml-40j.16]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-mna.10, ml-mna.6, ml-mna.5.2, ml-y05.33, ml-40j.8, ml-40j.10, ml-40j.13, ml-y05.35.3.3, ml-40j.16, ml-y05.35.3.4, ml-40j.17]
 ---
 
 # Broker requirements
@@ -267,8 +267,12 @@ with an explicit opt-in: `anonymous = true` in the `[broker]` table.
   is not below one of these entries. The chart README says this and what the operator sees
   (ml-40j.13, PR #147).
 - The readiness check does not include the broker connection. The topics page shows a notice
-  when the broker refused all roots ([routes](/features/routes.md), "Notices"). If the broker
-  refuses only some roots, only the log shows it.
+  when the broker refused all roots, and an other notice when it refused only a part of them
+  ([routes](/features/routes.md), "Notices").
+- `Broker.partly_refused?/0` (as built, ml-y05.35.3.4, PR #155) is `true` only when the
+  connection is up and, at its last subscribe, the broker accepted one root or more and refused
+  one or more. In all other states, also with no `Broker` process, it is `false`. It never waits
+  for the `Broker`. It has no message of its own: it changes only together with the state.
 - `Broker.status/0` and `Broker.subscribe_status/0` give the connection state
   ([supervision tree](/architecture/supervision-tree.md), "Metrics tables and broker state").
 

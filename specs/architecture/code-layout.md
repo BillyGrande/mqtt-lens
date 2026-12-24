@@ -6,9 +6,9 @@ status: draft
 tags: [code-layout]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T02:45:00Z
+  at: 2026-12-24T08:38:59Z
 x-mqttlens-source: docs/DESIGN.md §12
-x-mqttlens-beads: [ml-mna.2, ml-afc.11, ml-dek.2, ml-dek.3, ml-dek.6, ml-40j.4, ml-40j.7, ml-y05.35.2.2, ml-627.3, ml-40j.11, ml-y05.35.3.1, ml-y05.35.3.2, ml-40j.15, ml-40j.16]
+x-mqttlens-beads: [ml-mna.2, ml-afc.11, ml-dek.2, ml-dek.3, ml-dek.6, ml-40j.4, ml-40j.7, ml-y05.35.2.2, ml-627.3, ml-40j.11, ml-y05.35.3.1, ml-y05.35.3.2, ml-40j.15, ml-40j.16, ml-y05.35.1.5, ml-40j.17]
 ---
 
 # Code layout
@@ -37,6 +37,7 @@ lib/
     ops_endpoint.ex      health + metrics (:9090)
     router.ex            pipelines, CSP, live_session
     auth.ex              on_mount hooks, plugs
+    request_id.ex        request ID of a client only with safe characters
     controllers/auth_controller.ex
     telemetry.ex         telemetry supervisor, owns the metric tables
     telemetry/exporter.ex  text of GET /metrics

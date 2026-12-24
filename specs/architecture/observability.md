@@ -6,14 +6,15 @@ status: draft
 tags: [logging, metrics, audit]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T02:45:00Z
+  at: 2026-12-24T08:38:59Z
 x-mqttlens-source: docs/DESIGN.md §9
-x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6, ml-rs6, ml-e68, ml-y05.35.3.2, ml-40j.12, ml-40j.16]
+x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6, ml-rs6, ml-e68, ml-y05.35.3.2, ml-40j.12, ml-40j.16, ml-y05.35.1.5, ml-40j.17]
 ---
 
 # Logging, audit and metrics
 
-- JSON logs to stdout (`logger_json`), with request IDs.
+- JSON logs to stdout (`logger_json`), with request IDs. The app uses a request ID of a client
+  only when it has only safe characters ([web security](/features/web-security.md), "Errors").
 - Events: `login_success` (sub, email, roles), `login_denied` (sub, groups, reason),
   `login_failed` (reason), `logout`, `session_expired`, `authz_denied` (sub, event, reason),
   `rate_limited` (ip or sub), `broker_connected`, `broker_disconnected`,

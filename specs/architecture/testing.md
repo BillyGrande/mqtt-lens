@@ -6,9 +6,9 @@ status: draft
 tags: [testing]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T02:45:00Z
+  at: 2026-12-24T08:38:59Z
 x-mqttlens-source: docs/DESIGN.md §11
-x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9, ml-dek.7, ml-46y, ml-627.2, ml-40j.2, ml-40j.7, ml-4by, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-627.3, ml-40j.11, ml-40j.14, ml-y05.35.3.1, ml-y05.35.3.2, ml-y05.35.3.3, ml-40j.16]
+x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9, ml-dek.7, ml-46y, ml-627.2, ml-40j.2, ml-40j.7, ml-4by, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-627.3, ml-40j.11, ml-40j.14, ml-y05.35.3.1, ml-y05.35.3.2, ml-y05.35.3.3, ml-40j.16, ml-y05.35.3.4, ml-y05.35.1.5, ml-y05.35.1.3, ml-y05.35.1.6, ml-56g, ml-40j.17]
 ---
 
 # Tests
@@ -223,8 +223,21 @@ These tests are part of `make check`:
 - `test/mqtt_lens/log_filter_rest_test.exs`: the crash lines of a `Task`, a plain process and
   an HTTP request.
 - `test/mqtt_lens/broker/emqtt_parse_test.exs` and `test/scripts/patch_deps_test.exs`: the emqtt
-  patch ([supply chain](/architecture/supply-chain.md), "Patch of emqtt").
+  patch ([supply chain](/architecture/supply-chain.md), "Patch of emqtt"). The script test
+  uses its own Hex registry on the computer, made only from `mix.lock`, with an empty Hex home.
+  It does not use `~/.hex/cache.bin` (ml-56g, PR #160).
 - `test/mqtt_lens_web/controllers/entry_pages_test.exs`: the pages before the login.
+
+## Login, request ID and partial refusal tests (as built, PR #155, #157, #158 and #161)
+
+These tests are part of `make check`:
+
+- `test/mqtt_lens/broker_partial_refusal_test.exs` and
+  `test/mqtt_lens_web/live/topics_live_partial_notice_test.exs`: a broker that refuses a part of
+  the subscribe roots.
+- `test/mqtt_lens_web/request_id_test.exs`: the request ID of a client.
+- `test/mqtt_lens_web/controllers/auth_relogin_test.exs`: a new login and the earlier session.
+- `test/mqtt_lens/auth/oidc_jwks_refresh_test.exs`: a slow or failed JWKS refresh.
 
 ## Coverage gate (as built, ml-1qx.2, ml-dek.1, ml-afc.10, ml-dek.9)
 

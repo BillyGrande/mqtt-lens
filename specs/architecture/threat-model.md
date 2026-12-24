@@ -6,9 +6,9 @@ status: draft
 tags: [security, threat-model]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T02:45:00Z
+  at: 2026-12-24T08:38:59Z
 x-mqttlens-source: docs/DESIGN.md §2
-x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.8, ml-afc.2, ml-afc.5.1, ml-muf, ml-40j.8, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-e68, ml-40j.16]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.8, ml-afc.2, ml-afc.5.1, ml-muf, ml-40j.8, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-e68, ml-40j.16, ml-y05.35.1.3, ml-40j.17]
 ---
 
 # Threat model
@@ -47,7 +47,7 @@ x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.
 | T8 | A slow client makes its process mailbox grow | Batched updates, queue checks, a limit of 100 waiting messages at each LiveView event, `max_heap_size` with binaries ([resource safety](/architecture/resource-safety.md)). |
 | T9 | A4 does CSRF or cross-site WebSocket hijack | CSRF token, `check_origin`, SameSite cookie, read-only events ([web security](/features/web-security.md)). |
 | T10 | A4 does clickjacking | `frame-ancestors 'none'` ([web security](/features/web-security.md)). |
-| T11 | Session theft or fixation | `__Host-` cookie, HttpOnly, Secure, new token at login, idle and absolute timeouts, server-side store ([sessions](/features/sessions.md)). |
+| T11 | Session theft or fixation | `__Host-` cookie, HttpOnly, Secure, new token at login, a new login ends the earlier session of the same browser, idle and absolute timeouts, server-side store ([sessions](/features/sessions.md)). |
 | T12 | An open socket outlives the session (logout, expiry) | Server closes the user's sockets; periodic re-check ([sessions](/features/sessions.md)). |
 | T13 | OIDC attacks (code injection, token replay, mix-up) | PKCE S256, `state`, `nonce`, exact `iss`/`aud`/`azp` checks, algorithm allow-list, discovery `issuer` equal to the configured issuer, userinfo `sub` equal to the ID token `sub`. Each endpoint URL from discovery (including `jwks_uri`) is `https://`, else startup fails; the only exception is `insecure_http_issuer = true` and an `http://` issuer. All provider requests use TLS with certificate and host name checks. Deployment requirement: `groups_claim` names a claim that only the provider administrator can set, never a claim that the user can edit ([OIDC login](/features/oidc-login.md)). |
 | T14 | SSRF into the cluster | No user-supplied hosts. Egress NetworkPolicy ([deployment](/architecture/deployment.md)). |
