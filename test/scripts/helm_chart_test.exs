@@ -70,8 +70,7 @@ defmodule MqttLens.HelmChartTest do
   end
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "helm-chart-#{System.unique_integer([:positive])}")
-    File.mkdir_p!(dir)
+    dir = MqttLens.TestTmpDir.make!("helm-chart")
     on_exit(fn -> File.rm_rf!(dir) end)
     {:ok, dir: dir}
   end

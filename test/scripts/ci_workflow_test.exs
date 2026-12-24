@@ -309,9 +309,8 @@ defmodule MqttLens.CiWorkflowTest do
 
   describe "the test-tamper step, run in a temporary repository (ml-1a7.4.4)" do
     setup do
-      repo = Path.join(System.tmp_dir!(), "ci-workflow-#{System.unique_integer([:positive])}")
+      repo = MqttLens.TestTmpDir.make!("ci-workflow")
       temp = repo <> "-runner-temp"
-      File.mkdir_p!(repo)
       File.mkdir_p!(temp)
 
       on_exit(fn ->
@@ -416,9 +415,8 @@ defmodule MqttLens.CiWorkflowTest do
 
   describe "the test-tamper step with an empty or unset BASE value (ml-1a7.5.4)" do
     setup do
-      repo = Path.join(System.tmp_dir!(), "ci-workflow-#{System.unique_integer([:positive])}")
+      repo = MqttLens.TestTmpDir.make!("ci-workflow")
       temp = repo <> "-runner-temp"
-      File.mkdir_p!(repo)
       File.mkdir_p!(temp)
 
       on_exit(fn ->

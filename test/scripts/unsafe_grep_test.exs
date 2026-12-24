@@ -25,8 +25,7 @@ defmodule MqttLens.UnsafeGrepScriptTest do
   ]
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "unsafe-grep-#{System.unique_integer([:positive])}")
-    File.mkdir_p!(dir)
+    dir = MqttLens.TestTmpDir.make!("unsafe-grep")
     on_exit(fn -> File.rm_rf!(dir) end)
     {:ok, dir: dir}
   end

@@ -257,7 +257,7 @@ defmodule MqttLens.KindRulesTest do
   # A copy of the repository (also files that are not committed) with fake commands.
   defp sandbox(_context) do
     script = read!(@script)
-    dir = Path.join(System.tmp_dir!(), "kind-rules-#{System.unique_integer([:positive])}")
+    dir = MqttLens.TestTmpDir.make!("kind-rules")
     on_exit(fn -> File.rm_rf!(dir) end)
     for name <- ["bin", "tmp", "home/.kube", "repo"], do: File.mkdir_p!(Path.join(dir, name))
 

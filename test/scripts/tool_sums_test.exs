@@ -17,7 +17,7 @@ defmodule MqttLens.ToolSumsScriptTest do
   @esbuild "0.25.4"
 
   setup do
-    root = Path.join(System.tmp_dir!(), "tool-sums-#{System.unique_integer([:positive])}")
+    root = MqttLens.TestTmpDir.make!("tool-sums")
     File.mkdir_p!(Path.join(root, "config"))
     File.mkdir_p!(Path.join(root, "_build"))
     on_exit(fn -> File.rm_rf!(root) end)

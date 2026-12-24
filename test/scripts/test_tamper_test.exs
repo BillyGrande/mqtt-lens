@@ -37,8 +37,7 @@ defmodule MqttLens.TestTamperScriptTest do
   @trailer "test: probe tests (ml-x.1)\n\nTests-Committed: ml-x.1"
 
   setup do
-    repo = Path.join(System.tmp_dir!(), "test-tamper-#{System.unique_integer([:positive])}")
-    File.mkdir_p!(repo)
+    repo = MqttLens.TestTmpDir.make!("test-tamper")
     on_exit(fn -> File.rm_rf!(repo) end)
 
     git(repo, ["init", "-q", "-b", "main"])
