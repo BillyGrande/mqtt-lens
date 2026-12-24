@@ -47,8 +47,7 @@ defmodule MqttLens.Integration.BrokerEmqxTest do
   defp root, do: "it/#{uniq()}-#{System.os_time(:millisecond)}"
 
   defp secrets_dir do
-    dir = Path.join(System.tmp_dir!(), "mqtt-lens-it-#{uniq()}")
-    File.mkdir_p!(dir)
+    dir = MqttLens.TestTmpDir.make!("mqtt-lens-it")
     File.write!(Path.join(dir, "mqtt_password"), @app_password <> "\n")
     on_exit(fn -> File.rm_rf!(dir) end)
     dir

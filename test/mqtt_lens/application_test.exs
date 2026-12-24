@@ -32,13 +32,7 @@ defmodule MqttLens.ApplicationTest do
   end
 
   defp tmp_dir(context) do
-    dir =
-      Path.join(
-        System.tmp_dir!(),
-        "mqtt-lens-app-test-#{context.line}-#{System.unique_integer([:positive])}"
-      )
-
-    File.mkdir_p!(dir)
+    dir = MqttLens.TestTmpDir.make!("mqtt-lens-app-test-#{context.line}")
     on_exit(fn -> File.rm_rf!(dir) end)
     dir
   end
