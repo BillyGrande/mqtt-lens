@@ -40,7 +40,8 @@ The method is in [decision 0015](/decisions/0015-deployment-method.md). The name
 values are in [deployment](/architecture/deployment.md), "Image and chart contract".
 
 The workflow is `.github/workflows/publish.yml`. It has two jobs, `image` and `chart`. It does
-these steps in sequence. A failure stops it. No version is published yet (no tag exists).
+these steps in sequence. A failure stops it. The first run, for the tag
+`v0.1.0-rc.1`, ended with success on 2026-12-23.
 
 1. **Start.** Only a push of a tag that matches `vX.Y.Z` or `vX.Y.Z-*` starts it. It has no
    `pull_request`, branch or `workflow_dispatch` trigger. One run for each tag at a time.
@@ -78,7 +79,8 @@ Rules:
   start images, and this job can sign. The QEMU image (`binfmt`), the BuildKit image and the
   SBOM generator (`buildkit-syft-scanner`) are pinned by digest. QEMU has `cache-image: false`,
   so its image does not come from the Actions cache. To update an image, change the digest in
-  `publish.yml` and in the test. The pinned images run for the first time on the first tag.
+  `publish.yml` and in the test. The pinned images ran the first time on the tag
+  `v0.1.0-rc.1`.
 - **Verify, then install.** A signature alone does not show that the commit was reviewed. Thus
   the owner also checks that the commit of the tag is on `main`, and gives that commit to
   `cosign verify` with `--certificate-github-workflow-sha`. The owner pulls the chart, verifies
@@ -189,9 +191,8 @@ The job uses Node 26.15.1 (`actions/setup-node`). See concern 2.
 6. **Checks of the tagged commit.** The workflow checks that the commit is on `main`. It does not
    run `make check` again. The branch protection of `main` is the control. The owner looks at the
    checks of the commit before the tag.
-7. **First publish.** It is not known if GHCR answers "not found" or "denied" for a package that
-   does not exist yet, with the `GITHUB_TOKEN` login. With "denied", the check of step 4 fails
-   and the first release stops before the push (no damage).
+7. **First publish (closed).** The publish of `v0.1.0-rc.1` ended with success, so the check of
+   step 4 does not stop a first release.
 
 # Citations
 
