@@ -5,9 +5,10 @@ description: The MQTT client is emqtt built without QUIC, with a quicer override
 status: draft
 tags: [mqtt, emqtt, supply-chain]
 generated:
-  by: claude-sonnet-5-5
-  at: 2026-11-24T10:19:47Z
+  by: claude-sonnet-5-6
+  at: 2026-12-24T02:45:00Z
 x-mqttlens-source: docs/DESIGN.md §3, §14 (D5); docs/DEVELOPMENT.md §11
+x-mqttlens-beads: [ml-40j.16]
 ---
 
 # Context
@@ -25,6 +26,10 @@ Fallback: `tortoise311` 0.12.3 (pure Elixir), if the override stops working.
 # Consequences
 
 CI fails if any `.so` appears in `_build`. Other `emqtt` dependencies: `gun`, `cowlib`, `getopt`.
+
+As built (ml-y05.35.3.1, PR #148): the build applies a local patch to the source of emqtt
+([supply chain](/architecture/supply-chain.md), "Patch of emqtt"). A new emqtt version needs a
+check of this patch.
 
 # Citations
 

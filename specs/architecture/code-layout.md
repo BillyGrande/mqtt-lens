@@ -6,9 +6,9 @@ status: draft
 tags: [code-layout]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T21:20:00Z
+  at: 2026-12-24T02:45:00Z
 x-mqttlens-source: docs/DESIGN.md §12
-x-mqttlens-beads: [ml-mna.2, ml-afc.11, ml-dek.2, ml-dek.3, ml-dek.6, ml-40j.4, ml-40j.7, ml-y05.35.2.2, ml-627.3, ml-40j.11]
+x-mqttlens-beads: [ml-mna.2, ml-afc.11, ml-dek.2, ml-dek.3, ml-dek.6, ml-40j.4, ml-40j.7, ml-y05.35.2.2, ml-627.3, ml-40j.11, ml-y05.35.3.1, ml-y05.35.3.2, ml-40j.15, ml-40j.16]
 ---
 
 # Code layout
@@ -26,10 +26,11 @@ lib/
       flows.ex           login flow state (ETS, TTL)
       sessions.ex        session store (ETS), sweeper, live_socket_id
     authz.ex             topic matcher, Scope, visible?/2, narrow/2
-    broker.ex            emqtt client, subscribe, reconnect
+    broker.ex            emqtt client, subscribe, reconnect, readable connection state
     store.ex             topic tree, history, byte budget (ETS)
     dispatcher.ex        batching → PubSub
     display.ex           sanitize, hex, JSON pretty, cut
+    log_filter.ex        primary logger filter for crash reports and emqtt events
     rate_limit.ex        Hammer
   mqtt_lens_web/
     endpoint.ex          main endpoint (:4000)
@@ -37,17 +38,22 @@ lib/
     router.ex            pipelines, CSP, live_session
     auth.ex              on_mount hooks, plugs
     controllers/auth_controller.ex
+    telemetry.ex         telemetry supervisor, owns the metric tables
+    telemetry/exporter.ex  text of GET /metrics
+    telemetry/drop_log.ex  rate-limited store_limit log
     client_ip.ex         client IP behind a trusted proxy
     live_limits.ex       LiveView socket and event limits
     live/topics_live.ex  the MVP UI
     live/topic_tree.ex   visible child levels of a tree node
     live/topic_tree_cache.ex  shared topic trees, one build for each view and change
     live/live_events.ex  allow-list of LiveView events
-    components/          tree, message list, payload view
-assets/                  CSS (Tailwind), app.js (LiveView client, no data hooks)
+    components/          tree, message list, payload view, layout of the pages before the login
+assets/                  CSS (Tailwind), app.js (LiveView client, hold of the message list,
+                         no data hooks)
 config/                  config.exs, dev.exs, test.exs, runtime.exs
+patches/                 changes to the source of dependencies (emqtt_frame.patch)
 deploy/                  Helm chart (helm/mqtt-lens), docker-compose.yml, EMQX ACL example, Keycloak realm example,
                          files of the kind install test (kind/)
-scripts/ci/              CI scripts, for example kind.sh (kind install test)
+scripts/ci/              CI scripts, for example kind.sh (kind install test) and patch-deps.sh
 docs/                    this design
 ```

@@ -6,9 +6,9 @@ status: draft
 tags: [process, release, maintain]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T18:45:00Z
+  at: 2026-12-24T02:45:00Z
 x-mqttlens-source: docs/DEVELOPMENT.md §9
-x-mqttlens-beads: [ml-40j.3, ml-40j.7]
+x-mqttlens-beads: [ml-40j.3, ml-40j.7, ml-40j.12, ml-40j.16]
 ---
 
 # Environments, release and maintain
@@ -16,7 +16,7 @@ x-mqttlens-beads: [ml-40j.3, ml-40j.7]
 | Environment | Agent autonomy |
 |---|---|
 | Local (Docker Compose: EMQX 6.2.2 + Keycloak) | Free: agents start, stop and reset it. |
-| kind cluster, local or in CI (planned, ml-627.3, not built) | Free, but only with its own kubeconfig file. Agents never read or change the default kubeconfig. |
+| kind cluster, local or in CI (`make kind`, ml-627.3) | Free, but only with its own kubeconfig file. Agents never read or change the default kubeconfig. |
 | CI | Agents read results. Changes only through PRs. |
 | Release (GHCR image and chart) | **Owner only (H5).** The owner makes and pushes the tag. The workflow publishes and signs. Agents prepare the changelog and a release PR. |
 | Deployment (a real cluster) | **Owner.** The owner deploys the published chart with the values of the deployment repo. Agents run a command on a real cluster only on a direct instruction of the owner (see below). Role agents never. |

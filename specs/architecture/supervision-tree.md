@@ -6,9 +6,9 @@ status: draft
 tags: [architecture, otp]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T21:20:00Z
+  at: 2026-12-24T02:45:00Z
 x-mqttlens-source: docs/DESIGN.md §3
-x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1, ml-mna.6, ml-mna.1.12, ml-dek, ml-dek.5, ml-afc.11, ml-dek.6, ml-y05.35.2.2, ml-40j.11]
+x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1, ml-mna.6, ml-mna.1.12, ml-dek, ml-dek.5, ml-afc.11, ml-dek.6, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-y05.35.3.3, ml-e68, ml-40j.16]
 ---
 
 # Supervision tree
@@ -213,19 +213,15 @@ processes they can contain topics, payloads and the broker password. Thus:
   argument frame. `Broker` and `Dispatcher` must do the same for their calls. The stack trace in
   a report does not show arities: it shows the real arguments of the top frame, unless the log
   filter changes them.
-- Residual risk (ml-mna.3.5): another error in the `put/1` path still logs raw arguments. A
-  `badarg` of a BIF (the top frame holds its arguments, for example `:ets.insert/2`) and a
-  `function_clause` of a private function with more than one clause are examples. Today this is
-  not reachable from MQTT input: `put/1` guards the binary types and the BIFs of the put path
-  cannot get a bad type. The reviewers rate it P2 and not blocking. Owner decision of
-  2026-12-09 (ml-mna.3.6): the global filter `MqttLens.LogFilter` in ml-mna.6 closes this risk.
-  It is one primary filter for the crash reports of all processes (`{:gen_server, :terminate}`,
-  `{:gen_statem, :terminate}`, `{:proc_lib, :crash}`). In each stack frame it puts the arity in
-  place of the arguments. It keeps the reason only if it is an atom; an exception becomes its
-  module name; any other reason becomes `:redacted`. It is added with
-  `:logger.add_primary_filter/2`, so it runs before `:logger_translator`. ml-mna.6 (PR #102) merged
-  it, so the risk is closed. Open nit ml-y05.14: `Store.format_reason/1` can pass a
-  non-frame list item unchanged (not reachable).
+- The global filter `MqttLens.LogFilter` (owner decision 2026-12-09, ml-mna.3.6; ml-mna.6,
+  PR #102) covers errors that `format_status/1` cannot change. It is one primary filter for the
+  crash reports of all processes (`{:gen_server, :terminate}`, `{:gen_statem, :terminate}`,
+  `{:proc_lib, :crash}`). In each stack frame it puts the arity in place of the arguments. It
+  keeps the reason only if it is an atom; an exception becomes its module name; any other reason
+  becomes `:redacted`. It is added with `:logger.add_primary_filter/2`, so it runs before
+  `:logger_translator`. It also covers the crash lines of a `Task`, of a plain process and of an
+  HTTP request (ml-e68, PR #146; the rules are in
+  [observability](/architecture/observability.md)).
 - `Auth.Sessions` and `Auth.Flows` follow the same rules (review finding on PR #88, ml-afc.5.1;
   freeze rule reason 3). A raw session token, an `id_token`, a `live_socket_id`, a flow
   `state`, a `nonce` or a PKCE verifier is a usable credential. It must not be in the
@@ -243,16 +239,8 @@ processes they can contain topics, payloads and the broker password. Thus:
     verifier in the call message (a frozen test requires them there; they are not in a 0-arity
     function). `format_status/1` reduces this message to `{:put, :redacted}`, so the crash
     report of `Flows` has none of them. `take/1` sends only a hash of the flow ID, never the raw flow ID.
-    Residual risk: the stack-frame arguments of a crash inside `handle_call` can still show
-    the `state`, `nonce` and verifier until `MqttLens.LogFilter` (ml-mna.6) merges. This is
-    the same residual as for `Store`. `LogFilter` is merged (PR #102): it puts the arity in
-    place of the arguments.
-    A second accepted residual risk: when the `GenServer.call` to `Flows` fails in the caller
-    (timeout, noproc, server exit), the caller exit reason holds the call message with the raw
-    `state`, `nonce` and verifier, and the crash log of the caller shows them. Only the hash of
-    the flow ID is in the message and the browser never gets the flow cookie for that flow, so
-    the values cannot be used. ml-afc.5.7 closes it later (the client functions catch the exit
-    and exit with a fixed reason). `MqttLens.LogFilter` reduces it.
+    `MqttLens.LogFilter` puts the arity in place of the stack-frame arguments of a crash
+    inside `handle_call`.
   - `Auth.Sessions` and `Auth.Flows` implement `format_status/1`. The `state` has only counts
     (sessions or flows in the table, limits, sweeper interval). The `message` is reduced to the
     call name and sizes, for example `{:create, :redacted}`; a message of an unknown
@@ -287,6 +275,23 @@ processes they can contain topics, payloads and the broker password. Thus:
 - As built (ml-y05.35.2.2): `TopicTreeCache` implements `format_status/1` too. The `state` has
   only the number of results and their bytes. The `message` and the `reason` are `:redacted`,
   and the `log` is `[]`. Thus no topic name and no filter is in a status or a crash report.
+
+## Metrics tables and broker state (as built, PR #144 and #145)
+
+These parts add no child to the application supervisor:
+
+- `MqttLensWeb.Telemetry` owns the ETS tables of `MqttLensWeb.Telemetry.Exporter` (counters)
+  and `MqttLensWeb.Telemetry.DropLog` (the `store_limit` log) and attaches their telemetry
+  handlers in its `init/1`. The handlers run in the process that sends the event, so a crash of
+  this supervisor or of a child does not stop the ingest
+  ([observability](/architecture/observability.md), "Prometheus metrics").
+- The `Broker` with the name `MqttLens.Broker` owns a `:protected` ETS table with its state:
+  `:connected` (the broker accepted one root or more), `:refused` (the broker refused all roots
+  at the last subscribe) or `:not_connected` (all other states). `Broker.status/0` reads the
+  table and never waits for the process. With no table it gives `:not_connected`.
+  `Broker.subscribe_status/0` subscribes the caller to the `{:broker_status, status}` messages
+  on `MqttLens.PubSub`. Only a change sends a message. A failed broadcast does not stop the
+  `Broker`.
 
 ## Start order
 

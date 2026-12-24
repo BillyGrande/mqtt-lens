@@ -6,9 +6,9 @@ status: draft
 tags: [web-security, csp, xss]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T21:20:00Z
+  at: 2026-12-24T02:45:00Z
 x-mqttlens-source: docs/DESIGN.md §6
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1, ml-afc.12.2, ml-dek, ml-dek.1, ml-dek.6, ml-afc.11, ml-sma, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-40j.11]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1, ml-afc.12.2, ml-dek, ml-dek.1, ml-dek.6, ml-afc.11, ml-sma, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-40j.11, ml-40j.16]
 ---
 
 # Web security
@@ -316,11 +316,6 @@ The trusted proxy CIDRs come from the top-level config key `trusted_proxies` (ow
    loop can repeat the cycle: 10 s of excess, stop, reconnect. Each cycle has one `rate_limited`
    log line and one mount. The socket limits (4 per session, 200 in total) still apply. Open:
    is a block for some time after the stop necessary? Proposal: no for the MVP.
-3. **IPv6 clients (ml-bf6).** The `/auth/*` limit uses the full IPv6 address. A client with an
-   IPv6 /64 network has many addresses and many buckets.
-4. **Bucket update is not atomic (ml-06q).** The `hammer` ETS token bucket can let more
-   requests pass when they arrive at the same time.
-
 # Citations
 
 1. [Threat model](/architecture/threat-model.md)

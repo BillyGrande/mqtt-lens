@@ -6,9 +6,9 @@ status: draft
 tags: [resource-safety, beam, dos]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T21:20:00Z
+  at: 2026-12-24T02:45:00Z
 x-mqttlens-source: docs/DESIGN.md §7.3-7.5
-x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10, ml-dek.5, ml-dek.4, ml-40j.9, ml-4by, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11]
+x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10, ml-dek.5, ml-dek.4, ml-40j.9, ml-4by, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-40j.16]
 ---
 
 # Store limits (T6)
@@ -232,7 +232,9 @@ code, never from external data. Prometheus export is in [observability](/archite
 | `[:mqtt_lens, :dispatcher, :resync]` | `count` | none |
 | `[:mqtt_lens, :broker, :connection]` | `count` | `state`: `:up`, `:down` |
 
-The log event `store_limit` is rate-limited: at most one line per minute for each reason.
+The log event `store_limit` is rate-limited: at most one line per minute for each reason. The
+log event and the metrics are built (ml-y05.35.3.2, PR #145;
+[observability](/architecture/observability.md), "Prometheus metrics").
 
 # Process limits (T6, T8)
 
@@ -300,7 +302,8 @@ The log event `store_limit` is rate-limited: at most one line per minute for eac
 - Banned: `String.to_atom/1`, `List.to_atom/1`, `:erlang.binary_to_atom/2`,
   `JSON`/`Jason` decoding with `keys: :atoms`.
 - CI: Credo `Credo.Check.Warning.UnsafeToAtom` and Sobelow `DOS.StringToAtom` fail the build.
-- A metric shows `:erlang.system_info(:atom_count)`. An alert fires if it grows after startup.
+- The metric `mqtt_lens_vm_atoms` shows `:erlang.system_info(:atom_count)`. An alert on growth
+  after startup is work of the deployment. This repo has no alert rule.
 
 # Concerns and open questions
 

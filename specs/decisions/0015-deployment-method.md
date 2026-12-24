@@ -6,8 +6,8 @@ status: draft
 tags: [deployment, release, helm, supply-chain, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T18:45:00Z
-x-mqttlens-beads: [ml-40j.3, ml-40j.2, ml-627.2, ml-627.3, ml-40j.7]
+  at: 2026-12-24T02:45:00Z
+x-mqttlens-beads: [ml-40j.3, ml-40j.2, ml-627.2, ml-627.3, ml-40j.7, ml-40j.12, ml-40j.16]
 ---
 
 # Context
@@ -109,7 +109,8 @@ values file stay the same.
   Agents do not use a real cluster, except on a direct instruction of the owner.
 - As built: the publish workflow (PR #132) and the chart (PR #133) are on `main`
   ([supply chain](/architecture/supply-chain.md), [deployment](/architecture/deployment.md)).
-  The kind test (ml-627.3) is not built.
+  The kind test (ml-627.3, PR #141) is on `main` too
+  ([tests](/architecture/testing.md), "Kind install test").
 - A cluster does not check signatures. The check is a step of the owner (option A).
 
 # Open questions
