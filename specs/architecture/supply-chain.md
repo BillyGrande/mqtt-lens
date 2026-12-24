@@ -6,9 +6,9 @@ status: draft
 tags: [supply-chain, ci]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T20:05:10Z
+  at: 2026-12-24T02:45:00Z
 x-mqttlens-source: docs/DESIGN.md §10
-x-mqttlens-beads: [ml-dek, ml-dek.8, ml-40j.3, ml-40j.2, ml-40j.7, ml-40j.8, ml-40j.10]
+x-mqttlens-beads: [ml-dek, ml-dek.8, ml-40j.3, ml-40j.2, ml-40j.7, ml-40j.8, ml-40j.10, ml-y05.35.3.1, ml-40j.16]
 ---
 
 # Supply chain
@@ -19,7 +19,8 @@ x-mqttlens-beads: [ml-dek, ml-dek.8, ml-40j.3, ml-40j.2, ml-40j.7, ml-40j.8, ml-
 - Git dependencies (`heroicons`) pinned by commit SHA. No daisyUI.
 - CI fails if `_build` contains any native library (`*.so`): the release is NIF-free.
 - Dependencies with no release in 18 months need a decision in `specs/decisions/`
-  (at S0: `telemetry_metrics_prometheus_core`; close to the limit: `logger_json`, `mix_audit`).
+  (S0 found `telemetry_metrics_prometheus_core`; the app does not use it. Close to the limit:
+  `logger_json`, `mix_audit`).
 - CI gates (all must pass):
   - `mix compile --warnings-as-errors` (this includes the 1.20 type-checker warnings)
   - `mix format --check-formatted`
@@ -46,7 +47,7 @@ these steps in sequence. A failure stops it. No version is published yet (no tag
 2. **Check of the tag.** The tag is a correct version (semver with no build metadata). The commit
    of the tag is on `origin/main`.
 3. **Build and check.** It builds `linux/amd64` and loads it. `scripts/ci/image-check.sh` must
-   pass on this image.
+   pass on this image (also the check of the emqtt patch, see "Patch of emqtt").
 4. **Check of GHCR.** The image version and the chart version are not in GHCR. Only the answer
    "not found" or "manifest unknown" means that a version is free. Each other answer stops it.
 5. **Image.** It builds `linux/amd64` and `linux/arm64` and pushes them, with no build cache of
@@ -89,6 +90,38 @@ Rules:
   its push, a new run of that job refuses the version. The header of `publish.yml` then permits
   two ways: delete that version in GHCR, or use a new version. Prefer a new version.
 - `image.yml` does not change. It builds on each pull request and pushes nothing.
+
+## Patch of emqtt (as built, ml-y05.35.3.1, PR #148)
+
+`patches/emqtt_frame.patch` changes `emqtt_frame` of emqtt 1.16.2: the MQTT 5 user properties
+of a packet parse in linear time and keep the order of the packet. emqtt has the license
+Apache-2.0, and the change has the same license. emqtt stays a Hex dependency with its
+checksums in `mix.lock`, so the dependency audits check it.
+
+How the build applies it:
+
+- `mix deps.get` is an alias in `mix.exs`. After the fetch it runs `scripts/ci/patch-deps.sh`.
+  Each build path starts with `mix deps.get`.
+- The script applies the patch to `deps/emqtt` with no fuzz. It removes each
+  `_build/<env>/lib/emqtt` that has the module from before the patch, so mix compiles emqtt
+  again. A second run changes nothing. It fails closed: a missing or empty patch file, a
+  missing source, a missing `patch` command or a patch that does not apply stops the build.
+- The `Dockerfile` installs `patch` and copies the patch file and the script before
+  `mix deps.get`.
+- `scripts/ci/image-check.sh` fails for a release image that has no `emqtt_frame` module or has
+  the module without the patch.
+- An existing clone must run `make setup` one time
+  ([any machine](/process/any-machine.md)).
+- `mix deps.update` does not run the alias. Run `mix deps.get` after it.
+
+When emqtt gets a new version:
+
+1. If the patch does not apply, `mix deps.get` fails. Do not skip the script.
+2. Look at the source of the new version. If it has the same change, remove the patch, the
+   script, the alias, the `Dockerfile` lines, the image check and their tests in one reviewed
+   task.
+3. If it does not, make the patch again for the new source. The tests of the parser and of the
+   patch script must pass.
 
 ## Browser test dependencies (owner decision 2026-12-12, D4, ml-dek.8)
 

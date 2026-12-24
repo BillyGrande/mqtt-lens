@@ -6,9 +6,9 @@ status: draft
 tags: [routes, liveview]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T21:20:00Z
+  at: 2026-12-24T02:45:00Z
 x-mqttlens-source: docs/DESIGN.md §4.4
-x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml-afc.11, ml-dek.3, ml-dek.4, ml-ljf, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11]
+x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml-afc.11, ml-dek.3, ml-dek.4, ml-ljf, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.3, ml-40j.14, ml-40j.15, ml-40j.16]
 ---
 
 # Routes and LiveViews
@@ -105,9 +105,43 @@ Live updates (only a connected page under the socket limit):
 - An `expand_node` or a `set_filter` asks for a tree at once. It builds only if no kept result
   has all topics of the `Store`.
 - A resync (from the `Dispatcher`, from `resume`, or after a mailbox overload) makes the
-  message list empty and reloads the detail and the tree.
+  message list empty (not a held list, see "Message list and detail") and reloads the detail
+  and the tree.
 - While paused, the page takes and drops batches and `:resync`. User events still work.
 - Server messages do not touch the session, so they do not stop the idle timeout.
+
+## Notices (as built, ml-y05.35.3.3, PR #144)
+
+The page shows a notice in an element with `role="status"`. Each notice has a fixed text with
+no host name, subscribe root, reason text of the broker or number of topics.
+
+| State | Text |
+|---|---|
+| Not connected | `The app is not connected to the MQTT broker. The data on this page can be old.` |
+| All roots refused | `The MQTT broker refused the subscription. No topics come in.` |
+| The `Store` has `max_topics` topics or more | `The topic limit is reached. New topics do not show.` |
+
+- The static render has the notices. A connected page gets the changes of `Broker.status/0`
+  and also reads the broker state and the topic count again each 2 s. A notice goes away when
+  the state is good again.
+- A read waits for no process. A change of a notice builds no tree. Pause has no effect on the
+  notices.
+
+## Message list and detail (as built, ml-40j.14, PR #149)
+
+- The message list has its own scroll area with a fixed height, so it does not change the
+  length of the page. The topic detail has a fixed height too, so a new payload does not move
+  the page. The list and the detail can get the keyboard focus.
+- When the user scrolls down in the list, `assets/js/app.js` sends `hold`. It sends it again at
+  the earliest after 1 s if the state did not change. The page uses no `phx-hook`.
+- No batch and no resync changes a held list. The detail, the tree and the notices stay live.
+  The server keeps no message for the list: it only records that it missed a change.
+- A held list shows the text `The message list waits while you read.` and the button
+  `Show new messages` (`release`). After a missed change, `release` makes the list empty, as
+  `resume` does. Else it keeps the list. A live list shows its top.
+- `pause` ends the hold, and a paused page ignores `hold`. A new view filter ends the hold.
+- `hold` and `release` are in the allow-list of `MqttLensWeb.LiveEvents` and have no
+  parameter of their own.
 
 ## Message count (owner decision 2026-12-12, D2, ml-dek.5)
 
@@ -144,6 +178,18 @@ Owner decision 2026-12-09 (D5, ml-afc.12). The MVP has its own simple login page
 - The page has the same response headers as all other HTML pages
   ([web security](/features/web-security.md)). It has no inline script and no inline style.
   The form target is on the app origin, so CSP `form-action 'self'` allows it.
+
+## One layout before the login (as built, ml-40j.15, PR #153)
+
+`/login`, `/auth/logged-out` and the 403 page of the login use one layout,
+`MqttLensWeb.EntryComponents`: a panel with the text and one action, and a drawing.
+
+- The drawing is an inline SVG. It is decoration (`aria-hidden`). It has only neutral example
+  topics and takes no value from the request or the session. It has no script and no inline
+  style; the styles are in the app CSS.
+- The login page also says that mqtt-lens only reads and never sends a message to the broker.
+  The logged-out page has the link `Log in again`. The 403 page has a link back to `/login`.
+- The default page title is `mqtt-lens`.
 
 # Local logout page
 

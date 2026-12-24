@@ -6,9 +6,9 @@ status: draft
 tags: [mqtt, broker]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T20:05:10Z
+  at: 2026-12-24T02:45:00Z
 x-mqttlens-source: docs/DESIGN.md §7.1-7.2
-x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-mna.10, ml-mna.6, ml-mna.5.2, ml-y05.33, ml-40j.8, ml-40j.10]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-mna.10, ml-mna.6, ml-mna.5.2, ml-y05.33, ml-40j.8, ml-40j.10, ml-40j.13, ml-y05.35.3.3, ml-40j.16]
 ---
 
 # Broker requirements
@@ -167,8 +167,6 @@ out of range stops startup (fail closed).
 
 Known gaps (not fixed in this change):
 
-- `application.ex` does not call `log_startup_warning/1` yet (ml-mna.6). The emqtt connect
-  options for `anonymous = true` (no username, no password) are not built yet (ml-mna.5).
 - The default `client_id` replaces each byte outside `A-Z a-z 0-9 _ -` with `-`, not each
   character. A non-ASCII host name gives more than one `-` for one character
   (ml-mna.2.3, ml-mna.10).
@@ -215,7 +213,7 @@ with an explicit opt-in: `anonymous = true` in the `[broker]` table.
     for example the time).
 - The warning comes from `MqttLens.Config.Broker.log_startup_warning/1`. It takes the broker
   config and logs the warning only if `anonymous` is `true`. The application start calls it one
-  time, before the supervision tree starts (not built yet: ml-mna.6).
+  time, before the ingest supervisor starts (as built, ml-mna.6).
 - Effect on T19: the app has no broker user of its own. The broker cannot give a
   subscribe-only rule to the app only, so the rule "Subscribe-only broker user" does not apply.
   Each anonymous client of the broker has the same rights as the app. The "No Will message"
@@ -262,6 +260,17 @@ with an explicit opt-in: `anonymous = true` in the `[broker]` table.
 - If the broker refuses one root (SUBACK reason code 0x80 or higher), the app logs
   `broker_subscribe_denied` with the root (a config value) and keeps the other roots. If the
   broker refuses all roots, the app disconnects and reconnects with backoff.
+- EMQX can refuse the default root `#`. Its standard access rules (`acl.conf`) refuse the
+  filters `#`, `+/#` and `$SYS/#` for all clients that are not on localhost. For such a broker,
+  the operator sets `subscribe_roots` to the top-level topics that the app must show and that
+  the access rules permit, for example `["site/#", "lab/#"]`. The app does not show a topic that
+  is not below one of these entries. The chart README says this and what the operator sees
+  (ml-40j.13, PR #147).
+- The readiness check does not include the broker connection. The topics page shows a notice
+  when the broker refused all roots ([routes](/features/routes.md), "Notices"). If the broker
+  refuses only some roots, only the log shows it.
+- `Broker.status/0` and `Broker.subscribe_status/0` give the connection state
+  ([supervision tree](/architecture/supervision-tree.md), "Metrics tables and broker state").
 
 # Ingest checks
 

@@ -6,9 +6,9 @@ status: draft
 tags: [testing]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T21:20:00Z
+  at: 2026-12-24T02:45:00Z
 x-mqttlens-source: docs/DESIGN.md §11
-x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9, ml-dek.7, ml-46y, ml-627.2, ml-40j.2, ml-40j.7, ml-4by, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-627.3, ml-40j.11]
+x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9, ml-dek.7, ml-46y, ml-627.2, ml-40j.2, ml-40j.7, ml-4by, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-627.3, ml-40j.11, ml-40j.14, ml-y05.35.3.1, ml-y05.35.3.2, ml-y05.35.3.3, ml-40j.16]
 ---
 
 # Tests
@@ -105,6 +105,14 @@ The signs of a failure:
 
 The test does not click a topic in the message list. It does not publish the invalid topic
 names of the corpus.
+
+### Message list scroll test (as built, ml-40j.14, PR #149)
+
+`e2e/tests/topics_scroll.spec.ts` is part of `make e2e`. With the real Keycloak, EMQX and
+Chromium, through `e2e/stack.exs`, it checks that the page and a held message list do not move
+while messages and resyncs come in. It does not change the DOM. The LiveView test
+`test/mqtt_lens_web/live/topics_live_scroll_test.exs` has the contract of the events and of the
+selectors of the hold.
 
 ## XSS corpus and event tests (as built, ml-dek.7, PR #123)
 
@@ -203,6 +211,20 @@ and of the workflow with fake commands, with no Docker and no cluster.
 - `test/mqtt_lens_web/live/topics_live_tree_cost_test.exs` checks the builds of the shared
   topic tree. A property test compares the shared tree with a direct access check for random
   roles.
+
+## Metrics, notice, parser and page tests (as built, PR #144 to #153)
+
+These tests are part of `make check`:
+
+- `test/mqtt_lens_web/metrics_test.exs` and `store_limit_log_test.exs`: `/metrics` and the
+  `store_limit` log.
+- `test/mqtt_lens/broker_status_test.exs` and `live/topics_live_notice_test.exs`: the broker
+  state and the notices.
+- `test/mqtt_lens/log_filter_rest_test.exs`: the crash lines of a `Task`, a plain process and
+  an HTTP request.
+- `test/mqtt_lens/broker/emqtt_parse_test.exs` and `test/scripts/patch_deps_test.exs`: the emqtt
+  patch ([supply chain](/architecture/supply-chain.md), "Patch of emqtt").
+- `test/mqtt_lens_web/controllers/entry_pages_test.exs`: the pages before the login.
 
 ## Coverage gate (as built, ml-1qx.2, ml-dek.1, ml-afc.10, ml-dek.9)
 

@@ -6,9 +6,9 @@ status: draft
 tags: [logging, metrics, audit]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T15:13:00Z
+  at: 2026-12-24T02:45:00Z
 x-mqttlens-source: docs/DESIGN.md §9
-x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6, ml-rs6]
+x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6, ml-rs6, ml-e68, ml-y05.35.3.2, ml-40j.12, ml-40j.16]
 ---
 
 # Logging, audit and metrics
@@ -33,9 +33,8 @@ x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5
   the broker are not logged either ([broker ingest](/features/broker-ingest.md)).
 - `broker_disconnected` logs only a reduced reason: a fixed atom and, if the broker sent one,
   the MQTT reason code ([broker ingest](/features/broker-ingest.md), "Broker connection").
-- Prometheus metrics on :9090: messages received/dropped, topics, store bytes, LiveView sockets,
-  logins by result, rate-limit hits, broker connection state, atom count, process count,
-  VM memory. The ingest `:telemetry` event names are in
+- Prometheus metrics on :9090 (see "Prometheus metrics"). Planned but not built: logins by
+  result and rate-limit hits. The ingest `:telemetry` event names are in
   [resource safety](/architecture/resource-safety.md), "Telemetry events".
 - Ingest metrics as built (ml-mna.6, PR #102, `MqttLensWeb.Telemetry`):
   `mqtt_lens.ingest.stored.count` and `.bytes` (sum), `mqtt_lens.ingest.dropped.count` (sum,
@@ -44,16 +43,52 @@ x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5
   `state`) and `vm.system_counts.atom_count` (last value). A tag value is a fixed atom, never a
   topic or a payload.
 
+## Prometheus metrics (as built, ml-y05.35.3.2, PR #145)
+
+`GET /metrics` on the ops endpoint (port 9090) gives the Prometheus text format 0.0.4. The
+app has its own exporter, `MqttLensWeb.Telemetry.Exporter`, with no new dependency. Each name
+has the prefix `mqtt_lens_`.
+
+| Metric | Type | Value |
+|---|---|---|
+| `ingest_stored_messages_total`, `ingest_stored_bytes_total` | counter | Stored messages and their bytes. |
+| `ingest_dropped_messages_total` | counter, label `reason` | `queue_full`, `topic_too_long`, `topic_invalid`, `max_topics`, `store_timeout`, `store_down`, `other`. |
+| `store_evicted_entries_total`, `store_evicted_bytes_total` | counter, label `kind` | `history`, `payload`, `other`. |
+| `dispatcher_resyncs_total` | counter | Resyncs. |
+| `broker_connected` | gauge | 1 while the connection is up and the broker process is alive, else 0. |
+| `store_topics`, `store_topics_limit` | gauge | Topics and `max_topics`. |
+| `store_entries`, `store_entries_limit` | gauge | Entries and `max_topics` times `history_per_topic`. |
+| `store_bytes`, `store_bytes_limit` | gauge | Bytes and `byte_budget`. |
+| `live_sockets` | gauge | LiveView sockets that hold a slot. |
+| `vm_atoms`, `vm_processes`, `vm_memory_bytes` | gauge | VM values. |
+
+Rules:
+
+- No metric has a topic, a payload, an address or another external value. A label value comes
+  from a fixed list in the code. All series of a label are there from the start.
+- The telemetry handlers run in the process that sends the event. They only add to counters in
+  a public ETS table. No event sends a message. A handler lets no error out.
+- The gauges are read at the scrape. A scrape does not call the `Store` or the `Broker` and
+  does not read the tables with topics.
+- `MqttLensWeb.Telemetry` owns the table. A restart of it sets the counters to 0.
+- The metrics are not in the public route ([deployment](/architecture/deployment.md), P6).
+
+The log event `store_limit` (`MqttLensWeb.Telemetry.DropLog`) has level `:warning`, the
+`reason` and the number of drops since the last line of this reason. It has no topic and no
+payload. For each reason there is at most one line per minute. The first drop gives a line at
+once. The drops after the last line show with a later drop of the same reason.
+
 ## M4 and M6 events (as built)
 
 - `logout` (sub): one time for each logout with a valid session.
 - `authz_denied` (sub, event, reason): a rejected LiveView event
   ([authorization](/features/authorization.md)).
-- `rate_limited` (ip): each refused `/auth/*` request. `rate_limited` (sub,
-  `limit=live_events`): a LiveView that the event limit stops.
+- `rate_limited` (ip): each refused `/auth/*` request. `rate_limited` (sub): a LiveView that
+  the event limit stops. `rate_limited` (sub, `limit=live_events`): a LiveView that the limit
+  of the waiting events stops ([resource safety](/architecture/resource-safety.md)).
 - Not built: the events `session_expired` and `process_killed` (a killed LiveView gives only
-  the OTP error report), and the metrics "LiveView sockets", "logins by result" and
-  "rate-limit hits". See "Concerns and open questions".
+  the OTP error report), and the metrics "logins by result" and "rate-limit hits". See
+  "Concerns and open questions".
 
 ## Crash reports and library log events (T17)
 
@@ -62,14 +97,9 @@ x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5
   their crash reports have no session token, `id_token`, `live_socket_id`, flow `state`,
   `nonce` or PKCE verifier ([supervision tree](/architecture/supervision-tree.md),
   "Crash reports"). The flow secrets are in the `Flows.put/1` call message, and
-  `format_status/1` reduces it to `{:put, :redacted}` in the crash report of `Flows`. Residual
-  risk: stack-frame arguments of a crash inside `handle_call` can still show them until
-  `MqttLens.LogFilter` (ml-mna.6) merges, as for `Store`. `LogFilter` is merged (PR #102) and
-  reduces them. A second residual risk is the caller
-  exit reason of a failed `Flows.put/1` call (timeout, noproc, server exit): it holds the call
-  message with the raw values, and the crash log of the caller shows them. ml-afc.5.7 closes
-  it later (the client functions catch the exit and exit with a fixed reason).
-  `MqttLens.LogFilter` reduces it. Their catch-all `handle_call`, `handle_cast` and
+  `format_status/1` reduces it to `{:put, :redacted}` in the crash report of `Flows`.
+  `MqttLens.LogFilter` also reduces the stack-frame arguments of a crash. Their catch-all
+  `handle_call`, `handle_cast` and
   `handle_info` do not log the message or the state, and the processes keep running.
 - `handle_sasl_reports` stays `false`, so supervisor reports and `proc_lib` crash reports are
   not logged.
@@ -92,6 +122,12 @@ x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5
     starts with `emqtt`). The event keeps its `msg` text. The values of `data`, `reason`,
     `stacktrace` and all other keys become `:redacted`. This covers `frame_parse_error` with
     packet bytes (the emqtt client has no `format_status`).
+  - It replaces the crash lines of a `Task`, of a plain process and of an HTTP request
+    (Bandit) with its own text (ml-e68, PR #146). The text and the `crash_reason` metadata have
+    only the exception module (or an atom reason, else `:redacted`) and, for each stack frame,
+    the module, function, arity, file and line. Only these metadata keys stay: `time`, `gl`,
+    `pid`, `domain`, `mfa`, `file`, `line`, `request_id`, `stream_id`, and `crash_reason`. An
+    unknown shape gives a line with `:redacted`; the filter does not drop the event.
   - It leaves all other log events unchanged. The filter never raises: an event of an unknown
     shape stays unchanged, or the filter drops it when the rewrite fails. Its tests send events
     with a known topic, payload and password and check the output.
@@ -99,13 +135,5 @@ x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5
 # Concerns and open questions
 
 1. **Events and metrics that are not built.** The list above names `session_expired`,
-   `process_killed` and the metrics "LiveView sockets", "logins by result" and "rate-limit
-   hits". The code does not have them. Open: which task builds them, or does the list change?
-2. **Log events outside the OTP crash reports (ml-e68).** `LogFilter` does not change the log
-   events of a `Task`, of a plain spawn or of Bandit. A test during ml-rs6 showed the value of
-   a failed binary construction in each of them. Bandit makes the exception text before it
-   logs, so a change of the stack frame cannot remove the value. `lib/` has no `Task` or spawn
-   now; a crash in an HTTP request uses the Bandit path.
-3. **Start arguments in supervisor reports (ml-irg).** `LogFilter` changes only the reason of
-   a supervisor report. The offender entry keeps `mfargs` with the start arguments. This is
-   from the code only; it is not tested.
+   `process_killed` and the metrics "logins by result" and "rate-limit hits". The code does not
+   have them. Open: which task builds them, or does the list change?

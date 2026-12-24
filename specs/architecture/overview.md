@@ -6,9 +6,9 @@ status: draft
 tags: [architecture, overview]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T20:05:10Z
+  at: 2026-12-24T02:45:00Z
 x-mqttlens-source: docs/DESIGN.md §1, §3
-x-mqttlens-beads: [ml-6rc.1, ml-gc6, ml-afc.12, ml-hp6, ml-muf, ml-afc.4, ml-afc.11, ml-627.2, ml-40j.10]
+x-mqttlens-beads: [ml-6rc.1, ml-gc6, ml-afc.12, ml-hp6, ml-muf, ml-afc.4, ml-afc.11, ml-627.2, ml-40j.10, ml-y05.35.3.1, ml-y05.35.3.2, ml-40j.16]
 ---
 
 # Overview
@@ -98,12 +98,12 @@ The process tree below the pod is in [supervision tree](/architecture/supervisio
 | Web | Phoenix 1.8.18 + LiveView 1.2.15 on Bandit 1.15 (S0-tested; pinned in `mix.lock`) | Server-rendered live UI, no public JSON API, HEEx auto-escaping. `compile --warnings-as-errors` is clean on 1.20.5. |
 | Generator | `mix phx.new mqtt_lens --no-ecto --no-mailer --no-gettext --no-dashboard`, then remove daisyUI | No database, no mailer, no LiveDashboard. daisyUI is a git dependency from GitHub that we do not need. |
 | OIDC | `oidcc` 3.9 (Erlang Ecosystem Foundation) | OpenID-certified. PKCE, nonce, claim and signature checks. No `oidcc_plug` (owner decision 2026-12-09, D4): the flow state stays in `Auth.Flows` (ETS). As built (ml-afc.4, PR #101): `oidcc` 3.9.2 only, see [OIDC login](/features/oidc-login.md), "As built (ml-afc.4, PR #101: D3 and D4)". |
-| MQTT | `emqtt` 1.16.2 (EMQ) with `BUILD_WITHOUT_QUIC=1` **and** `{:quicer, ">= 0.0.0", only: :never_env, override: true}` | S0: the env var alone is not enough — Mix still compiles `quicer` (msquic, C). With the override, `_build` contains no `.so` file. CI fails if any `.so` appears in `_build`. Other deps: `gun`, `cowlib`, `getopt`. |
+| MQTT | `emqtt` 1.16.2 (EMQ) with `BUILD_WITHOUT_QUIC=1` **and** `{:quicer, ">= 0.0.0", only: :never_env, override: true}` | S0: the env var alone is not enough — Mix still compiles `quicer` (msquic, C). With the override, `_build` contains no `.so` file. CI fails if any `.so` appears in `_build`. Other deps: `gun`, `cowlib`, `getopt`. The build applies a local patch to its source ([supply chain](/architecture/supply-chain.md), "Patch of emqtt"). |
 | JSON | Built-in `JSON` module for decoding (string keys); `Jason` (already a Phoenix dependency) for pretty print | No atoms from payloads. |
 | Rate limit | `hammer` 7.6.1 with the ETS backend | The `/auth/*` limit per client IP. The LiveView limits are in the app (`MqttLensWeb.LiveLimits`). |
 | Client IP | Own module `MqttLensWeb.ClientIp`, no dependency (as built, ml-afc.11) | Correct client IP behind the reverse proxy. The proxy is in `trusted_proxies`. `remote_ip` cannot follow the rule of [web security](/features/web-security.md), "Request limits". |
 | Logs | `logger_json` | Structured JSON logs. |
-| Metrics | Open (step 1): `telemetry_metrics_prometheus_core` had its last release in 2024-03. Compare with a maintained exporter, or write a small exporter (telemetry handlers + ETS + text format, ~150 lines). | Prometheus text format on the ops endpoint. |
+| Metrics | Own exporter `MqttLensWeb.Telemetry.Exporter` (telemetry handlers + ETS + text format), no new dependency (as built, ml-y05.35.3.2). | Prometheus text format on the ops endpoint. `telemetry_metrics_prometheus_core` had its last release in 2024-03 and is not used. |
 | CSS / JS build | Tailwind 4.3.3 (GitHub release) and esbuild 0.25.4 (npm registry) standalone binaries, through the `tailwind` / `esbuild` Hex packages | No npm dependency tree. CI checks the SHA-256 of both binaries against values committed in the repo. `heroicons` is a git dependency: pin it by commit SHA, not by tag. |
 
 # Citations

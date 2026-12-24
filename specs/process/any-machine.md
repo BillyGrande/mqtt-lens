@@ -5,9 +5,9 @@ description: Setup of a new machine, session start and end, and the rules that l
 status: draft
 tags: [process, setup, session, beads, git]
 generated:
-  by: claude-opus-5-5
-  at: 2026-12-07T19:56:00Z
-x-mqttlens-beads: [ml-1a7.13]
+  by: claude-sonnet-5-6
+  at: 2026-12-24T02:45:00Z
+x-mqttlens-beads: [ml-1a7.13, ml-y05.35.3.1, ml-40j.16]
 ---
 
 # Continue on any machine
@@ -71,6 +71,9 @@ Runner: owner shell. Do these steps once for each machine.
    bash scripts/test-hooks.sh
    make check
    ```
+   An existing clone from before the emqtt patch (PR #148) must also run `make setup` one time.
+   It applies the patch and compiles emqtt again ([supply chain](/architecture/supply-chain.md),
+   "Patch of emqtt").
    `scripts/test-hooks.sh` must pass. `make check` must end with `0 failures` and no warnings. If a step fails, stop and tell the owner. Do not change a test or a hook to make it pass.
 
 ## 2. Start of each session
