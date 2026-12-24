@@ -18,6 +18,10 @@ defmodule MqttLens.Auth.Oidc do
       tries again with backoff. Until discovery passed the checks, the API
       gives `{:error, :not_ready}` and `/readyz` gives 503.
 
+  A JWKS that cannot be read, or that is not a key set with a usable key, never
+  stops the worker and never replaces the cached keys. At the first load the
+  worker tries again with backoff.
+
   The checked data is in a protected ETS table that the worker owns. The
   table has the name of the worker. When the worker stops, the table and thus
   the form-action origins are gone.
@@ -51,6 +55,11 @@ defmodule MqttLens.Auth.Oidc do
     :token_access,
     :oidcc_token_access,
     Record.extract(:oidcc_token_access, from_lib: "oidcc/include/oidcc_token.hrl")
+  )
+
+  Record.defrecordp(
+    :jose_jwk,
+    Record.extract(:jose_jwk, from_lib: "jose/include/jose_jwk.hrl")
   )
 
   @endpoint_keys ~w(authorization_endpoint token_endpoint userinfo_endpoint jwks_uri end_session_endpoint)
@@ -589,13 +598,37 @@ defmodule MqttLens.Auth.Oidc do
     end
   end
 
+  # The reason of each error is an atom with no content of the document: load/1
+  # logs it. A failed JWKS load is always a retry, also for a document that
+  # would stop the worker as a discovery document.
   defp fetch_jwks(jwks_uri, config) do
-    with {:ok, {jwks, _expiry}} <-
-           jwks_uri
-           |> :oidcc_provider_configuration.load_jwks(%{request_opts: request_opts(config)})
-           |> classify(),
-         do: {:ok, jwks}
+    with {:ok, {jwks, _expiry}} <- load_jwks(jwks_uri, config),
+         {:ok, key_set} <- usable_key_set(jwks) do
+      {:ok, key_set}
+    else
+      {:error, _reason} = error -> {:error, {:retry, reason_name(error)}}
+    end
   end
+
+  # jose raises for some documents. The exception and the stacktrace can hold the
+  # document: do not log them.
+  defp load_jwks(jwks_uri, config) do
+    :oidcc_provider_configuration.load_jwks(jwks_uri, %{request_opts: request_opts(config)})
+  catch
+    _kind, _reason -> {:error, :invalid_jwks}
+  end
+
+  # A JWK Set (RFC 7517, section 5) with only its usable keys: jose gives an
+  # error value, not a key, for an item that it does not know. A bare JWK, an
+  # array and a set with no usable key are not a key set.
+  defp usable_key_set(jose_jwk(keys: {module, keys}) = jwks) do
+    case Enum.filter(keys, &match?(jose_jwk(keys: :undefined, kty: {_, _}), &1)) do
+      [] -> {:error, :not_a_key_set}
+      usable -> {:ok, jose_jwk(jwks, keys: {module, usable})}
+    end
+  end
+
+  defp usable_key_set(_jwks), do: {:error, :not_a_key_set}
 
   defp classify({:ok, _} = ok), do: ok
   defp classify({:error, reason}), do: {:error, {error_kind(reason), reason}}
