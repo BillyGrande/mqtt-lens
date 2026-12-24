@@ -28,12 +28,31 @@ defmodule MqttLensWeb.LiveSocketTest do
   @endpoint MqttLensWeb.Endpoint
 
   @max_frame_size 65_536
+  # The limit of each read. A read ends at once when the data comes.
   @recv_timeout 5_000
+  @warm_up_timeout 60_000
   @ws_guid "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
   @origin "http://localhost"
 
   @endpoint_source "lib/mqtt_lens_web/endpoint.ex"
   @app_js "assets/js/app.js"
+
+  # ExUnit runs the async modules while Mix compiles the other test files. The
+  # first page request then waits for the code server for each module that it
+  # loads, and that took more than 5 s under load (ml-miu). One connection here
+  # loads the modules before the limits of the tests: the page, the upgrade, a
+  # reply and the close for the frame size. The tests check the frame results.
+  setup_all do
+    ws = connect!(start_server!(), @warm_up_timeout)
+
+    send_frame!(ws, encode_frame(heartbeat("0", 0)))
+    _ = recv_frame(ws, @warm_up_timeout)
+
+    _ = :gen_tcp.send(ws.socket, heartbeat_frame("0", @max_frame_size + 1))
+    _ = recv_frame(ws, @warm_up_timeout)
+
+    :gen_tcp.close(ws.socket)
+  end
 
   describe "/live socket config (criteria 2 and 4)" do
     test "the websocket options contain max_frame_size: 65536" do
@@ -88,14 +107,7 @@ defmodule MqttLensWeb.LiveSocketTest do
 
   describe "/live/websocket over a real connection (criteria 1 and 5)" do
     setup do
-      {:ok, server} =
-        start_supervised(
-          {Bandit,
-           plug: MqttLensWeb.Endpoint, scheme: :http, ip: :loopback, port: 0, startup_log: false}
-        )
-
-      {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
-      %{port: port}
+      %{port: start_server!()}
     end
 
     test "connect with a valid session, CSRF token and origin works", %{port: port} do
@@ -185,6 +197,17 @@ defmodule MqttLensWeb.LiveSocketTest do
 
   # -- HTTP/1.1 helpers -------------------------------------------------------
 
+  defp start_server! do
+    {:ok, server} =
+      start_supervised(
+        {Bandit,
+         plug: MqttLensWeb.Endpoint, scheme: :http, ip: :loopback, port: 0, startup_log: false}
+      )
+
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
+    port
+  end
+
   defp tcp_connect!(port) do
     {:ok, socket} =
       :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false, packet: 0], @recv_timeout)
@@ -216,7 +239,7 @@ defmodule MqttLensWeb.LiveSocketTest do
   end
 
   # A GET /login with a login gives the session cookie and the CSRF token of that session.
-  defp session_and_csrf!(port) do
+  defp session_and_csrf!(port, timeout) do
     socket = tcp_connect!(port)
 
     :ok =
@@ -228,7 +251,7 @@ defmodule MqttLensWeb.LiveSocketTest do
         "connection: close\r\n\r\n"
       ])
 
-    response = recv_all(socket, "")
+    response = recv_all(socket, "", timeout)
     :gen_tcp.close(socket)
 
     [head, body] = String.split(response, "\r\n\r\n", parts: 2)
@@ -253,15 +276,15 @@ defmodule MqttLensWeb.LiveSocketTest do
     {cookie, csrf}
   end
 
-  defp recv_all(socket, acc) do
-    case :gen_tcp.recv(socket, 0, @recv_timeout) do
-      {:ok, data} -> recv_all(socket, acc <> data)
+  defp recv_all(socket, acc, timeout) do
+    case :gen_tcp.recv(socket, 0, timeout) do
+      {:ok, data} -> recv_all(socket, acc <> data, timeout)
       {:error, :closed} -> acc
     end
   end
 
-  defp connect!(port) do
-    {cookie, csrf} = session_and_csrf!(port)
+  defp connect!(port, timeout \\ @recv_timeout) do
+    {cookie, csrf} = session_and_csrf!(port, timeout)
     socket = tcp_connect!(port)
     key = Base.encode64(:crypto.strong_rand_bytes(16))
     query = URI.encode_query(%{"vsn" => "2.0.0", "_csrf_token" => csrf})
@@ -278,7 +301,7 @@ defmodule MqttLensWeb.LiveSocketTest do
         "cookie: #{cookie}\r\n\r\n"
       ])
 
-    {head, rest} = recv_head(socket, "")
+    {head, rest} = recv_head(socket, "", timeout)
     assert head =~ ~r{\AHTTP/1\.1 101}, "WebSocket upgrade failed: #{head}"
 
     accept = Base.encode64(:crypto.hash(:sha, key <> @ws_guid))
@@ -287,14 +310,14 @@ defmodule MqttLensWeb.LiveSocketTest do
     %{socket: socket, buffer: rest}
   end
 
-  defp recv_head(socket, acc) do
+  defp recv_head(socket, acc, timeout) do
     case String.split(acc, "\r\n\r\n", parts: 2) do
       [head, rest] ->
         {head, rest}
 
       [_] ->
-        {:ok, data} = :gen_tcp.recv(socket, 0, @recv_timeout)
-        recv_head(socket, acc <> data)
+        {:ok, data} = :gen_tcp.recv(socket, 0, timeout)
+        recv_head(socket, acc <> data, timeout)
     end
   end
 
@@ -347,14 +370,14 @@ defmodule MqttLensWeb.LiveSocketTest do
   defp send_frame!(ws, frame), do: :ok = :gen_tcp.send(ws.socket, frame)
 
   # Reads the next server frame. The server does not mask its frames.
-  defp recv_frame(%{socket: socket, buffer: buffer} = ws) do
+  defp recv_frame(%{socket: socket, buffer: buffer} = ws, timeout \\ @recv_timeout) do
     case decode_frame(buffer) do
       {:ok, frame, rest} ->
         {:ok, frame, %{ws | buffer: rest}}
 
       :more ->
-        case :gen_tcp.recv(socket, 0, @recv_timeout) do
-          {:ok, data} -> recv_frame(%{ws | buffer: buffer <> data})
+        case :gen_tcp.recv(socket, 0, timeout) do
+          {:ok, data} -> recv_frame(%{ws | buffer: buffer <> data}, timeout)
           {:error, reason} -> {:error, reason}
         end
     end
