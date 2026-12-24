@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Check a built container image: not root (uid != 0), entrypoint is the release script,
-# and no native library (*.so) under /app. Fails closed: any problem exits 1.
+# no native library (*.so) under /app, and a release (/app/lib) has the patched emqtt_frame
+# module (patches/emqtt_frame.patch). Fails closed: any problem exits 1.
 # The *.so check of the build itself is scripts/ci/no-native-libs.sh.
 # Usage: scripts/ci/image-check.sh <image>
 set -euo pipefail
@@ -53,6 +54,22 @@ if [ -n "$found" ]; then
   echo "image-check: .so files in /app:" >&2
   echo "$found" >&2
   fail=1
+fi
+
+# emqtt: the module of a release must have the patch (the function name stays after strip).
+if [ -d "$tmp/app/lib" ]; then
+  modules="$(find "$tmp/app/lib" -path '*/emqtt-*/ebin/emqtt_frame.beam' -print)"
+  if [ -z "$modules" ]; then
+    echo "image-check: no emqtt_frame module in /app/lib" >&2
+    fail=1
+  else
+    while IFS= read -r module; do
+      if ! grep -qa 'in_order_user_properties' "$module"; then
+        echo "image-check: emqtt without patches/emqtt_frame.patch: ${module#"$tmp"}" >&2
+        fail=1
+      fi
+    done <<< "$modules"
+  fi
 fi
 
 [ "$fail" -eq 0 ] || exit 1

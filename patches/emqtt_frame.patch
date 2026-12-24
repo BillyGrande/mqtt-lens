@@ -1,0 +1,33 @@
+emqtt_frame: MQTT 5 user properties parse in linear time and keep their order.
+
+For emqtt 1.16.2 (Hex). emqtt has the license Apache-2.0; this change to it has the
+same license. scripts/ci/patch-deps.sh applies this file to deps/emqtt at build time.
+Remove it when a release of emqtt has the same change.
+
+--- a/src/emqtt_frame.erl
++++ b/src/emqtt_frame.erl
+@@ -345,7 +345,13 @@
+ parse_properties(Bin, ?MQTT_PROTO_V5) ->
+     {Len, Rest} = parse_variable_byte_integer(Bin),
+     <<PropsBin:Len/binary, Rest1/binary>> = Rest,
+-    {parse_property(PropsBin, #{}), Rest1}.
++    {in_order_user_properties(parse_property(PropsBin, #{})), Rest1}.
++
++%% parse_property/2 prepends each user property: one reverse gives the packet order.
++in_order_user_properties(Props = #{'User-Property' := Pairs}) ->
++    Props#{'User-Property' := lists:reverse(Pairs)};
++in_order_user_properties(Props) ->
++    Props.
+ 
+ parse_property(<<>>, Props = #{'Subscription-Identifier' := Ids})
+   when is_list(Ids) ->
+@@ -414,8 +420,7 @@
+     {Pair, Rest} = parse_utf8_pair(Bin),
+     case maps:find('User-Property', Props) of
+         {ok, UserProps} ->
+-            UserProps1 = lists:append(UserProps, [Pair]),
+-            parse_property(Rest, Props#{'User-Property' := UserProps1});
++            parse_property(Rest, Props#{'User-Property' := [Pair | UserProps]});
+         error ->
+             parse_property(Rest, Props#{'User-Property' => [Pair]})
+     end;

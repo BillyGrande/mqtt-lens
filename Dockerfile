@@ -7,13 +7,17 @@ ENV MIX_ENV=prod
 WORKDIR /build
 
 # git is for the heroicons dependency (a git dep, pinned by commit in mix.lock).
+# patch is for scripts/ci/patch-deps.sh.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git ca-certificates \
+    && apt-get install -y --no-install-recommends git ca-certificates patch \
     && rm -rf /var/lib/apt/lists/*
 
 RUN mix local.hex --force && mix local.rebar --force
 
 COPY mix.exs mix.lock ./
+# mix deps.get applies the patch to emqtt, before the first compile (mix.exs).
+COPY patches ./patches
+COPY scripts/ci/patch-deps.sh ./scripts/ci/patch-deps.sh
 RUN mix deps.get --only prod
 COPY config ./config
 RUN mix deps.compile
