@@ -176,7 +176,13 @@ defmodule MqttLens.PublishWorkflowTest.Sim do
     "regctl",
     "kubectl",
     "kind",
-    "podman"
+    "podman",
+    # The runner has no Elixir and no Erlang (ml-40j.5).
+    "mix",
+    "elixir",
+    "iex",
+    "erl",
+    "escript"
   ]
 
   @image_check ~S"""
@@ -231,6 +237,27 @@ defmodule MqttLens.PublishWorkflowTest.Sim do
         image: "{{ .Values.image.repository }}@{{ .Values.image.digest }}"
       """
     }
+  end
+
+  @doc """
+  A mix.exs with the given version line. The other lines have versions that are not the
+  version of the project.
+  """
+  def mix_exs(version_line) do
+    """
+    defmodule Fixture.MixProject do
+      use Mix.Project
+
+      def project do
+        [
+          app: :fixture,
+    #{version_line}
+          elixir: "~> 1.20",
+          deps: [{:one, "~> 9.8.7"}, {:two, "6.5.4"}]
+        ]
+      end
+    end
+    """
   end
 
   # --- small helpers -----------------------------------------------------------------------
@@ -405,7 +432,11 @@ defmodule MqttLens.PublishWorkflowTest.Sim do
   @doc """
   Runs the workflow for a tag. Options: `:commit` (`:head` or `:old` on main, `:side` not on
   main), `:extra_tag` (a second tag on the same commit), `:image` and `:chart` (the answer
-  of the registry), `:image_check` (exit code), `:helm_stream` and `:script`.
+  of the registry), `:image_check` (exit code), `:helm_stream`, `:script` and `:mix` (the
+  text of mix.exs, or nil for no file; the default has the version 1.2.3).
+
+  `failures` has the step that failed in each failed job: the job, the step, its index and
+  its output.
   """
   def run(dir, workflow, opts) do
     tag = Keyword.fetch!(opts, :tag)
@@ -418,6 +449,7 @@ defmodule MqttLens.PublishWorkflowTest.Sim do
 
     %{
       jobs: Map.new(jobs, fn {id, job} -> {id, job.status} end),
+      failures: for({id, %{failed: %{} = failed}} <- jobs, do: Map.put(failed, :job, id)),
       out: out,
       events: read_events(env),
       pushed_chart: Path.join(env["SIM_STATE"], "chart.tgz")
@@ -428,6 +460,8 @@ defmodule MqttLens.PublishWorkflowTest.Sim do
     seed = mkdir!(Path.join(dir, "seed"))
     git!(seed, ["init", "-q", "-b", "main"])
     write_repo!(seed, opts[:script], %{})
+    mix = Keyword.get(opts, :mix, mix_exs(~s(      version: "1.2.3",)))
+    if mix, do: write!(Path.join(seed, "mix.exs"), mix)
     old = commit!(seed, "old")
     git!(seed, ["checkout", "-q", "-b", "evil/origin/main"])
     side = commit!(seed, "side")
@@ -480,6 +514,7 @@ defmodule MqttLens.PublishWorkflowTest.Sim do
       dir: dir,
       work: paths["GITHUB_WORKSPACE"],
       status: :success,
+      failed: nil,
       out: "",
       env: sim.env |> Map.merge(paths) |> Map.merge(github_env(sim, id)),
       vars: %{},
@@ -499,7 +534,7 @@ defmodule MqttLens.PublishWorkflowTest.Sim do
     outputs =
       for {key, value} <- job["outputs"] || %{}, into: %{}, do: {key, eval(value, state.context)}
 
-    {%{status: state.status, outputs: outputs}, state.out}
+    {%{status: state.status, failed: state.failed, outputs: outputs}, state.out}
   end
 
   defp github(sim, job) do
@@ -586,7 +621,8 @@ defmodule MqttLens.PublishWorkflowTest.Sim do
         do: put_in(state, [:context, "steps", step["id"]], %{"outputs" => outputs}),
         else: state
 
-    if code == 0, do: {:cont, state}, else: {:halt, %{state | status: :failure}}
+    failed = %{step: step, index: index, out: out}
+    if code == 0, do: {:cont, state}, else: {:halt, %{state | status: :failure, failed: failed}}
   end
 
   defp run_bash(step, index, state) do
@@ -757,6 +793,17 @@ defmodule MqttLens.PublishWorkflowTest do
   #     "manifest unknown" means that the version is free. Each other error stops the
   #     workflow. curl, gh, crane, skopeo and oras are not simulated.
   #   - The chart job runs scripts/ci/publish-chart.sh.
+  #   - One separate "run" step compares the tag with mix.exs (ml-40j.5). It is the only step
+  #     with the text "mix.exs" in its script. It runs in the job that pushes the image, after
+  #     the check of the tag and before each action but checkout.
+  #       - It compares the X.Y.Z part of the tag with the version of mix.exs in the checkout.
+  #       - The version line is a line of its own: version: "X.Y.Z", with only white space
+  #         before it. After the closing quote only a comma and white space are necessary.
+  #         No line, more than one line, or another value or expression: the step stops.
+  #       - Each message starts with "publish: " on its own line. If the versions are
+  #         different, the message has the two versions. If the version cannot be read, the
+  #         message has "mix.exs".
+  #       - No secret and no token. mix, elixir, iex, erl and escript stop with an error.
   #
   # Contract of the script:
   #   scripts/ci/publish-chart.sh [--dry-run] [--out DIR] VERSION IMAGE_DIGEST
@@ -1031,6 +1078,28 @@ defmodule MqttLens.PublishWorkflowTest do
       refute result.out =~ "never"
     end
 
+    test "shows the step that failed, and gives mix.exs but no Elixir", %{dir: dir} do
+      checkout = %{"uses" => "actions/checkout@x"}
+      read = %{"run" => "cat mix.exs"}
+      stop = %{"name" => "stop", "run" => "echo one\nexit 3"}
+
+      result = toy_run(Path.join(dir, "a"), [checkout, read, stop, read])
+      assert [%{job: "toy", step: ^stop, index: 2, out: "one\n"}] = result.failures
+      assert result.out =~ ~s(version: "1.2.3",)
+
+      good = toy_run(Path.join(dir, "b"), [checkout, read], mix: "other\n")
+      assert {good.failures, good.out} == {[], "other\n"}
+
+      none = toy_run(Path.join(dir, "c"), [checkout, read], mix: nil)
+      assert [%{index: 1}] = none.failures
+
+      for {name, n} <- Enum.with_index(["mix", "elixir", "iex", "erl", "escript"]) do
+        result = toy_run(Path.join(dir, "d#{n}"), [%{"run" => "#{name} --version"}])
+        assert [%{out: out}] = result.failures
+        assert out =~ "#{name} is not simulated"
+      end
+    end
+
     test "gives the history of main only with fetch-depth: 0", %{dir: dir} do
       check = %{"run" => "git rev-parse --verify refs/remotes/origin/main"}
       full = %{"uses" => "actions/checkout@x", "with" => %{"fetch-depth" => 0}}
@@ -1182,7 +1251,10 @@ defmodule MqttLens.PublishWorkflowTest do
   describe "the check of the tag" do
     for tag <- @bad_tags do
       test "stops before a push for the tag #{tag}", %{dir: dir} do
-        assert_refused(dir, unquote(tag), [])
+        result = assert_refused(dir, unquote(tag), [])
+        # The comparison with mix.exs must not hide an error in the check of the tag.
+        assert [failure] = result.failures
+        refute failure.step["run"] =~ "mix.exs"
         assert Path.wildcard(Path.join(dir, "**/pwned")) == [], "the tag name ran as a command"
       end
     end
@@ -1200,6 +1272,163 @@ defmodule MqttLens.PublishWorkflowTest do
 
     test "accepts an older commit of main", %{dir: dir} do
       assert_released(publish(dir, "v1.2.3", commit: :old), "1.2.3")
+    end
+  end
+
+  # --- ml-40j.5: the version in mix.exs --------------------------------------------------------
+
+  describe "the version in mix.exs" do
+    defp version_steps do
+      for {id, job} <- jobs(),
+          {%{"run" => run} = step, index} <- Enum.with_index(job["steps"] || []),
+          run =~ "mix.exs",
+          do: %{job: id, step: step, index: index}
+    end
+
+    defp version_step do
+      case version_steps() do
+        [one] -> one
+        other -> flunk("not one step of publish.yml reads mix.exs, but #{length(other)}")
+      end
+    end
+
+    defp version_line(version), do: Sim.mix_exs(~s(      version: "#{version}",))
+
+    # The step of the comparison stops the workflow, before a build and before a push.
+    # Gives the output of this step.
+    defp assert_version_stop(dir, tag, mix, opts \\ []) do
+      result = publish(dir, tag, [mix: mix] ++ opts)
+      assert_stopped(result)
+      assert Sim.events(result, "image-build") == [], "an image was built"
+
+      %{job: job, index: index} = version_step()
+      assert [failure] = result.failures
+
+      assert {failure.job, failure.index} == {job, index},
+             "another step stopped the workflow: #{inspect(failure)}"
+
+      assert failure.out =~ ~r/^publish: /m, "no clear message: #{inspect(failure.out)}"
+      failure.out
+    end
+
+    defp assert_names(out, version) do
+      assert out =~ ~r/(?<![\d.])#{Regex.escape(version)}(?!\d|\.\d)/,
+             "the message does not name #{version}: #{out}"
+    end
+
+    test "is read by one step, after the check of the tag and before the other actions" do
+      %{job: id, index: index} = version_step()
+      steps = jobs()[id]["steps"]
+      {before, [_ | rest]} = Enum.split(steps, index)
+
+      assert Enum.any?(rest, &(action_name(&1) == "docker/build-push-action"))
+      assert Enum.any?(before, &(&1["id"] == "tag")), "the check of the tag is not before"
+      actions = for %{"uses" => _} = step <- before, do: action_name(step)
+      assert actions == ["actions/checkout"]
+    end
+
+    test "is read with no secret and no token" do
+      %{step: step} = version_step()
+      refute inspect(step) =~ ~r/secrets|token/i
+    end
+
+    for {tag, version} <- [
+          {"v0.1.0", "0.1.0"},
+          {"v0.1.0-rc.2", "0.1.0"},
+          # The pre-release part can have "-" and a second version.
+          {"v0.1.0-rc-1.x-2", "0.1.0"},
+          {"v0.1.0-0.2.0", "0.1.0"},
+          {"v10.20.30", "10.20.30"}
+        ] do
+      test "#{version} agrees with the tag #{tag}", %{dir: dir} do
+        assert version_step()
+        "v" <> full = unquote(tag)
+        assert_released(publish(dir, unquote(tag), mix: version_line(unquote(version))), full)
+      end
+    end
+
+    for {tag, core, version} <- [
+          {"v0.2.0", "0.2.0", "0.1.0"},
+          {"v0.1.1-rc.1", "0.1.1", "0.1.0"},
+          # The pre-release part is not the version.
+          {"v0.1.1-0.1.0", "0.1.1", "0.1.0"},
+          # One version is a part of the other version.
+          {"v10.1.0", "10.1.0", "0.1.0"},
+          {"v0.1.0", "0.1.0", "0.1.01"},
+          {"v0.1.0", "0.1.0", "0.1.10"},
+          {"v0.1.10", "0.1.10", "0.1.1"},
+          # A dot is not a pattern for one character.
+          {"v0.110.0", "0.110.0", "0.1.0"}
+        ] do
+      test "#{version} stops the tag #{tag}", %{dir: dir} do
+        out = assert_version_stop(dir, unquote(tag), version_line(unquote(version)))
+
+        # 0.1.01 is not X.Y.Z, so the step can stop before the comparison.
+        if unquote(version) != "0.1.01" do
+          assert_names(out, unquote(core))
+          assert_names(out, unquote(version))
+        end
+      end
+    end
+
+    test "is compared with the tag of the event, not with another tag of the commit",
+         %{dir: dir} do
+      out = assert_version_stop(dir, "v1.2.4", version_line("1.2.3"), extra_tag: "v1.2.3")
+      assert_names(out, "1.2.4")
+      assert_names(out, "1.2.3")
+    end
+
+    # The tag is always v1.2.3. The text 1.2.3 is in most of the files, so that a step that
+    # only looks for the text of the tag passes and the test fails.
+    for {name, line} <- [
+          {"no version line", ""},
+          {"an attribute", "      version: @version,"},
+          {"only a comment", ~s(      # version: "1.2.3",\n      version: @version,)},
+          {"only another key", ~s(      min_version: "1.2.3",)},
+          {"two equal lines", ~s(      version: "1.2.3",\n      version: "1.2.3",)},
+          {"two lines, the first is equal", ~s(      version: "1.2.3",\n      version: "1.2.4",)},
+          {"two lines, the last is equal", ~s(      version: "1.2.4",\n      version: "1.2.3",)},
+          {"an empty version", ~s(      version: "",)},
+          {"a version with two numbers", ~s(      version: "1.2",)},
+          {"a version with four numbers", ~s(      version: "1.2.3.4",)},
+          {"a pre-release version", ~s(      version: "1.2.3-dev",)},
+          {"a version with a v", ~s(      version: "v1.2.3",)},
+          {"a version with a space", ~s(      version: "1.2.3 ",)},
+          {"a longer expression", ~s{      version: "1.2.3" <> suffix(),}},
+          {"a command", ~s|      version: "$(touch pwned)1.2.3",|},
+          {"a command with backticks", ~s|      version: "`touch pwned`1.2.3",|}
+        ] do
+      test "stops if mix.exs has #{name}", %{dir: dir} do
+        out = assert_version_stop(dir, "v1.2.3", Sim.mix_exs(unquote(line)))
+        assert out =~ ~r/^publish: .*mix\.exs/m, "the message does not name mix.exs: #{out}"
+        assert Path.wildcard(Path.join(dir, "**/pwned")) == [], "mix.exs ran as a command"
+      end
+    end
+
+    test "stops if mix.exs is not there or is empty", %{dir: dir} do
+      for {mix, n} <- Enum.with_index([nil, ""]) do
+        out = assert_version_stop(Path.join(dir, "#{n}"), "v1.2.3", mix)
+        assert out =~ ~r/^publish: .*mix\.exs/m, "the message does not name mix.exs: #{out}"
+      end
+    end
+
+    test "a comment with the version of the tag does not hide another version", %{dir: dir} do
+      mix = Sim.mix_exs(~s(      # version: "1.2.3",\n      version: "1.2.4",))
+      assert_version_stop(dir, "v1.2.3", mix)
+    end
+
+    test "is found in the real mix.exs of the repository", %{dir: dir} do
+      assert version_step()
+      mix = read!("mix.exs")
+      version = Mix.Project.config()[:version]
+      [x, y, z] = version |> String.split(".") |> Enum.map(&String.to_integer/1)
+      next = "#{x}.#{y}.#{z + 1}"
+
+      assert_released(publish(Path.join(dir, "good"), "v" <> version, mix: mix), version)
+
+      out = assert_version_stop(Path.join(dir, "bad"), "v" <> next, mix)
+      assert_names(out, version)
+      assert_names(out, next)
     end
   end
 
