@@ -30,6 +30,79 @@ defmodule MqttLens.PatchDepsScriptTest do
   @beam "lib/emqtt/ebin/emqtt_frame.beam"
   @append "lists:append(UserProps, [Pair])"
 
+  # A Hex registry on this computer, made only from mix.lock. `mix deps.get` always reads the
+  # registry, also when the lock and deps/ are complete.
+  #
+  # The tests do not copy cache.bin from the Hex home, because Hex does not always write it
+  # (ml-56g). The solver of Hex also fetches the optional packages that are not in the lock, and
+  # does not wait for them. When one of these answers is late, `Registry.persist` returns
+  # before the write, and mix can stop before the file exists. So the Hex home here is empty.
+  #
+  # The format is the public one of the registry (hexpm/specifications, registry-v2): gzip of
+  # the protobuf message Signed, with the message Package in it.
+  defmodule Registry do
+    @behaviour Plug
+
+    # The packages of the lock have one version, the locked one. A package that is only an
+    # optional dependency has no version.
+    def packages(lock) do
+      locked = for {_app, entry} <- lock, elem(entry, 0) == :hex, do: entry
+
+      optional =
+        for entry <- locked, {_app, _requirement, opts} <- elem(entry, 5), into: %{} do
+          name = to_string(opts[:hex])
+          {name, package(name, [])}
+        end
+
+      for {:hex, name, version, inner, _managers, deps, "hexpm", outer} <- locked,
+          into: optional do
+        name = to_string(name)
+        {name, package(name, [release(version, inner, deps, outer)])}
+      end
+    end
+
+    defp package(name, releases) do
+      payload = [Enum.map(releases, &field(1, &1)), field(2, name), field(3, "hexpm")]
+      :zlib.gzip(field(1, payload))
+    end
+
+    defp release(version, inner, deps, outer) do
+      [
+        field(1, version),
+        field(2, Base.decode16!(inner, case: :lower)),
+        for({app, requirement, opts} <- deps, do: field(3, dependency(app, requirement, opts))),
+        field(5, Base.decode16!(outer, case: :lower))
+      ]
+    end
+
+    defp dependency(app, requirement, opts) do
+      optional = if opts[:optional], do: 1, else: 0
+
+      [
+        field(1, to_string(opts[:hex])),
+        field(2, requirement),
+        <<3::5, 0::3, optional>>,
+        field(4, to_string(app))
+      ]
+    end
+
+    # A protobuf field with a length: string, bytes or message.
+    defp field(number, data), do: [<<number::5, 2::3>>, varint(IO.iodata_length(data)), data]
+
+    defp varint(n) when n < 128, do: <<n>>
+    defp varint(n), do: <<1::1, rem(n, 128)::7, varint(div(n, 128))::binary>>
+
+    @impl true
+    def init(packages), do: packages
+
+    @impl true
+    def call(%{path_info: ["packages", name]} = conn, packages)
+        when is_map_key(packages, name),
+        do: Plug.Conn.send_resp(conn, 200, packages[name])
+
+    def call(conn, _packages), do: Plug.Conn.send_resp(conn, 404, "")
+  end
+
   # --- Sources and modules before and after the patch ---
 
   defp patch(dir, args) do
@@ -92,6 +165,12 @@ defmodule MqttLens.PatchDepsScriptTest do
   defp md5(beam) when is_binary(beam) do
     {:ok, {:emqtt_frame, md5}} = :beam_lib.md5(beam)
     md5
+  end
+
+  defp read_lock do
+    text = File.read!(Path.join(@root, "mix.lock"))
+    {lock, _} = text |> Code.string_to_quoted!(emit_warnings: false) |> Code.eval_quoted()
+    lock
   end
 
   # --- Fixture root for the script ---
@@ -282,22 +361,35 @@ defmodule MqttLens.PatchDepsScriptTest do
       {clone, original}
     end
 
-    # Hex works offline, with a copy of the registry cache that `mix deps.get` made in setup.
-    defp mix(clone, args) do
-      hex_home = Path.join(clone, ".hex-home")
+    setup do
+      server =
+        start_supervised!(
+          {Bandit,
+           plug: {Registry, Registry.packages(read_lock())},
+           ip: :loopback,
+           port: 0,
+           startup_log: false}
+        )
 
-      unless File.exists?(hex_home) do
-        File.mkdir_p!(hex_home)
-        home = System.get_env("HEX_HOME") || Path.expand("~/.hex")
-        cache = Path.join(home, "cache.bin")
-        assert File.exists?(cache), "no Hex registry cache (#{cache}). Run make setup."
-        File.cp!(cache, Path.join(hex_home, "cache.bin"))
-      end
+      {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
+      %{registry: "http://127.0.0.1:#{port}"}
+    end
 
+    # Hex uses only the registry of the test and an empty Hex home: no network, and no file of
+    # the Hex home of the user. The registry has no signature, thus HEX_UNSAFE_REGISTRY. Hex
+    # still compares the checksums with mix.lock.
+    defp mix(clone, registry, args) do
       env = [
         {"MIX_ENV", "test"},
-        {"HEX_OFFLINE", "1"},
-        {"HEX_HOME", hex_home},
+        {"HEX_HOME", Path.join(clone, ".hex-home")},
+        {"HEX_MIRROR", registry},
+        {"HEX_UNSAFE_REGISTRY", "1"},
+        {"HEX_OFFLINE", nil},
+        {"HEX_MIRROR_URL", nil},
+        {"HEX_TRUSTED_MIRROR", nil},
+        {"HEX_TRUSTED_MIRROR_URL", nil},
+        {"HTTP_PROXY", nil},
+        {"http_proxy", nil},
         {"MIX_BUILD_PATH", nil},
         {"MIX_BUILD_ROOT", nil},
         {"MIX_DEPS_PATH", nil},
@@ -310,7 +402,8 @@ defmodule MqttLens.PatchDepsScriptTest do
     defp built_md5(clone),
       do: [clone, "_build/test", @beam] |> Path.join() |> File.read!() |> md5()
 
-    test "applies the patch, and mix compiles an old _build again", %{tmp_dir: tmp_dir} do
+    test "applies the patch, and mix compiles an old _build again",
+         %{tmp_dir: tmp_dir, registry: registry} do
       {clone, original} = clone!(tmp_dir)
 
       # The state of a cache from before the patch: the old source and the old module.
@@ -324,34 +417,34 @@ defmodule MqttLens.PatchDepsScriptTest do
         ])
 
       File.rm_rf!(Path.join(clone, "_build/test/lib/emqtt"))
-      assert {_, 0} = mix(clone, ["deps.compile", "emqtt"])
+      assert {_, 0} = mix(clone, registry, ["deps.compile", "emqtt"])
       old = built_md5(clone)
       lock = File.read!(Path.join(clone, "mix.lock"))
 
-      {out, status} = mix(clone, ["deps.get"])
+      {out, status} = mix(clone, registry, ["deps.get"])
       assert status == 0, out
       assert source(clone) != original, "mix deps.get did not apply #{@patch_file}"
       assert source(clone) == patched_source!(tmp_dir), "the source is not the patched source"
       assert File.read!(Path.join(clone, "mix.lock")) == lock
 
       # deps.loadpaths is the part of `mix compile` that compiles old dependencies.
-      {out, status} = mix(clone, ["deps.loadpaths"])
+      {out, status} = mix(clone, registry, ["deps.loadpaths"])
       assert status == 0, out
       assert built_md5(clone) != old, "_build has the module from before the patch"
 
       # A second run changes nothing.
       dirs = [Path.join(clone, "deps/emqtt"), Path.join(clone, "_build/test/lib/emqtt")]
       before = Enum.map(dirs, &snapshot/1)
-      assert {_, 0} = mix(clone, ["deps.get"])
+      assert {_, 0} = mix(clone, registry, ["deps.get"])
       assert Enum.map(dirs, &snapshot/1) == before, "the second mix deps.get changed a file"
     end
 
-    test "stops when the patch does not apply", %{tmp_dir: tmp_dir} do
+    test "stops when the patch does not apply", %{tmp_dir: tmp_dir, registry: registry} do
       {clone, original} = clone!(tmp_dir)
       changed = String.replace(original, @append, "UserProps ++ [Pair]")
       File.write!(Path.join(clone, @source), changed)
 
-      {out, status} = mix(clone, ["deps.get"])
+      {out, status} = mix(clone, registry, ["deps.get"])
       assert status != 0, "mix deps.get did not stop:\n#{out}"
       assert out =~ "emqtt_frame.patch"
       assert source(clone) == changed, "the source changed, but the patch does not apply"
@@ -421,9 +514,7 @@ defmodule MqttLens.PatchDepsScriptTest do
     end
 
     test "mix.lock has a Hex entry with checksums for the loaded version" do
-      text = File.read!(Path.join(@root, "mix.lock"))
-      {lock, _} = text |> Code.string_to_quoted!(emit_warnings: false) |> Code.eval_quoted()
-      entry = lock[:emqtt]
+      entry = read_lock()[:emqtt]
       assert elem(entry, 0) == :hex
       assert elem(entry, 1) == :emqtt
       assert elem(entry, 2) == to_string(Application.spec(:emqtt, :vsn))
