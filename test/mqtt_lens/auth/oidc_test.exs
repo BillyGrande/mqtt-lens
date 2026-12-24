@@ -41,7 +41,23 @@ defmodule MqttLens.Auth.OidcTest do
 
   @fast_backoff {10, 50}
 
+  # The limit of each wait. A wait ends at once when its condition is true. The
+  # limit is less than the request timeout of the app (10 s), so a test still
+  # fails when a provider request hangs.
+  @wait_ms 9_000
+  @warm_up_ms 60_000
+
   # -- helpers --------------------------------------------------------------
+
+  # ExUnit runs the async modules while Mix compiles the other test files. The
+  # first discovery then waits for the code server for each module that it
+  # loads (oidcc, httpc, Bandit), and that took more than 4 s under load
+  # (ml-k5y). One discovery here loads them, before the limits of the tests.
+  setup_all do
+    fp = FakeProvider.start!()
+    start_supervised!({Oidc, name: __MODULE__, issuer: fp.issuer, insecure_http_issuer: true})
+    wait_until(fn -> Oidc.ready?(__MODULE__) end, @warm_up_ms)
+  end
 
   # The worker name is the test name (an atom that exists, unique in this
   # module). No test starts two workers.
@@ -69,7 +85,7 @@ defmodule MqttLens.Auth.OidcTest do
     opts[:name]
   end
 
-  defp wait_until(fun, timeout \\ 3_000) do
+  defp wait_until(fun, timeout \\ @wait_ms) do
     deadline = System.monotonic_time(:millisecond) + timeout
     do_wait_until(fun, deadline)
   end
@@ -107,7 +123,7 @@ defmodule MqttLens.Auth.OidcTest do
         unwrap(reason)
 
       {:ok, pid} ->
-        assert_receive {:EXIT, ^pid, reason}, 3_000
+        assert_receive {:EXIT, ^pid, reason}, @wait_ms
         unwrap(reason)
     end
   end
@@ -616,7 +632,7 @@ defmodule MqttLens.Auth.OidcTest do
         FakeProvider.put_discovery(fp, &%{&1 | "issuer" => "http://127.0.0.1:1/other"})
         FakeProvider.set_available(fp, true)
 
-        assert_receive {:EXIT, ^pid, reason}, 3_000
+        assert_receive {:EXIT, ^pid, reason}, @wait_ms
         assert {:bad_discovery, {:issuer_mismatch, _}} = unwrap(reason)
       end)
     end
