@@ -26,6 +26,7 @@ import {hooks as colocatedHooks} from "phoenix-colocated/mqtt_lens"
 import topbar from "../vendor/topbar"
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
+
 const liveSocket = new LiveSocket("/live", Socket, {
   params: {_csrf_token: csrfToken},
   hooks: {...colocatedHooks},
@@ -71,11 +72,37 @@ async function checkSession() {
 socket.onOpen(() => {
   failures = 0
   sessionStorage.removeItem(reloadedKey)
+  holdSentAt = 0
 })
 socket.onError(() => {
   failures += 1
   checkSession()
 })
+
+// The message list of the topics page. A scroll down in it asks the server to hold
+// the list (the command in data-hold). The server then sets data-state to "held".
+// When the list is live again, it shows its top. This is no phx-hook: the page has
+// none.
+const listId = "message-list"
+// The time of the last `hold`. The browser sends the next one only after a change
+// of data-state, or after this wait if the server ignored the event.
+const holdRetryMs = 1000
+let holdSentAt = 0
+
+document.addEventListener("scroll", ({target}) => {
+  if (target.id !== listId || target.dataset.state !== "live" || target.scrollTop <= 0) return
+  if (Date.now() - holdSentAt < holdRetryMs) return
+  holdSentAt = Date.now()
+  liveSocket.execJS(target, target.dataset.hold)
+}, {capture: true, passive: true})
+
+new MutationObserver(records => {
+  for (const {target, oldValue} of records) {
+    if (target.id !== listId || target.dataset.state === oldValue) continue
+    holdSentAt = 0
+    if (target.dataset.state === "live") target.scrollTop = 0
+  }
+}).observe(document.body, {subtree: true, attributeFilter: ["data-state"], attributeOldValue: true})
 
 // connect if there are any LiveViews on the page
 liveSocket.connect()

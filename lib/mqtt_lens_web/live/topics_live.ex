@@ -36,7 +36,13 @@ defmodule MqttLensWeb.TopicsLive do
     * A resync reloads the tree and the detail and makes the list empty. It comes from the
       Dispatcher, from `resume`, or from a mailbox overload.
     * While paused, the page takes and drops the batches.
-    * A new view filter makes the list empty, so that no hidden topic stays on the page.
+    * The list is held while the user reads it (`hold`). No batch and no resync changes a
+      held list. The detail, the tree and the notices stay live. The page keeps no message
+      for the list: it only records that it missed a change. `release` then makes the list
+      empty, else it keeps the list. Pause is stronger: it ends the hold, and a paused page
+      ignores `hold`.
+    * A new view filter makes the list empty, so that no hidden topic stays on the page. It
+      also ends the hold.
     * Server messages do not touch the session, so they do not stop the idle timeout.
 
   A second `expand_node` of an expanded node closes it, and the nodes below it. Expanded
@@ -81,7 +87,8 @@ defmodule MqttLensWeb.TopicsLive do
       socket
       |> assign(view_scope: socket.assigns.scope, filter: "", filter_error: false)
       |> assign(expanded: MapSet.new(), selected: nil, count: 0, detail: nil, view: "text")
-      |> assign(paused: false, tree_timer: nil, tree_changed_at: nil)
+      |> assign(paused: false, held: false, missed: false)
+      |> assign(tree_timer: nil, tree_changed_at: nil)
       |> stream(:messages, [], limit: @max_messages)
       |> assign_notices()
 
@@ -186,9 +193,12 @@ defmodule MqttLensWeb.TopicsLive do
         socket
 
       visible ->
-        socket |> add_messages(visible) |> update_detail(visible) |> mark_tree()
+        socket |> add_to_list(visible) |> update_detail(visible) |> mark_tree()
     end
   end
+
+  defp add_to_list(%{assigns: %{held: true}} = socket, _items), do: assign(socket, missed: true)
+  defp add_to_list(socket, items), do: add_messages(socket, items)
 
   # `items` is visible and oldest first. Each item gives the entry of its own seq.
   defp add_messages(socket, items) do
@@ -237,10 +247,15 @@ defmodule MqttLensWeb.TopicsLive do
 
   defp resync(socket) do
     socket
-    |> stream(:messages, [], reset: true)
+    |> reset_list()
     |> reload_detail()
     |> mark_tree()
   end
+
+  defp reset_list(%{assigns: %{held: true}} = socket), do: assign(socket, missed: true)
+  defp reset_list(socket), do: stream(socket, :messages, [], reset: true)
+
+  defp end_hold(socket), do: assign(socket, held: false, missed: false)
 
   # The tree is built at the end of the interval, one time for all changes in it.
   defp mark_tree(socket) do
@@ -298,6 +313,7 @@ defmodule MqttLensWeb.TopicsLive do
       {:ok, view_scope} ->
         socket
         |> assign(view_scope: view_scope, filter: filter, filter_error: false)
+        |> end_hold()
         |> stream(:messages, [], reset: true)
         |> build_tree()
         |> check_selected()
@@ -307,8 +323,19 @@ defmodule MqttLensWeb.TopicsLive do
     end
   end
 
-  defp run(:pause, _values, socket), do: assign(socket, paused: true)
-  defp run(:resume, _values, socket), do: socket |> assign(paused: false) |> resync()
+  defp run(:pause, _values, socket), do: socket |> end_hold() |> assign(paused: true)
+
+  defp run(:resume, _values, socket),
+    do: socket |> assign(paused: false) |> end_hold() |> resync()
+
+  defp run(:hold, _values, %{assigns: %{paused: false}} = socket), do: assign(socket, held: true)
+  defp run(:hold, _values, socket), do: socket
+
+  # After a missed change the list is not complete, so it starts again, as after `resume`.
+  defp run(:release, _values, %{assigns: %{held: true, missed: true}} = socket),
+    do: socket |> end_hold() |> reset_list()
+
+  defp run(:release, _values, socket), do: end_hold(socket)
 
   # Each filter narrows the session scope again, so it replaces the old filter.
   defp view_scope(scope, ""), do: {:ok, scope}
@@ -437,7 +464,7 @@ defmodule MqttLensWeb.TopicsLive do
         <.tree tree={@tree} expanded={@expanded} />
         <.detail detail={@detail} view={@view} />
       </div>
-      <.message_list messages={@streams.messages} />
+      <.message_list messages={@streams.messages} held={@held} paused={@paused} />
     </div>
     """
   end
