@@ -20,8 +20,10 @@ defmodule MqttLensWeb.AuthReloginTest do
     * Only the session of this browser ends. Other sessions of the same user
       stay.
 
-  A failed userinfo step (`groups_source = "userinfo"`) has no test here,
-  because the acceptance criteria do not name it.
+  A failed userinfo step (`groups_source = "userinfo"`, 403) is the same as a
+  login with no role (decision of 2026-12-24 in the task): the checked ID token
+  proves the identity, and the rights are not known. So the earlier session ends
+  (fail closed).
 
   The test browser is `Phoenix.ConnTest` with `recycle/1`: each request sends
   the cookies of the response before it.
@@ -388,6 +390,64 @@ defmodule MqttLensWeb.AuthReloginTest do
     end
   end
 
+  # -- criterion 2, a failed userinfo step -------------------------------------
+
+  # The userinfo answers have a group with a role. So the 403 page can come only
+  # from the failed step.
+  defp userinfo_failure(:error_status), do: [status: 500]
+  defp userinfo_failure(:wrong_sub), do: [claims: &Map.put(&1, "sub", "user-9")]
+  defp userinfo_failure(:wrong_content_type), do: [content_type: "application/jwt", body: :jwt]
+  defp userinfo_failure(:no_answer), do: [close: true]
+
+  describe "a login with a failed userinfo step (criterion 2)" do
+    @describetag oidc: %{"groups_source" => "userinfo"}
+
+    # The sub of the ID token is the sub of the default userinfo answer.
+    setup %{fp: fp}, do: log_in_as(fp, "user-1", "Alice", [@role_group])
+
+    test "a good userinfo answer gives a login (the check of this setup)", %{fp: fp} do
+      FakeProvider.put_userinfo(fp, [])
+      build_conn() |> log_in_again(fp) |> assert_logged_in("Alice")
+    end
+
+    for name <- [:error_status, :wrong_sub, :wrong_content_type, :no_answer] do
+      test "#{name}: 403, the earlier session and the cookie are gone", %{fp: fp} do
+        FakeProvider.put_userinfo(fp, userinfo_failure(unquote(name)))
+        app = open_app()
+        watch_disconnect(app.token)
+
+        conn = log_in_again(app.page, fp)
+
+        assert html_response(conn, 403)
+        assert length(FakeProvider.userinfo_requests(fp)) == 1
+        assert_session_gone(app.token)
+        assert session_count() == 0
+        assert_one_disconnect(app.token)
+        assert_drops_session_cookie(conn)
+        assert conn |> open_root() |> location() == "/login"
+        assert app.page |> open_root() |> location() == "/login"
+      end
+
+      test "#{name}: 403 also with no earlier session", %{fp: fp} do
+        FakeProvider.put_userinfo(fp, userinfo_failure(unquote(name)))
+        conn = log_in_again(build_conn(), fp)
+
+        assert html_response(conn, 403)
+        assert session_count() == 0
+        assert conn |> open_root() |> location() == "/login"
+      end
+    end
+
+    test "stops the open tabs of the earlier session and no other tab", %{fp: fp} do
+      FakeProvider.put_userinfo(fp, userinfo_failure(:error_status))
+      app = open_app()
+
+      assert_stops_only_own_views(app, fn ->
+        assert log_in_again(app.page, fp).status == 403
+      end)
+    end
+  end
+
   # -- criterion 3 ------------------------------------------------------------
 
   describe "the earlier session is deleted before the new one is made (criterion 3)" do
@@ -678,6 +738,12 @@ defmodule MqttLensWeb.AuthReloginTest do
 
     test "a login with no role", %{fp: fp} do
       no_role(fp)
+      assert check_logs(open_app(), fp).status == 403
+    end
+
+    @tag oidc: %{"groups_source" => "userinfo"}
+    test "a login with a failed userinfo step", %{fp: fp} do
+      FakeProvider.put_userinfo(fp, userinfo_failure(:error_status))
       assert check_logs(open_app(), fp).status == 403
     end
 
