@@ -57,8 +57,7 @@ defmodule MqttLensWeb.LiveSocketConnectTest do
   @most_connections 1_000
 
   setup_all do
-    dir = Path.join(System.tmp_dir!(), "ml-connect-#{System.unique_integer([:positive])}")
-    File.mkdir_p!(dir)
+    dir = MqttLens.TestTmpDir.make!("ml-connect")
     on_exit(fn -> File.rm_rf!(dir) end)
 
     config = prod_config(dir)

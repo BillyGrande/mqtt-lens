@@ -47,7 +47,7 @@ defmodule MqttLens.E2eRulesTest do
   ]
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "e2e-rules-#{System.unique_integer([:positive])}")
+    dir = MqttLens.TestTmpDir.make!("e2e-rules")
     File.mkdir_p!(Path.join(dir, "bin"))
     on_exit(fn -> File.rm_rf!(dir) end)
     {:ok, dir: dir}

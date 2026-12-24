@@ -40,7 +40,7 @@ defmodule MqttLens.CoverageScriptTest do
   @modules @authz ++ ["MqttLens.Display"] ++ @auth ++ @live
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "coverage-#{System.unique_integer([:positive])}")
+    dir = MqttLens.TestTmpDir.make!("coverage")
     File.mkdir_p!(Path.join(dir, "bin"))
     on_exit(fn -> File.rm_rf!(dir) end)
     {:ok, dir: dir}

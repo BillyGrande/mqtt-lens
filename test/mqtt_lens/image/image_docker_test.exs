@@ -36,8 +36,7 @@ defmodule MqttLens.Image.DockerTest do
   defp docker(args), do: System.cmd("docker", args, stderr_to_stdout: true)
 
   defp build_fixture(tag, dockerfile) do
-    dir = Path.join(System.tmp_dir!(), "img-fixture-#{tag}-#{System.unique_integer([:positive])}")
-    File.mkdir_p!(dir)
+    dir = MqttLens.TestTmpDir.make!("img-fixture-#{tag}")
     File.write!(Path.join(dir, "Dockerfile"), dockerfile)
     {_, 0} = docker(["build", "-q", "-t", tag, dir])
     on_exit(fn -> docker(["rmi", "-f", tag]) end)
