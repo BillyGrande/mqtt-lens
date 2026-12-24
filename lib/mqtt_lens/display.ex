@@ -32,15 +32,26 @@ defmodule MqttLens.Display do
 
   defguardp is_control(cp) when cp <= 0x1F or cp in 0x7F..0x9F
 
+  # The Unicode property Default_Ignorable_Code_Point (Unicode 18.0.0,
+  # DerivedCoreProperties.txt): bidi controls, zero-width characters, fillers, variation
+  # selectors and tag characters. The list has code points with no character yet, too.
   defguardp is_invisible(cp)
-            when cp in 0x200B..0x200F or cp in 0x202A..0x202E or cp in 0x2066..0x2069 or
-                   cp == 0xFEFF
+            when cp in [0x00AD, 0x034F, 0x061C, 0x3164, 0xFEFF, 0xFFA0] or
+                   cp in 0x115F..0x1160 or cp in 0x17B4..0x17B5 or cp in 0x180B..0x180F or
+                   cp in 0x200B..0x200F or cp in 0x202A..0x202E or cp in 0x2060..0x206F or
+                   cp in 0xFE00..0xFE0F or cp in 0xFFF0..0xFFF8 or cp in 0x1BCA0..0x1BCA3 or
+                   cp in 0x1D173..0x1D17A or cp in 0xE0000..0xE0FFF
+
+  # The variation selectors that are part of usual emoji text.
+  defguardp is_emoji_selector(cp) when cp in 0xFE00..0xFE0F
 
   @doc """
   Replaces each control, bidi and invisible character with `⟨U+XXXX⟩`.
 
-  `:topic` (default) escapes all of them. `:payload` keeps LF and TAB. A byte that is not
-  part of a UTF-8 code point shows as `⟨0xXX⟩`, so the result is always valid UTF-8.
+  The invisible characters are all code points with the Unicode property
+  Default_Ignorable_Code_Point. `:topic` (default) escapes all of them. `:payload` keeps LF,
+  TAB and the variation selectors U+FE00 to U+FE0F. A byte that is not part of a UTF-8 code
+  point shows as `⟨0xXX⟩`, so the result is always valid UTF-8.
   """
   @spec sanitize(binary(), mode()) :: binary()
   def sanitize(text, mode \\ :topic) when is_binary(text) and mode in [:topic, :payload] do
@@ -210,6 +221,7 @@ defmodule MqttLens.Display do
     do: escape(rest, mode, [["⟨0x", hex_digits(byte, 2), "⟩"] | acc])
 
   defp char(cp, :payload) when cp in [?\t, ?\n], do: cp
+  defp char(cp, :payload) when is_emoji_selector(cp), do: <<cp::utf8>>
 
   defp char(cp, _mode) when is_control(cp) or is_invisible(cp),
     do: ["⟨U+", hex_digits(cp, 4), "⟩"]
