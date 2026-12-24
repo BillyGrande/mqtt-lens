@@ -69,6 +69,8 @@ defmodule MqttLens.Auth.Oidc do
   @jwks_refresh_interval_ms 60_000
   @default_backoff {1_000, 60_000}
   @request_timeout_ms 10_000
+  # The time that the worker has to send its answer after a provider request.
+  @call_margin_ms 1_500
   @host_pattern ~r/\A[A-Za-z0-9.\-:]+\z/
 
   # The ID token checks of features/oidc-login.md "Login flow" step 2.
@@ -79,7 +81,12 @@ defmodule MqttLens.Auth.Oidc do
   defguardp tagged_error?(result)
             when elem(result, 0) == :error and is_atom(elem(elem(result, 1), 0))
 
-  @type config :: %{issuer: String.t(), insecure_http_issuer: boolean()}
+  @type config :: %{
+          required(:issuer) => String.t(),
+          required(:insecure_http_issuer) => boolean(),
+          optional(:request_timeout_ms) => pos_integer(),
+          optional(atom()) => term()
+        }
   @type auth_method :: :client_secret_basic | :client_secret_post
   @type check_error ::
           {:issuer_mismatch, term()}
@@ -92,8 +99,11 @@ defmodule MqttLens.Auth.Oidc do
 
   @doc """
   Start the worker. Options: `:name` (default `#{inspect(__MODULE__)}`),
-  `:issuer`, `:insecure_http_issuer`, `:backoff` (`{min_ms, max_ms}`) and
-  `:clock` (0-arity function, monotonic milliseconds).
+  `:issuer`, `:insecure_http_issuer`, `:backoff` (`{min_ms, max_ms}`),
+  `:clock` (0-arity function, monotonic milliseconds) and
+  `:request_timeout_ms` (the limit of each provider request of the worker,
+  discovery and JWKS; default #{@request_timeout_ms}). The limit of the call of
+  `refresh_jwks_for_unknown_kid/2` comes from this value.
   """
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts) do
@@ -130,10 +140,28 @@ defmodule MqttLens.Auth.Oidc do
   the JWKS at most one time per minute, counted from the last load (the first
   load included). Inside that minute, or when the load fails, it gives the
   cached JWKS.
+
+  The caller waits for one provider request of the worker and a margin. When the
+  call fails, the caller does not exit. The result is then `:not_ready` when the
+  worker is not there, else `:jwks_refresh_failed`. The `kid` does not go to the
+  worker: a crash report of the worker shows the message of the call.
   """
-  @spec refresh_jwks_for_unknown_kid(atom(), String.t()) :: {:ok, term()} | {:error, :not_ready}
-  def refresh_jwks_for_unknown_kid(name, kid) do
-    if ready?(name), do: GenServer.call(name, {:refresh_jwks, kid}), else: {:error, :not_ready}
+  @spec refresh_jwks_for_unknown_kid(atom(), String.t()) ::
+          {:ok, term()} | {:error, :not_ready | :jwks_refresh_failed}
+  def refresh_jwks_for_unknown_kid(name, _kid) do
+    with {:ok, _provider} <- lookup(name, :provider),
+         {:ok, limit} <- lookup(name, :refresh_call_timeout_ms),
+         do: call_refresh(name, limit)
+  end
+
+  # The exit reason holds the call: do not log it.
+  defp call_refresh(name, limit) do
+    GenServer.call(name, :refresh_jwks, limit)
+  catch
+    :exit, _reason ->
+      if Process.whereis(name),
+        do: {:error, :jwks_refresh_failed},
+        else: {:error, :not_ready}
   end
 
   @doc """
@@ -158,9 +186,9 @@ defmodule MqttLens.Auth.Oidc do
   (`insecure_http_issuer`) `httpc` does not use the TLS options.
   """
   @spec request_opts(config()) :: map()
-  def request_opts(_config) do
+  def request_opts(config) do
     %{
-      timeout: @request_timeout_ms,
+      timeout: Map.get(config, :request_timeout_ms, @request_timeout_ms),
       ssl: [
         verify: :verify_peer,
         cacerts: :public_key.cacerts_get(),
@@ -461,7 +489,8 @@ defmodule MqttLens.Auth.Oidc do
 
     config = %{
       issuer: Keyword.fetch!(opts, :issuer),
-      insecure_http_issuer: Keyword.get(opts, :insecure_http_issuer, false) == true
+      insecure_http_issuer: Keyword.get(opts, :insecure_http_issuer, false) == true,
+      request_timeout_ms: Keyword.get(opts, :request_timeout_ms, @request_timeout_ms)
     }
 
     case check_issuer(config) do
@@ -480,6 +509,9 @@ defmodule MqttLens.Auth.Oidc do
           jwks_fetched_at: nil
         }
 
+        call_timeout_ms = config.request_timeout_ms + @call_margin_ms
+        true = :ets.insert(state.table, {:refresh_call_timeout_ms, call_timeout_ms})
+
         {:ok, state, {:continue, :load}}
 
       {:error, reason} ->
@@ -494,7 +526,7 @@ defmodule MqttLens.Auth.Oidc do
   def handle_info(:load, state), do: load(state)
 
   @impl true
-  def handle_call({:refresh_jwks, _kid}, _from, state) do
+  def handle_call(:refresh_jwks, _from, state) do
     now = state.clock.()
     due? = now - state.jwks_fetched_at >= @jwks_refresh_interval_ms
     state = if due?, do: %{state | jwks_fetched_at: now}, else: state
