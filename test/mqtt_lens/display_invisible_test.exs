@@ -417,8 +417,14 @@ defmodule MqttLensWeb.DisplayInvisibleLiveTest do
 
       # A filter with the plain name does not find the hostile topic.
       assert levels(set_filter(view, "site/#")) == ["site"]
-      # The escaped text is not the name.
-      assert levels(set_filter(view, @shown_node <> "/#")) == []
+
+      # The escaped text is not the name. It has a "+" inside a level, so the server refuses
+      # the filter and keeps the filter before it.
+      html = set_filter(view, @shown_node <> "/#")
+      assert [error] = texts(html, "#filter-error")
+      assert error != ""
+      assert levels(html) == ["site"]
+      refute @hostile_node in values(html, "#topic-tree [data-tree-node]", "data-tree-node")
     end
   end
 
