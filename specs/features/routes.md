@@ -6,9 +6,9 @@ status: draft
 tags: [routes, liveview]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T02:45:00Z
+  at: 2026-12-24T08:38:59Z
 x-mqttlens-source: docs/DESIGN.md §4.4
-x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml-afc.11, ml-dek.3, ml-dek.4, ml-ljf, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.3, ml-40j.14, ml-40j.15, ml-40j.16]
+x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml-afc.11, ml-dek.3, ml-dek.4, ml-ljf, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.3, ml-40j.14, ml-40j.15, ml-40j.16, ml-y05.35.3.4, ml-40j.17]
 ---
 
 # Routes and LiveViews
@@ -110,7 +110,7 @@ Live updates (only a connected page under the socket limit):
 - While paused, the page takes and drops batches and `:resync`. User events still work.
 - Server messages do not touch the session, so they do not stop the idle timeout.
 
-## Notices (as built, ml-y05.35.3.3, PR #144)
+## Notices (as built, ml-y05.35.3.3, PR #144, and ml-y05.35.3.4, PR #155)
 
 The page shows a notice in an element with `role="status"`. Each notice has a fixed text with
 no host name, subscribe root, reason text of the broker or number of topics.
@@ -119,11 +119,14 @@ no host name, subscribe root, reason text of the broker or number of topics.
 |---|---|
 | Not connected | `The app is not connected to the MQTT broker. The data on this page can be old.` |
 | All roots refused | `The MQTT broker refused the subscription. No topics come in.` |
+| Connected, but a part of the roots refused | `The MQTT broker refused a part of the subscription. Some topics do not come in.` |
 | The `Store` has `max_topics` topics or more | `The topic limit is reached. New topics do not show.` |
 
 - The static render has the notices. A connected page gets the changes of `Broker.status/0`
   and also reads the broker state and the topic count again each 2 s. A notice goes away when
   the state is good again.
+- At most one notice is about the connection. The page reads `Broker.partly_refused?/0` only
+  when `Broker.status/0` is `:connected`.
 - A read waits for no process. A change of a notice builds no tree. Pause has no effect on the
   notices.
 

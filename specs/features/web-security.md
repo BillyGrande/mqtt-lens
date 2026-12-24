@@ -6,9 +6,9 @@ status: draft
 tags: [web-security, csp, xss]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T02:45:00Z
+  at: 2026-12-24T08:38:59Z
 x-mqttlens-source: docs/DESIGN.md §6
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1, ml-afc.12.2, ml-dek, ml-dek.1, ml-dek.6, ml-afc.11, ml-sma, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-40j.11, ml-40j.16]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1, ml-afc.12.2, ml-dek, ml-dek.1, ml-dek.6, ml-afc.11, ml-sma, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-40j.11, ml-40j.16, ml-y05.35.1.5, ml-40j.17]
 ---
 
 # Web security
@@ -305,6 +305,11 @@ The trusted proxy CIDRs come from the top-level config key `trusted_proxies` (ow
 
 - Users see generic error pages with a request ID. `debug_errors: false` in prod.
 - Details go to the log with the same request ID.
+- The request ID of a client (as built, ml-y05.35.1.5, PR #157). `MqttLensWeb.RequestId` runs
+  in the endpoint before `Plug.RequestId` does its work. It keeps the request header
+  `x-request-id` only when there is exactly one such header with 20 to 200 characters from
+  `A-Z`, `a-z`, `0-9`, `-` and `_`. So a reverse proxy can connect its log with the log of the
+  app. In all other cases the app removes each `x-request-id` header and makes a new ID.
 
 # Concerns and open questions
 

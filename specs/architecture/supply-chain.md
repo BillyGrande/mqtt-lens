@@ -6,9 +6,9 @@ status: draft
 tags: [supply-chain, ci]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T02:45:00Z
+  at: 2026-12-24T08:38:59Z
 x-mqttlens-source: docs/DESIGN.md §10
-x-mqttlens-beads: [ml-dek, ml-dek.8, ml-40j.3, ml-40j.2, ml-40j.7, ml-40j.8, ml-40j.10, ml-y05.35.3.1, ml-40j.16]
+x-mqttlens-beads: [ml-dek, ml-dek.8, ml-40j.3, ml-40j.2, ml-40j.7, ml-40j.8, ml-40j.10, ml-y05.35.3.1, ml-40j.16, ml-40j.5, ml-40j.17]
 ---
 
 # Supply chain
@@ -46,7 +46,10 @@ these steps in sequence. A failure stops it. The first run, for the tag
 1. **Start.** Only a push of a tag that matches `vX.Y.Z` or `vX.Y.Z-*` starts it. It has no
    `pull_request`, branch or `workflow_dispatch` trigger. One run for each tag at a time.
 2. **Check of the tag.** The tag is a correct version (semver with no build metadata). The commit
-   of the tag is on `origin/main`.
+   of the tag is on `origin/main`. The `X.Y.Z` of the tag is equal to the version in
+   `mix.exs` (as built, ml-40j.5, PR #159). A pre-release tag has the version of its release in
+   `mix.exs`, so only `X.Y.Z` is compared. `mix.exs` must have exactly one line
+   `version: "X.Y.Z",`.
 3. **Build and check.** It builds `linux/amd64` and loads it. `scripts/ci/image-check.sh` must
    pass on this image (also the check of the emqtt patch, see "Patch of emqtt").
 4. **Check of GHCR.** The image version and the chart version are not in GHCR. Only the answer
@@ -182,9 +185,8 @@ The job uses Node 26.15.1 (`actions/setup-node`). See concern 2.
 3. **A tag push starts a publish.** The controls are the "owner only" rule, the check that the
    commit is on `main`, and the owner's verify steps before an install. An agent that uses the GitHub login of the owner looks the same as the
    owner to GitHub. See open question 3 of [decision 0015](/decisions/0015-deployment-method.md).
-4. **Version in `mix.exs`.** `mix.exs` has its own version. The plan does not compare it with the
-   tag. If the two are different, the release in the image has a wrong version. Proposal: the
-   release PR sets the version, and a new task adds a check to the workflow.
+4. **Version in `mix.exs` (closed, as built, ml-40j.5, PR #159).** The workflow compares the
+   `X.Y.Z` of the tag with `mix.exs` (step 2 of "Publish workflow").
 5. **An OCI tag can move.** The refusal to overwrite is a check in the workflow, not a rule of
    GHCR. A person with write access to the package can replace a version. A replaced version has a
    different digest and no correct signature. Thus the owner verifies before each install.
