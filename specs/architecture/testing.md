@@ -6,9 +6,9 @@ status: draft
 tags: [testing]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T08:38:59Z
+  at: 2026-12-24T09:54:56Z
 x-mqttlens-source: docs/DESIGN.md §11
-x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9, ml-dek.7, ml-46y, ml-627.2, ml-40j.2, ml-40j.7, ml-4by, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-627.3, ml-40j.11, ml-40j.14, ml-y05.35.3.1, ml-y05.35.3.2, ml-y05.35.3.3, ml-40j.16, ml-y05.35.3.4, ml-y05.35.1.5, ml-y05.35.1.3, ml-y05.35.1.6, ml-56g, ml-40j.17]
+x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9, ml-dek.7, ml-46y, ml-627.2, ml-40j.2, ml-40j.7, ml-4by, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-627.3, ml-40j.11, ml-40j.14, ml-y05.35.3.1, ml-y05.35.3.2, ml-y05.35.3.3, ml-40j.16, ml-y05.35.3.4, ml-y05.35.1.5, ml-y05.35.1.3, ml-y05.35.1.6, ml-56g, ml-40j.17, ml-40j.18]
 ---
 
 # Tests
@@ -238,6 +238,12 @@ These tests are part of `make check`:
 - `test/mqtt_lens_web/request_id_test.exs`: the request ID of a client.
 - `test/mqtt_lens_web/controllers/auth_relogin_test.exs`: a new login and the earlier session.
 - `test/mqtt_lens/auth/oidc_jwks_refresh_test.exs`: a slow or failed JWKS refresh.
+
+## JWKS document tests (as built, ml-0yr, PR #164)
+
+`test/mqtt_lens/auth/oidc_jwks_document_test.exs` is part of `make check`. It checks which JWKS
+documents the provider worker accepts, at the first load and at a refresh
+([OIDC login](/features/oidc-login.md), "JWKS documents").
 
 ## Coverage gate (as built, ml-1qx.2, ml-dek.1, ml-afc.10, ml-dek.9)
 

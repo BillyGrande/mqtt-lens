@@ -6,9 +6,9 @@ status: draft
 tags: [auth, oidc, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T08:38:59Z
+  at: 2026-12-24T09:54:56Z
 x-mqttlens-source: docs/DESIGN.md §4.1-4.2
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2, ml-afc.12, ml-afc.1, ml-afc.4, ml-afc.7, ml-afc.8, ml-afc.9, ml-afc.10, ml-y05.35.1.3, ml-y05.35.1.6, ml-40j.17]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2, ml-afc.12, ml-afc.1, ml-afc.4, ml-afc.7, ml-afc.8, ml-afc.9, ml-afc.10, ml-y05.35.1.3, ml-y05.35.1.6, ml-40j.17, ml-40j.18]
 ---
 
 # OIDC login
@@ -148,6 +148,21 @@ The callback asks the provider worker for the refresh with one call.
 | The worker does not answer in the limit of the call, or it stops during the call and a process has its name after that | 400 | `login_failed` |
 | The worker is not there | 503 | none |
 | The worker stops during the call and no process has its name after that | 503 | none |
+
+### JWKS documents (as built, ml-0yr, PR #164)
+
+These rules apply to the first load and to each refresh.
+
+- The provider worker accepts a JWKS document only as a key set (RFC 7517, section 5) with one
+  usable key or more. A usable key is an item that the JOSE library reads as one key.
+- The worker removes each unusable item. It caches only the usable keys.
+- Each other document is a failed load, also a single key that is not in a key set, an array, a
+  key set with no usable key, and a document for which the library raises an error.
+- After a failed load the cached keys stay.
+- At the first load a failed load does not stop the worker. The worker is not ready and tries
+  again with backoff. Wrong JWKS content is not wrong discovery content (D3).
+- The reason of a failed load is an atom. It has no content of the document. The warning of the
+  first load shows it.
 
 ## Test and development exception: http issuer
 
