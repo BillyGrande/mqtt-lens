@@ -20,33 +20,44 @@ defmodule MqttLens.DisplayPropertyTest do
   @max 65_536
   @reasons [:invalid_json, :not_text, :evicted, :too_large, :too_deep]
 
+  # C0, DEL, C1 and Default_Ignorable_Code_Point of Unicode 18.0.0 (ml-mzu) up to U+FFFF.
   @escaped Enum.to_list(0x00..0x1F) ++
              [0x7F] ++
              Enum.to_list(0x80..0x9F) ++
+             [0x00AD, 0x034F, 0x061C, 0x115F, 0x1160, 0x17B4, 0x17B5] ++
+             Enum.to_list(0x180B..0x180F) ++
              Enum.to_list(0x200B..0x200F) ++
              Enum.to_list(0x202A..0x202E) ++
-             Enum.to_list(0x2066..0x2069) ++
-             [0xFEFF]
+             Enum.to_list(0x2060..0x206F) ++
+             [0x3164] ++
+             Enum.to_list(0xFE00..0xFE0F) ++
+             [0xFEFF, 0xFFA0] ++
+             Enum.to_list(0xFFF0..0xFFF8)
 
+  # Default_Ignorable_Code_Point above U+FFFF.
+  defguardp is_ignorable_above_bmp(cp)
+            when cp in 0x1BCA0..0x1BCA3 or cp in 0x1D173..0x1D17A or cp in 0xE0000..0xE0FFF
+
+  defp escaped?(cp) when is_ignorable_above_bmp(cp), do: true
   defp escaped?(cp), do: cp in @escaped
 
-  # Reference model of criterion 1 and D1.
+  # Payload views keep LF and TAB (D1) and the variation selectors U+FE00 to U+FE0F (ml-mzu).
+  defp kept?(cp, :payload), do: cp in [0x09, 0x0A] or cp in 0xFE00..0xFE0F
+  defp kept?(_cp, :topic), do: false
+
+  # Reference model of criterion 1, D1 and ml-mzu.
   defp reference(text, mode) do
     for <<cp::utf8 <- text>>, into: "" do
-      keep? = mode == :payload and cp in [0x09, 0x0A]
-
-      if escaped?(cp) and not keep?,
+      if escaped?(cp) and not kept?(cp, mode),
         do: "⟨U+" <> String.pad_leading(Integer.to_string(cp, 16), 4, "0") <> "⟩",
         else: <<cp::utf8>>
     end
   end
 
-  # No forbidden character in `out`. In payload views LF and TAB may stay (D1).
+  # No forbidden character in `out`.
   defp clean?(out, mode) do
-    allowed = if mode == :payload, do: [0x09, 0x0A], else: []
-
     String.valid?(out) and
-      out |> String.to_charlist() |> Enum.all?(&(not escaped?(&1) or &1 in allowed))
+      out |> String.to_charlist() |> Enum.all?(&(not escaped?(&1) or kept?(&1, mode)))
   end
 
   defp code_point do
@@ -55,6 +66,10 @@ defmodule MqttLens.DisplayPropertyTest do
       member_of(@escaped),
       integer(0x2000..0x2070),
       integer(0xE000..0xFFFD),
+      # The ranges above U+FFFF, with the code points next to them.
+      integer(0x1BC9F..0x1BCA4),
+      integer(0x1D172..0x1D17B),
+      integer(0xDFFF0..0xE1010),
       member_of([0xFEFE, 0xFEFF, 0x1F600, 0x10FFFF, 0x27E8, 0x27E9])
     ])
   end

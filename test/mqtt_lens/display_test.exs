@@ -45,8 +45,10 @@ defmodule MqttLens.DisplayTest do
   # Characters that criterion 1 escapes.
   @c0 Enum.to_list(0x00..0x1F)
   @c1 Enum.to_list(0x80..0x9F)
-  @bidi Enum.to_list(0x200B..0x200F) ++
-          Enum.to_list(0x202A..0x202E) ++ Enum.to_list(0x2066..0x2069) ++ [0xFEFF]
+  # ml-mzu made the set bigger. The full set is in `MqttLens.DisplayInvisibleTest`.
+  @bidi [0x00AD, 0x061C] ++
+          Enum.to_list(0x200B..0x200F) ++
+          Enum.to_list(0x202A..0x202E) ++ Enum.to_list(0x2060..0x206F) ++ [0xFEFF]
   @all_escaped @c0 ++ [0x7F] ++ @c1 ++ @bidi
 
   defp esc(cp), do: "⟨U+" <> String.pad_leading(Integer.to_string(cp, 16), 4, "0") <> "⟩"
@@ -89,7 +91,7 @@ defmodule MqttLens.DisplayTest do
             "<script>alert(1)</script>",
             "a & b \" ' `",
             "⟨U+202E⟩",
-            <<0xA0::utf8, 0x2010::utf8, 0x2030::utf8, 0x206A::utf8, 0xFEFE::utf8, 0x10FFFF::utf8>>
+            <<0xA0::utf8, 0x2010::utf8, 0x2030::utf8, 0x2070::utf8, 0xFEFE::utf8, 0x10FFFF::utf8>>
           ] do
         assert Display.sanitize(s) == s, inspect(s)
       end
