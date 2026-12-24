@@ -82,6 +82,7 @@ defmodule MqttLens.MixProject do
   # See the documentation for `Mix` for more info on aliases.
   defp aliases do
     [
+      "deps.get": &deps_get/1,
       setup: ["deps.get", "assets.setup", "assets.build"],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
       "assets.build": ["compile", "tailwind mqtt_lens", "esbuild mqtt_lens"],
@@ -92,5 +93,18 @@ defmodule MqttLens.MixProject do
       ],
       precommit: ["compile --warnings-as-errors", "deps.unlock --unused", "format", "test"]
     ]
+  end
+
+  # Each build path starts with `mix deps.get`, so the patch of emqtt is in the source
+  # before the first compile.
+  defp deps_get(args) do
+    Mix.Task.run("deps.get", args)
+
+    script = Path.join(__DIR__, "scripts/ci/patch-deps.sh")
+
+    case System.cmd(script, [], into: IO.stream(), stderr_to_stdout: true) do
+      {_, 0} -> :ok
+      {_, status} -> Mix.raise("patches/emqtt_frame.patch: patch-deps.sh exit #{status}")
+    end
   end
 end
