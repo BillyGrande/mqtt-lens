@@ -20,6 +20,8 @@ defmodule MqttLens.Auth.FakeProvider do
       the default document and returns the new one, string keys).
     * `set_available/2` with `false` makes the discovery path return 503.
     * `put_kids/2` sets the `kid` values in the JWKS (key rotation).
+    * `put_jwks_answer/2` holds or changes the answers of `jwks_uri`
+      (ml-y05.35.1.6).
     * `hits/2` gives the number of requests to a path (`:discovery`,
       `:jwks` or `:token`).
 
@@ -133,6 +135,7 @@ defmodule MqttLens.Auth.FakeProvider do
            %{
              issuer: nil,
              discovery_fun: & &1,
+             jwks_fun: & &1,
              available: Keyword.get(opts, :available, true),
              kids: Keyword.get(opts, :kids, ["k1"]),
              key: key,
@@ -215,6 +218,15 @@ defmodule MqttLens.Auth.FakeProvider do
   @spec put_kids(t(), [String.t()]) :: :ok
   def put_kids(%__MODULE__{state: state}, kids) when is_list(kids),
     do: Agent.update(state, &%{&1 | kids: kids})
+
+  @doc """
+  Hold or change the answers of `jwks_uri`. For each request the provider first
+  counts the hit and makes the JWKS. Then `fun` gets the JSON body and returns
+  the body to send. `fun` runs in the process of the request, so it can wait.
+  """
+  @spec put_jwks_answer(t(), (String.t() -> String.t())) :: :ok
+  def put_jwks_answer(%__MODULE__{state: state}, fun) when is_function(fun, 1),
+    do: Agent.update(state, &%{&1 | jwks_fun: fun})
 
   @doc "The number of requests to `:discovery`, `:jwks`, `:token` or `:userinfo`."
   @spec hits(t(), :discovery | :jwks | :token | :userinfo) :: non_neg_integer()
@@ -526,11 +538,15 @@ defmodule MqttLens.Auth.FakeProvider do
 
   @doc false
   def handle(state, path) do
-    Agent.get_and_update(state, fn s ->
-      what = classify(s.issuer, path)
-      s = count_hit(s, what)
-      {response(what, s), s}
-    end)
+    {{status, body}, fun} =
+      Agent.get_and_update(state, fn s ->
+        what = classify(s.issuer, path)
+        s = count_hit(s, what)
+        {{response(what, s), if(what == :jwks, do: s.jwks_fun, else: & &1)}, s}
+      end)
+
+    # Not in the Agent: the function can wait.
+    {status, fun.(body)}
   end
 
   defp count_hit(s, nil), do: s
