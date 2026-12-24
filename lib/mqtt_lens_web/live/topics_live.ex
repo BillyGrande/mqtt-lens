@@ -19,11 +19,14 @@ defmodule MqttLensWeb.TopicsLive do
   ## Notices
 
   The page shows a notice when the app is not connected to the broker, when the broker refused
-  the subscription, and when the Store has the maximum number of topics. A notice has a fixed
-  text with no value. A connected page gets the changes of `Broker.status/0`, and it also reads
-  the two states again in each `@notice_interval_ms`: a stopped `Broker` sends no message, and
-  the Store sends none. No read waits for a process, and a change builds no tree. Pause has no
-  effect on the notices.
+  the subscription or a part of it, and when the Store has the maximum number of topics. A
+  notice has a fixed text with no value. A connected page gets the changes of `Broker.status/0`,
+  and it also reads the states again in each `@notice_interval_ms`: a stopped `Broker` sends no
+  message, and the Store sends none. No read waits for a process, and a change builds no tree.
+  Pause has no effect on the notices.
+
+  `Broker.partly_refused?/0` is read only when `Broker.status/0` is `:connected`, so the page
+  shows one notice at most about the connection.
 
   ## Live updates
 
@@ -164,7 +167,10 @@ defmodule MqttLensWeb.TopicsLive do
   defp assign_notices(socket),
     do: assign(socket, notices: connection_notices(Broker.status()) ++ limit_notices())
 
-  defp connection_notices(:connected), do: []
+  defp connection_notices(:connected) do
+    text = "The MQTT broker refused a part of the subscription. Some topics do not come in."
+    if Broker.partly_refused?(), do: [{"partly-refused", text}], else: []
+  end
 
   defp connection_notices(:refused),
     do: [{"refused", "The MQTT broker refused the subscription. No topics come in."}]

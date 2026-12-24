@@ -27,6 +27,10 @@ defmodule MqttLens.Broker do
   owns, so a read sends no message to the `Broker`, and the state ends with the process.
   A `Broker` with another name has no readable state.
 
+  `partly_refused?/0` says if the broker refused a part of the roots at the last subscribe of
+  the connection that is up. It is a second row of the same table, and it holds only `true` or
+  `false`. It changes only together with the state, so it has no message of its own.
+
   Spec: features/broker-ingest.md, architecture/supervision-tree.md ("Crash reports (T17)"),
   architecture/resource-safety.md ("Ingest byte bound", "Telemetry events").
   """
@@ -97,6 +101,22 @@ defmodule MqttLens.Broker do
     ArgumentError -> :not_connected
   end
 
+  @doc """
+  `true` when the connection is up and, at its subscribe, the broker accepted one root or more
+  and refused one or more. `false` in all other states, also with no `Broker` process. It never
+  waits for the `Broker`. A second read after `status/0` is not one read with it: use the value
+  only when `status/0` gave `:connected`.
+  """
+  @spec partly_refused?() :: boolean()
+  def partly_refused? do
+    case :ets.lookup(@status_table, :partly_refused) do
+      [{:partly_refused, partly}] -> partly
+      [] -> false
+    end
+  rescue
+    ArgumentError -> false
+  end
+
   @doc "Subscribe the calling process to the `{:broker_status, status}` messages of the changes."
   @spec subscribe_status() :: :ok | {:error, term()}
   def subscribe_status, do: Phoenix.PubSub.subscribe(MqttLens.PubSub, @status_topic)
@@ -133,7 +153,7 @@ defmodule MqttLens.Broker do
 
     if state.readable do
       :ets.new(@status_table, [:named_table, :protected, read_concurrency: true])
-      :ets.insert(@status_table, {:status, :not_connected})
+      :ets.insert(@status_table, [{:status, :not_connected}, {:partly_refused, false}])
     end
 
     {:ok, state, {:continue, :connect}}
@@ -310,7 +330,7 @@ defmodule MqttLens.Broker do
           mod.disconnect(client)
           failed(%{state | client: nil}, :subscribe_denied, nil)
         else
-          up(state)
+          up(state, denied != [])
         end
 
       {:error, reason} ->
@@ -321,12 +341,12 @@ defmodule MqttLens.Broker do
 
   defp denied?(code), do: is_integer(code) and code >= 0x80
 
-  defp up(state) do
+  defp up(state, partly_refused) do
     log(:info, "broker_connected", event: :broker_connected)
     :telemetry.execute(@connection, %{count: 1}, %{state: :up})
     ref = make_ref()
     Process.send_after(self(), {:stable, ref}, @stable_ms)
-    set_status(state, :connected)
+    set_status(state, :connected, partly_refused)
     %{state | connection: :up, stable_ref: ref}
   end
 
@@ -342,20 +362,21 @@ defmodule MqttLens.Broker do
       :telemetry.execute(@connection, %{count: 1}, %{state: :down})
     end
 
-    set_status(state, if(reason == :subscribe_denied, do: :refused, else: :not_connected))
+    status = if reason == :subscribe_denied, do: :refused, else: :not_connected
+    set_status(state, status, false)
     Process.send_after(self(), :reconnect, backoff(state.attempt))
     %{state | client: nil, connection: :down, stable_ref: nil, attempt: state.attempt + 1}
   end
 
-  # The table has the new state before the message goes out. Only a change sends a message.
-  defp set_status(%{readable: true}, status) do
-    if status != status() do
-      :ets.insert(@status_table, {:status, status})
-      broadcast_status(status)
-    end
+  # The table has the new values before the message goes out. One insert writes both rows, so
+  # no reader sees a new state with an old value. Only a change of the state sends a message.
+  defp set_status(%{readable: true}, status, partly_refused) do
+    changed? = status != status()
+    :ets.insert(@status_table, [{:partly_refused, partly_refused}, {:status, status}])
+    if changed?, do: broadcast_status(status)
   end
 
-  defp set_status(_state, _status), do: :ok
+  defp set_status(_state, _status, _partly_refused), do: :ok
 
   # A broadcast raises while PubSub restarts. The Broker must continue: the readers also read
   # the state from time to time.
