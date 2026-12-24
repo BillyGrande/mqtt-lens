@@ -11,6 +11,7 @@ defmodule MqttLensWeb.TopicComponents do
 
   alias MqttLens.Display
   alias MqttLensWeb.TopicTree
+  alias Phoenix.LiveView.JS
 
   attr :filter, :string, required: true
   attr :error, :boolean, required: true
@@ -49,12 +50,30 @@ defmodule MqttLensWeb.TopicComponents do
   end
 
   attr :messages, :any, required: true, doc: "the stream of the list entries"
+  attr :held, :boolean, default: false
+  attr :paused, :boolean, default: false
 
+  # The list is its own scroll area with a fixed height, so it does not change the length of
+  # the page. app.js reads `data-state` and runs `data-hold` after a scroll down. The row of
+  # the hold has a fixed height too: its text does not move the list.
   def message_list(assigns) do
     ~H"""
     <section class="topic-detail">
-      <h2>New messages</h2>
-      <ol id="message-list" phx-update="stream">
+      <h2 id="message-list-title">New messages</h2>
+      <div class="list-hold" role="status">
+        <span :if={@held} data-list-hold>The message list waits while you read.</span>
+        <button :if={@held} type="button" class="topics-button" phx-click="release">
+          Show new messages
+        </button>
+      </div>
+      <ol
+        id="message-list"
+        phx-update="stream"
+        data-state={list_state(@held, @paused)}
+        data-hold={JS.push("hold")}
+        tabindex="0"
+        aria-labelledby="message-list-title"
+      >
         <li :for={{dom_id, message} <- @messages} id={dom_id} class="detail-meta" data-message>
           <time
             data-message-received-at
@@ -80,6 +99,10 @@ defmodule MqttLensWeb.TopicComponents do
     </section>
     """
   end
+
+  defp list_state(_held, true = _paused), do: "paused"
+  defp list_state(true, false), do: "held"
+  defp list_state(false, false), do: "live"
 
   attr :tree, :map, required: true
   attr :expanded, :any, required: true
@@ -149,7 +172,7 @@ defmodule MqttLensWeb.TopicComponents do
 
   def detail(%{detail: nil} = assigns) do
     ~H"""
-    <section id="topic-detail" class="topic-detail">
+    <section id="topic-detail" class="topic-detail" tabindex="0" aria-label="Topic detail">
       <p class="topics-muted">Select a topic.</p>
     </section>
     """
@@ -157,7 +180,7 @@ defmodule MqttLensWeb.TopicComponents do
 
   def detail(%{detail: :not_found} = assigns) do
     ~H"""
-    <section id="topic-detail" class="topic-detail">
+    <section id="topic-detail" class="topic-detail" tabindex="0" aria-label="Topic detail">
       <p id="topic-not-found">Topic not found.</p>
     </section>
     """
@@ -165,7 +188,7 @@ defmodule MqttLensWeb.TopicComponents do
 
   def detail(assigns) do
     ~H"""
-    <section id="topic-detail" class="topic-detail">
+    <section id="topic-detail" class="topic-detail" tabindex="0" aria-label="Topic detail">
       <h2 id="detail-topic">{Display.sanitize(@detail.topic)}</h2>
       <div class="detail-meta">
         <span id="detail-count">Messages received: {@detail.count}</span>
