@@ -14,7 +14,13 @@ defmodule MqttLens.LogFilter do
       frame has the arity in place of the args; the reason stays only if it is an atom; an
       exception becomes its module; any other reason becomes `:redacted`. The last message,
       the state, the queue and the process dictionary are removed. The module names in the
-      stack frames stay, so the crash stays visible.
+      stack frames stay, so the crash stays visible. A `name` in a terminate report stays only
+      if it is an atom or a pid (a `:global` or `:via` name can hold any value).
+    * A supervisor report keeps only known entries, in their order. In the child (`offender` or
+      `started`), the number of arguments replaces the start arguments (`:undefined` if the
+      number is not known). The id stays only if it is an atom. The name of the supervisor
+      keeps its atoms and pids. All other values of an unknown shape become `:redacted`, and
+      unknown keys are removed.
     * The location of a stack frame keeps only known values: a printable `:file`, an integer
       `:line` and the atom `:module` of `:error_info`. All other keys are removed, also the
       `cause` of a failed binary construction, which holds the bad value. A frame of an
@@ -153,6 +159,7 @@ defmodule MqttLens.LogFilter do
     |> put_if_key(:state, :redacted)
     |> put_if_key(:log, [])
     |> Map.update(:client_info, :undefined, &client_info/1)
+    |> reduce_name()
   end
 
   defp rewrite_labeled({:gen_statem, :terminate}, report) do
@@ -164,6 +171,7 @@ defmodule MqttLens.LogFilter do
     |> put_if_key(:timeouts, {0, []})
     |> put_if_key(:log, [])
     |> Map.update(:client_info, :undefined, &client_info/1)
+    |> reduce_name()
   end
 
   defp rewrite_labeled({:gen_event, :terminate}, report) do
@@ -171,6 +179,7 @@ defmodule MqttLens.LogFilter do
     |> Map.update(:reason, :redacted, &exit_reason/1)
     |> put_if_key(:last_message, :redacted)
     |> put_if_key(:state, :redacted)
+    |> reduce_name()
   end
 
   defp rewrite_labeled({:proc_lib, :crash}, %{report: [own, linked]} = report)
@@ -181,23 +190,79 @@ defmodule MqttLens.LogFilter do
   defp rewrite_labeled({:proc_lib, :crash}, _report),
     do: %{label: {:proc_lib, :crash}, report: []}
 
-  defp rewrite_labeled({:supervisor, _}, %{report: [_ | _] = info} = report) do
-    info =
-      Enum.map(info, fn
-        {:reason, why} -> {:reason, exit_reason(why)}
-        other -> other
-      end)
-
-    %{report | report: info}
-  end
-
-  defp rewrite_labeled({:supervisor, _}, _report), do: :ignore
+  # A new map: a key beside the label and the report does not stay.
+  defp rewrite_labeled({:supervisor, _} = label, report),
+    do: %{label: label, report: supervisor_report(Map.get(report, :report))}
 
   defp rewrite_labeled(_label, _report), do: :ignore
 
   defp put_if_key(map, key, value) do
     if Map.has_key?(map, key), do: Map.put(map, key, value), else: map
   end
+
+  defp reduce_name(%{name: name} = report) when not is_atom(name) and not is_pid(name),
+    do: %{report | name: :redacted}
+
+  defp reduce_name(report), do: report
+
+  # --- supervisor reports ---------------------------------------------------
+
+  # Allow-lists for the entries of the report and of the child.
+  defp supervisor_report(report) do
+    if proper_list?(report), do: Enum.flat_map(report, &report_entry/1), else: []
+  end
+
+  defp report_entry({:supervisor, name}), do: [supervisor: supervisor_name(name)]
+  defp report_entry({:errorContext, context}), do: [errorContext: atom_only(context)]
+  defp report_entry({:reason, why}), do: [reason: exit_reason(why)]
+
+  defp report_entry({key, child}) when key in [:offender, :started],
+    do: [{key, child_info(child)}]
+
+  defp report_entry(_other), do: []
+
+  defp supervisor_name({:local, name}), do: {:local, atom_only(name)}
+  defp supervisor_name({:global, name}), do: {:global, atom_only(name)}
+
+  defp supervisor_name({:via, module, name}) when is_atom(module),
+    do: {:via, module, atom_only(name)}
+
+  defp supervisor_name({pid, module}) when is_pid(pid) and is_atom(module), do: {pid, module}
+  defp supervisor_name(_other), do: :redacted
+
+  defp child_info(child) do
+    if proper_list?(child), do: Enum.flat_map(child, &child_entry/1), else: []
+  end
+
+  defp child_entry({key, mfa}) when key in [:mfargs, :mfa], do: [{key, start_mfa(mfa)}]
+  defp child_entry({:pid, pid}), do: [pid: child_pid(pid)]
+
+  defp child_entry({:nb_children, number}) when is_integer(number),
+    do: [nb_children: number]
+
+  defp child_entry({:shutdown, time}) when is_integer(time), do: [shutdown: time]
+
+  defp child_entry({key, value})
+       when key in [:id, :mod, :nb_children, :restart_type, :significant, :shutdown, :child_type],
+       do: [{key, atom_only(value)}]
+
+  defp child_entry(_other), do: []
+
+  defp child_pid(pid) when is_pid(pid) or pid == :undefined, do: pid
+  defp child_pid({:restarting, pid}) when is_pid(pid), do: {:restarting, pid}
+  defp child_pid(_other), do: :redacted
+
+  # A dynamic supervisor can give :undefined, or an improper list that ends with :undefined.
+  defp start_mfa({m, f, args}) when is_atom(m) and is_atom(f) do
+    {m, f, if(proper_list?(args), do: length(args), else: :undefined)}
+  end
+
+  defp start_mfa(_other), do: :redacted
+
+  defp atom_only(value) when is_atom(value), do: value
+  defp atom_only(_value), do: :redacted
+
+  # --- proc_lib crash reports -----------------------------------------------
 
   defp process_info(info) do
     Enum.map(info, fn
