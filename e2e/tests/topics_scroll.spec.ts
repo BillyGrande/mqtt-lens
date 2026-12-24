@@ -3,7 +3,7 @@
 // broker and each resync from the Dispatcher. The test never changes the DOM.
 // test/mqtt_lens_web/live/topics_live_scroll_test.exs has the contract of the events and of
 // the selectors of the hold.
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Cookie, type Page } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -84,13 +84,26 @@ function password(username: string): string {
 
 let stack: ReturnType<typeof startStack>;
 let problems: string[];
+// The cookies of the one login of this file.
+let cookies: Cookie[];
 
-test.beforeAll(async () => {
+test.beforeAll(async ({ browser }) => {
   stack = startStack();
   await stack.next();
   // The topics are there before a page opens, so the closed tree keeps its height.
   await stack.fill(20);
   await stack.detail(1);
+
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(home);
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.locator("#username").fill("dev-user");
+  await page.locator("#password").fill(password("dev-user"));
+  await page.locator("#kc-login").click();
+  await page.waitForURL(home);
+  cookies = await context.cookies();
+  await context.close();
 });
 
 test.afterAll(async () => stack.stop());
@@ -105,12 +118,8 @@ test.beforeEach(async ({ page }) => {
     if (/content security policy/i.test(message.text())) problems.push(message.text());
   });
 
+  await page.context().addCookies(cookies);
   await page.goto("/");
-  await page.getByRole("button", { name: "Log in" }).click();
-  await page.locator("#username").fill("dev-user");
-  await page.locator("#password").fill(password("dev-user"));
-  await page.locator("#kc-login").click();
-  await page.waitForURL(home);
   await expect(page.locator("[data-phx-main].phx-connected")).toBeVisible();
   await expect(page.locator("#topic-tree")).toContainText("telemetry");
 });
