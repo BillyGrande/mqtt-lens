@@ -213,7 +213,10 @@ defmodule MqttLens.DisplayPropertyTest do
       check all(
               value <-
                 tree(one_of([json_text(), integer(), boolean(), constant(nil)]), fn child ->
-                  one_of([list_of(child), map_of(json_text(), child)])
+                  # Not map_of/2: it needs different keys, and json_text() gives few different
+                  # keys at a small size (TooManyDuplicatesError, ml-ba4). Here equal keys are
+                  # permitted: Map.new/1 keeps the last value.
+                  one_of([list_of(child), map(list_of({json_text(), child}), &Map.new/1)])
                 end),
               max_runs: @runs
             ) do
