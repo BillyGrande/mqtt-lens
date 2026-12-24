@@ -39,7 +39,21 @@ defmodule MqttLens.Auth.OidcLoginTest do
   @skew_inside 30
   @skew_outside 120
 
+  # The limit of the wait for a ready worker. The wait ends at once when the
+  # worker is ready. The limit is less than the request timeout of the app
+  # (10 s), so a test still fails when a provider request hangs.
+  @wait_ms 9_000
+  @warm_up_ms 60_000
+
   # -- helpers --------------------------------------------------------------
+
+  # The first discovery loads many modules while Mix compiles the other test
+  # files, and that is slow under load (ml-k5y). See `MqttLens.Auth.OidcTest`.
+  setup_all do
+    fp = FakeProvider.start!()
+    start_supervised!({Oidc, name: __MODULE__, issuer: fp.issuer, insecure_http_issuer: true})
+    :ok = wait_until(fn -> Oidc.ready?(__MODULE__) end, @warm_up_ms)
+  end
 
   setup %{test: test} do
     %{name: test}
@@ -117,7 +131,7 @@ defmodule MqttLens.Auth.OidcLoginTest do
 
   defp now, do: System.system_time(:second)
 
-  defp wait_until(fun, timeout \\ 5_000) do
+  defp wait_until(fun, timeout \\ @wait_ms) do
     deadline = System.monotonic_time(:millisecond) + timeout
     do_wait_until(fun, deadline)
   end
