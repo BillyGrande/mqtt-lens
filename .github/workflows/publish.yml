@@ -59,6 +59,26 @@ jobs:
           fi
           echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
+      # Only X.Y.Z is compared: a pre-release has the version of its release in mix.exs.
+      # Two version lines do not agree with the pattern, so they stop the step too.
+      - name: Check that mix.exs has the version of the tag
+        shell: bash
+        run: |
+          export LC_ALL=C
+          tag="${GITHUB_REF_NAME#v}"
+          tag="${tag%%-*}"
+          lines="$(grep -E '^[[:space:]]*version:' mix.exs || true)"
+          pattern='^[[:space:]]*version:[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)",[[:space:]]*$'
+          if ! [[ "$lines" =~ $pattern ]]; then
+            echo 'publish: mix.exs must have one line version: "X.Y.Z",' >&2
+            exit 1
+          fi
+          version="${BASH_REMATCH[1]}"
+          if [[ "$version" != "$tag" ]]; then
+            echo "publish: the tag has the version $tag, but mix.exs has $version" >&2
+            exit 1
+          fi
+
       # The actions start images in this job, and this job can sign. Each image has a digest.
       # To update one, read the digest of the new index in the registry, and change the test too.
       # No cache: the QEMU image must not come from the Actions cache.
