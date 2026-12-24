@@ -14,6 +14,12 @@ defmodule MqttLensWeb.AuthController do
       gives the generic 403 page and no session. With
       `groups_source = "userinfo"` the groups come from the userinfo
       response; a failure of that step also gives the 403 page.
+      A new login ends the earlier session of the same browser: after the
+      provider answer proves the identity (role, no role or a failed userinfo
+      step), `callback/2` deletes the session of the token in the session
+      cookie, before it makes a new one. The 403 and 503 ("no free session")
+      responses also drop the cookie. A callback that fails before that point
+      changes no session.
     * `logout/2` deletes the session (this closes its sockets) and drops the
       cookie. Then it does RP-initiated logout (`logout = "auto"` and a known
       `end_session_endpoint`), else local logout. With no valid session it
@@ -71,12 +77,19 @@ defmodule MqttLensWeb.AuthController do
     with {:ok, flow} <- take_flow(conn),
          :ok <- check_state(params["state"], flow),
          {:ok, result} <- Oidc.exchange_code(Oidc, params["code"], flow, config) do
-      log_in(conn, result, config)
+      conn |> end_earlier_session() |> log_in(result, config)
     else
-      {:error, :no_flow} -> send_status(conn, 400)
-      {:error, :not_ready} -> send_status(conn, 503)
-      {:error, {:userinfo, reason}} -> conn |> login_failed(reason) |> forbidden()
-      {:error, reason} -> conn |> login_failed(reason) |> send_status(400)
+      {:error, :no_flow} ->
+        send_status(conn, 400)
+
+      {:error, :not_ready} ->
+        send_status(conn, 503)
+
+      {:error, {:userinfo, reason}} ->
+        conn |> end_earlier_session() |> login_failed(reason) |> forbidden()
+
+      {:error, reason} ->
+        conn |> login_failed(reason) |> send_status(400)
     end
   end
 
@@ -140,6 +153,12 @@ defmodule MqttLensWeb.AuthController do
 
   defp check_state(_state, _flow), do: {:error, :bad_state}
 
+  # The token can be absent, unknown or expired: each result is accepted.
+  defp end_earlier_session(conn) do
+    _ = Sessions.delete(get_session(conn, @token_key))
+    conn
+  end
+
   defp log_in(conn, %{claims: claims, id_token: id_token} = result, config) do
     roles_config = Application.get_env(:mqtt_lens, :roles, [])
     sub = claims["sub"]
@@ -182,7 +201,10 @@ defmodule MqttLensWeb.AuthController do
         |> redirect(to: ~p"/")
 
       {:error, _reason} ->
-        conn |> login_failed(:sessions_full) |> send_status(503)
+        conn
+        |> MqttLensWeb.Auth.log_out()
+        |> login_failed(:sessions_full)
+        |> send_status(503)
     end
   end
 
@@ -201,6 +223,7 @@ defmodule MqttLensWeb.AuthController do
 
   defp forbidden(conn) do
     conn
+    |> MqttLensWeb.Auth.log_out()
     |> put_status(403)
     |> put_view(html: MqttLensWeb.AuthHTML)
     |> render(:forbidden)
