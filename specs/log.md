@@ -1,5 +1,9 @@
 # Log
 
+## 2026-12-26
+
+- As-built update after PR #166 to #177 (ml-40j.19; code and spec agreement). Code did not change. [Web security](/features/web-security.md): wider display escape set (ml-mzu), `/auth/*` bucket per IPv4 address or IPv6 /64 (ml-bf6); [routes](/features/routes.md), [overview](/architecture/overview.md) and [threat model](/architecture/threat-model.md) agree. [Authorization](/features/authorization.md): rules for role names and groups (ml-wwz); no input of `compile/2` raises. [Deployment](/architecture/deployment.md) and [broker ingest](/features/broker-ingest.md): one error for all config loaders, file type and 1 MiB limit (ml-mna.10); a bad CA file is a connect error (ml-mna.10.1, open). [OIDC login](/features/oidc-login.md): the callback checks the provider first (ml-s9y). [Supervision tree](/architecture/supervision-tree.md): store reads during a write, `push/2`, crash reason rule (ml-226), fixed exit reasons of the auth clients (ml-afc.5.7); this closes the residual risk of the caller exit reason that the entry about PR #88 names. [Observability](/architecture/observability.md): supervisor reports (ml-irg). [Resource safety](/architecture/resource-safety.md): mailbox check also at `:resync` (ml-y05.35.2.3). [Supply chain](/architecture/supply-chain.md): pinned Hex and Rebar3 (ml-y05.35.4.9). [Code layout](/architecture/code-layout.md): new modules. `status` did not change.
+
 ## 2026-12-24
 
 - As-built update after PR #164 (ml-40j.18; code and spec agreement). Code did not change. [OIDC login](/features/oidc-login.md): which JWKS documents the provider worker accepts. [Tests](/architecture/testing.md): the JWKS document tests. [Supervision tree](/architecture/supervision-tree.md): the partly-refused row of the broker status table (PR #155).

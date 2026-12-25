@@ -6,9 +6,9 @@ status: draft
 tags: [web-security, csp, xss]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T08:38:59Z
+  at: 2026-12-26T12:00:00Z
 x-mqttlens-source: docs/DESIGN.md §6
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1, ml-afc.12.2, ml-dek, ml-dek.1, ml-dek.6, ml-afc.11, ml-sma, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-40j.11, ml-40j.16, ml-y05.35.1.5, ml-40j.17]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1, ml-afc.12.2, ml-dek, ml-dek.1, ml-dek.6, ml-afc.11, ml-sma, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-40j.11, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-mzu, ml-bf6, ml-40j.19]
 ---
 
 # Web security
@@ -68,14 +68,20 @@ Topic names and payloads come from A3. They are hostile input.
   `Jason.encode!(value, pretty: true)`, then render as escaped text in `<pre>`.
 - No auto-links, no Markdown, no images from payloads.
 - Binary payloads (not valid UTF-8) show as hex only.
-- Control characters (C0, C1) and bidi or invisible characters (U+200B–U+200F,
-  U+202A–U+202E, U+2066–U+2069, U+FEFF) are shown as visible escapes like `⟨U+202E⟩`
-  by `MqttLens.Display.sanitize/1`, before HEEx escaping.
+- Control characters (C0, DEL, C1) and bidi or invisible characters are shown as visible
+  escapes like `⟨U+202E⟩` by `MqttLens.Display.sanitize`, before HEEx escaping. The set is in
+  "Escape rule and cut rule".
 - Display limit 64 KiB per payload. Bigger payloads are cut, with the original size shown.
 
 ### Escape rule and cut rule (owner decision 2026-12-12, D1, ml-dek.1)
 
-The escape is `⟨U+XXXX⟩`: the code point in 4 or more upper-case hex digits. The escape set
+The escape is `⟨U+XXXX⟩`: the code point in 4 or more upper-case hex digits. A byte that is
+not part of a UTF-8 code point shows as `⟨0xXX⟩`. The invisible set is each code point with the
+Unicode property Default_Ignorable_Code_Point (Unicode 18.0.0; ml-mzu, it extends D1): U+00AD,
+U+034F, U+061C, U+115F–U+1160, U+17B4–U+17B5, U+180B–U+180F, U+200B–U+200F, U+202A–U+202E,
+U+2060–U+206F, U+3164, U+FE00–U+FE0F, U+FEFF, U+FFA0, U+FFF0–U+FFF8, U+1BCA0–U+1BCA3,
+U+1D173–U+1D17A, U+E0000–U+E0FFF. The list also has code points with no character yet. The
+escape set
 is different for topic names and for payload views:
 
 | Character | Topic names | Payload views (text and JSON) |
@@ -84,7 +90,8 @@ is different for topic names and for payload views:
 | All other C0 (U+0000–U+001F), also CR (U+000D) | Escape | Escape |
 | DEL (U+007F) | Escape | Escape |
 | C1 (U+0080–U+009F) | Escape | Escape |
-| U+200B–U+200F, U+202A–U+202E, U+2066–U+2069, U+FEFF | Escape | Escape |
+| Variation selectors U+FE00–U+FE0F | Escape | Keep as is |
+| All other code points of the invisible set | Escape | Escape |
 | All other characters | Keep as is | Keep as is |
 
 - Reason for LF and TAB in payload views: the JSON view is pretty-printed, and text payloads
@@ -95,6 +102,10 @@ is different for topic names and for payload views:
   in the detail. A line break or a tab in a topic name can make two topics look the same.
 - CR is escaped in payload views too. CR can move the text position in some views and hide
   text.
+- Reason for the variation selectors in payload views: they are part of usual emoji text. In
+  a topic name they show as an escape, so an emoji with U+FE0F shows `⟨U+FE0F⟩` after it.
+- All views of the topics page use this rule. Only the display changes: the filter and the
+  topic that the server uses do not change.
 - The hex view shows only the characters `0`–`9`, `a`–`f`, space and LF. It needs no escape.
 
 The 64 KiB display cut:
@@ -154,7 +165,7 @@ that is not on our origin.
 
 | Limit | Value |
 |---|---|
-| `/auth/*` per client IP | 10 per minute, burst 5 |
+| `/auth/*` per client (IPv4 address, or IPv6 /64 network) | 10 per minute, burst 5 |
 | LiveView events per socket | 20 per second (excess events ignored, then disconnect after 10 s of excess) |
 | Waiting messages of one LiveView at an event | 100 (above it, the LiveView stops and the event does not run) |
 | LiveView sockets per session | 4 |
@@ -188,12 +199,14 @@ The `/auth/*` rate limit is part of M4 (owner decision 2026-12-09, D9, task ml-a
 ### As built (ml-afc.11, PR #115: the `/auth/*` limit)
 
 - The limit is the first router pipeline of all `/auth/*` routes, also
-  `GET /auth/logged-out` and `DELETE /auth/logout`. All routes use one bucket for each client
-  IP. A refused request reads no session and changes no state.
+  `GET /auth/logged-out` and `DELETE /auth/logout`. All routes use one bucket for each
+  client. A client is (ml-bf6) the full address for IPv4, also for an IPv4-mapped IPv6 address,
+  and the /64 network for IPv6, compared by the address bits. Client IP selection does not
+  change. A refused request reads no session and changes no state.
 - `MqttLens.RateLimit` uses `hammer` 7.6.1 (ETS, token bucket). Each request is
-  `hit({:auth, ip}, 1, 30, 6)`: 10 per minute, burst 5. An idle bucket goes after 5 min.
+  `hit({:auth, client}, 1, 30, 6)`: 10 per minute, burst 5. An idle bucket goes after 5 min.
 - A refused request gets 429 with the text `Too many requests.`, the security headers and no
-  cookie. The app logs `rate_limited` with the client IP for each refused request.
+  cookie. The app logs `rate_limited` with the full client IP for each refused request.
 - When `MqttLens.RateLimit` does not run, `/auth/*` gives an error (fail closed).
 
 ### LiveView limits: what the user sees (owner decision 2026-12-12, D3, ml-dek.6)
