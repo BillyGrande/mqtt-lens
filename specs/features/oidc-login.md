@@ -6,9 +6,9 @@ status: draft
 tags: [auth, oidc, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T09:54:56Z
+  at: 2026-12-26T12:00:00Z
 x-mqttlens-source: docs/DESIGN.md §4.1-4.2
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2, ml-afc.12, ml-afc.1, ml-afc.4, ml-afc.7, ml-afc.8, ml-afc.9, ml-afc.10, ml-y05.35.1.3, ml-y05.35.1.6, ml-40j.17, ml-40j.18]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2, ml-afc.12, ml-afc.1, ml-afc.4, ml-afc.7, ml-afc.8, ml-afc.9, ml-afc.10, ml-y05.35.1.3, ml-y05.35.1.6, ml-40j.17, ml-40j.18, ml-s9y, ml-40j.19]
 ---
 
 # OIDC login
@@ -106,8 +106,9 @@ Owner decision 2026-12-09 (D3, ml-afc.12, closes concern 3).
   stop the app. The provider worker tries again with backoff. Until a discovery document
   passes all checks:
   - `/readyz` returns 503.
-  - `GET /auth/login` and `GET /auth/callback` return 503. The app makes no flow state and
-    sends no request to the provider endpoints.
+  - `GET /auth/login` returns 503. `GET /auth/callback` returns 503 to a request with a flow
+    cookie, and 400 to a request with none. The app makes no flow state and sends no request
+    to the provider endpoints.
 - Reason: a short provider outage and the image test (issuer `https://idp.test`, no network)
   must not give a crash loop.
 
@@ -349,20 +350,20 @@ sections below).
 | Case | Status | Log event |
 |---|---|---|
 | Login: the provider is not ready, or `Auth.Flows` is full | 503 | none |
+| Callback: a flow cookie (any value) and the provider is not ready. This check is first | 503 | none |
 | Callback: no flow cookie, or the flow is unknown, expired or used | 400 | none |
 | Callback: no `state` or a wrong `state`, or no `code` | 400 | `login_failed` |
 | Callback: error of the token endpoint (also a token response with no ID token) | 400 | `login_failed` |
 | Callback: the ID token is refused (signature, `alg`, `iss`, `aud`, `azp`, `exp`, `iat`, `nonce`) | 400 | `login_failed` |
-| Callback: the provider is not ready (after the flow and `state` checks) | 503 | none |
 | Callback: the userinfo step fails (`groups_source = "userinfo"`) | 403 page | `login_failed` |
 | Callback: no role | 403 page | `login_denied` |
 | Callback: `Auth.Sessions` is full | 503 | `login_failed` |
 
 - A 400 or 503 response has a `text/plain` body with only the reason phrase.
-- Each callback response deletes the `__Host-mlens-flow` cookie. A flow is used up also when a
-  later check fails.
-- "Discovery at startup" says that `/auth/callback` returns 503 when the provider is not ready.
-  As built, the flow and `state` checks come first, so a request that fails them gets 400.
+- Each callback response deletes the `__Host-mlens-flow` cookie, but not the 503 of the first
+  check (ml-s9y): the flow is then not used and the cookie stays, so that a reload can work. A
+  flow that the app takes is used up also when a later check fails. A provider that stops after
+  the first check gives 503 too.
 - The `login_failed` reason is an atom. It has no token, code or claim value.
 - `oidcc` gets only the algorithms that are in the discovery document and in {RS256, PS256,
   ES256}. The app always sends the PKCE verifier. It checks `alg`, `iss`, `aud`, `azp`, `exp`,

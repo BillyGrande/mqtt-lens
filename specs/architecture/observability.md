@@ -6,9 +6,9 @@ status: draft
 tags: [logging, metrics, audit]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T08:38:59Z
+  at: 2026-12-26T12:00:00Z
 x-mqttlens-source: docs/DESIGN.md §9
-x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6, ml-rs6, ml-e68, ml-y05.35.3.2, ml-40j.12, ml-40j.16, ml-y05.35.1.5, ml-40j.17]
+x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6, ml-rs6, ml-e68, ml-y05.35.3.2, ml-40j.12, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-irg, ml-afc.5.7, ml-40j.19]
 ---
 
 # Logging, audit and metrics
@@ -99,7 +99,9 @@ once. The drops after the last line show with a later drop of the same reason.
   `nonce` or PKCE verifier ([supervision tree](/architecture/supervision-tree.md),
   "Crash reports"). The flow secrets are in the `Flows.put/1` call message, and
   `format_status/1` reduces it to `{:put, :redacted}` in the crash report of `Flows`.
-  `MqttLens.LogFilter` also reduces the stack-frame arguments of a crash. Their catch-all
+  `MqttLens.LogFilter` also reduces the stack-frame arguments of a crash. When a call to
+  `Auth.Flows` or `Auth.Sessions` fails, the exit reason of the caller is a fixed atom with no
+  argument of the call (ml-afc.5.7). Their catch-all
   `handle_call`, `handle_cast` and
   `handle_info` do not log the message or the state, and the processes keep running.
 - `handle_sasl_reports` stays `false`, so supervisor reports and `proc_lib` crash reports are
@@ -114,6 +116,13 @@ once. The drops after the last line show with a later drop of the same reason.
     only if it is an atom; an exception becomes its module name; any other reason becomes
     `:redacted`. The last message, the state, the queue and the process dictionary are removed.
     The module names in the frames stay, so the crash stays visible.
+  - A supervisor report keeps only known entries (ml-irg): the supervisor, the error context,
+    the reason and the child (`offender` or `started`). In the child, the number of arguments
+    replaces the start arguments (`:undefined` if it is not known), and the id stays only if it
+    is an atom. The module, the function, the pid and the restart data stay. The name of the
+    supervisor keeps only atoms and pids. An unknown value becomes `:redacted`, and an unknown
+    key is removed. This also applies when `handle_sasl_reports` is `true`. A `name` in a
+    terminate report stays only if it is an atom or a pid.
   - The location of a stack frame has an allow-list (ml-rs6, PR #127): a printable `:file`, an
     integer `:line` and `error_info` with only its `module` atom. All other keys are removed,
     also the `cause` of a failed binary construction, which holds the bad value. A frame of an

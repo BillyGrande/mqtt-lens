@@ -6,9 +6,9 @@ status: draft
 tags: [deployment, kubernetes, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T21:20:00Z
+  at: 2026-12-26T12:00:00Z
 x-mqttlens-source: docs/DESIGN.md §8
-x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12, ml-muf, ml-afc.11, ml-40j.3, ml-40j.2, ml-627.2, ml-627.3, ml-40j.7, ml-4by, ml-40j.8, ml-40j.9, ml-40j.10, ml-40j.11]
+x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12, ml-muf, ml-afc.11, ml-40j.3, ml-40j.2, ml-627.2, ml-627.3, ml-40j.7, ml-4by, ml-40j.8, ml-40j.9, ml-40j.10, ml-40j.11, ml-wwz, ml-bf6, ml-40j.19]
 ---
 
 # Kubernetes
@@ -61,10 +61,10 @@ proxy that obeys all rules in this section. Traefik is only the reference deploy
 | P1 | The proxy terminates TLS for the public host. The proxy sends plain HTTP to port 4000 of the pod, on the cluster network only. | The app has no TLS listener. The browser sees only `https://` and `wss://`. |
 | P2 | The proxy forwards a WebSocket upgrade on `/live/websocket`. It keeps the `Upgrade` and `Connection` request headers, and it forwards the upgrade to port 4000 with HTTP/1.1. | LiveView needs the WebSocket. Long-poll is off ([web security](/features/web-security.md), "Request limits"), so a proxy that drops the upgrade gives no live updates. |
 | P3 | The proxy keeps the `Origin` request header unchanged. It does not remove, add or rewrite it. | `check_origin` compares `Origin` with the exact `https://` origin (T9, [web security](/features/web-security.md)). |
-| P4 | The proxy appends the address of its TCP peer at the right end of `X-Forwarded-For`. The proxy pod addresses are in `trusted_proxies`, and no other address is. | The app reads `X-Forwarded-For` only from a peer in `trusted_proxies`. The full client IP rule is in [web security](/features/web-security.md), "Request limits". A wrong value gives a wrong client IP for the per-IP limit (T2). |
+| P4 | The proxy appends the address of its TCP peer at the right end of `X-Forwarded-For`. The proxy pod addresses are in `trusted_proxies`, and no other address is. | The app reads `X-Forwarded-For` only from a peer in `trusted_proxies`. The full client IP rule is in [web security](/features/web-security.md), "Request limits". A wrong value gives a wrong client IP for the per-client limit (T2). |
 | P5 | The idle timeout and the read timeout of the proxy for `/live/websocket` are 90 s or more. The proxy does not buffer WebSocket frames. | The Phoenix client sends a heartbeat each 30 s. The server closes a socket with no heartbeat after 60 s. A proxy limit below 60 s closes healthy sockets. 90 s gives a margin of one heartbeat. |
 | P6 | The public route has no path to port 9090. `/healthz`, `/readyz` and `/metrics` are not in the public route. | These paths are on `OpsEndpoint`, port 9090 only ([routes](/features/routes.md)). The NetworkPolicy also blocks port 9090 from the proxy. |
-| P7 | Recommended, not required: a rate limit in the proxy in front of `/auth/*`. | An extra layer. The app limit per client IP is the control (T2, [no IP allow-list](/decisions/0005-no-ip-allow-list.md)). |
+| P7 | Recommended, not required: a rate limit in the proxy in front of `/auth/*`. | An extra layer. The app limit per client is the control (T2, [no IP allow-list](/decisions/0005-no-ip-allow-list.md)). |
 
 The security review ([MVP plan](/architecture/mvp-plan.md) step 7) checks P1 to P6 on the
 deployment before the first public route exists. With the owner exception of 2026-12-23, the
@@ -97,12 +97,21 @@ public route of the first deployment exists before this check.
 - As built (ml-mna.2): `config/runtime.exs` (prod only) reads the settings, then calls
   `MqttLens.Config.load!/2`, `MqttLens.Config.Broker.load!/2` and `MqttLens.Config.Limits.load!/1`.
   The results go to the app env keys `:roles`, `:oidc_origin`, `:broker` and `:limits`. The
-  `[broker]` table is required, and there is no prod default or skip for it. The modules raise
-  `MqttLens.Config.Error` one after the other, so a start with two faulty parts shows only
-  the first error (ml-mna.2.5). The `:broker` value holds the password as a 0-arity function;
-  the release reboot concern is open (ml-mna.2.1). A FIFO as secret file is not rejected
-  (ml-mna.2.6). The fixture `test/support/image/mqtt-lens.toml` has a `[broker]` table with
+  `[broker]` table is required, and there is no prod default or skip for it. The `:broker` value holds the password as a 0-arity function;
+  the release reboot concern is open (ml-mna.2.1). The fixture `test/support/image/mqtt-lens.toml` has a `[broker]` table with
   `anonymous` not set, and `test/support/image/secrets/mqtt_password` has an example value.
+- As built (ml-mna.10): `config/runtime.exs` calls `MqttLens.Config.Startup.load!/2`. It runs
+  the four loaders (`Config`, `Config.Oidc`, `Config.Broker`, `Config.Limits`) and raises one
+  `MqttLens.Config.Error` with all their errors, each one time.
+- As built (ml-mna.10): the settings file, the secret files and `oidc.client_secret_file` must
+  be a regular file, or a symlink to one, of at most 1 MiB. Another file stops startup. The CA
+  file `broker.ca_file` has the same limit, but the app reads it only at connect time: a bad
+  CA file is a connect error (`tls_error`), not a startup error (open, ml-mna.10.1).
+- Settings file syntax (ml-wwz): a `#` outside a string after a value starts a comment to the
+  end of the line, as in TOML. Thus `deny = ["secret/"]#"]` gives the one filter `secret/`.
+  A key `roles` before the first `[[roles]]` header, also with an empty list, is refused.
+- Role names and groups ([authorization](/features/authorization.md)): a name with U+200C or
+  U+200D (some scripts and emoji use them) stops the start.
 - The `http://` issuer rule has one exception: `insecure_http_issuer = true` **and** an
   `http://` issuer. This exception is for test and development only. Never use it in
   production. A production config never sets the key. With an `https://` issuer, the key does

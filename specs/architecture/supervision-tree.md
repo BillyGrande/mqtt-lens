@@ -6,9 +6,9 @@ status: draft
 tags: [architecture, otp]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T09:54:56Z
+  at: 2026-12-26T12:00:00Z
 x-mqttlens-source: docs/DESIGN.md §3
-x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1, ml-mna.6, ml-mna.1.12, ml-dek, ml-dek.5, ml-afc.11, ml-dek.6, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-y05.35.3.3, ml-e68, ml-40j.16, ml-40j.18]
+x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1, ml-mna.6, ml-mna.1.12, ml-dek, ml-dek.5, ml-afc.11, ml-dek.6, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-y05.35.3.3, ml-e68, ml-40j.16, ml-40j.18, ml-226, ml-afc.5.7, ml-40j.19]
 ---
 
 # Supervision tree
@@ -76,6 +76,11 @@ start options, so tests can use small limits.
 - `seq` comes from `System.unique_integer([:positive, :monotonic])`. Thus it is a positive
   integer that grows with each stored message and stays unique in the running node, also over
   a `Store` restart.
+- A read can run between the table writes of a `put/1`. `put/1` inserts the new entry and then
+  drops the oldest one, so `last/1` is not `nil` for a known topic. The table can hold one
+  entry more than `history_per_topic` for a short time. `history/1` reads at most
+  `history_per_topic` entries (the meta row `history_per_topic`). `last/1` is one table call
+  (ml-226).
 - `put/1` copies the topic and the payload with `:binary.copy/1`, cuts the payload to
   `max_payload_bytes`, writes the entry, applies `history_per_topic` and the byte budget.
   It finds the topics to evict with the two eviction indexes (`:ordered_set` keyed by
@@ -115,6 +120,8 @@ start options, so tests can use small limits.
 ## Dispatcher
 
 - `MqttLens.Dispatcher` is a GenServer. `Dispatcher.push(topic, seq)` is a `GenServer.cast`.
+  It raises `ArgumentError` in the caller if `seq` is not a positive integer. The `:name`
+  option of `start_link/1` accepts only `MqttLens.Dispatcher`.
 - `push/2` copies the topic with `:binary.copy/1` in the caller process, before the cast. This
   is the one rule for the topic in a batch: the caller can give any binary (for example the
   sub-binary from emqtt), and the cast message, the `Dispatcher` state and each broadcast batch
@@ -196,9 +203,14 @@ processes they can contain topics, payloads and the broker password. Thus:
   - `message`: the last message in a reduced form with no topic and no payload, for example
     `{:put, %{topic_bytes: 12, payload_bytes: 2048}}` or `{:publish, %{topic_bytes: 12,
     payload_bytes: 2048}}`. A message of an unknown shape becomes `:redacted`.
-  - `reason`: the exception module or the exit atom. Other reason terms become `:redacted`.
-    `format_status/1` does not see the stack trace and cannot change it (see "As built:
-    catch-all `handle_call`" below).
+  - `reason` (`MqttLens.CrashReason` for `Broker`, `Store` and `Dispatcher`, ml-226): an atom
+    stays. In a `{class, list}` reason the class stays if it is an atom, and an exception
+    becomes its module; another class becomes `:redacted`. A list item stays only if it is
+    `{module, function, arity, location}` with only `:file` (a charlist) and `:line` (an
+    integer) in the location; an argument list becomes its arity. Each other item, and a list
+    tail that is not a list, becomes `:redacted`. Another reason term becomes `:redacted`.
+    `format_status/1` does not see the stack trace that OTP adds and cannot change it (see "As
+    built (ml-mna.3, PR #71)" below).
   - `log` (the `:sys` debug log): `[]`.
   - `format_status/1` works for each state shape (also a state that is not the normal struct)
     and never raises.
@@ -222,6 +234,12 @@ processes they can contain topics, payloads and the broker password. Thus:
   `:logger_translator`. It also covers the crash lines of a `Task`, of a plain process and of an
   HTTP request (ml-e68, PR #146; the rules are in
   [observability](/architecture/observability.md)).
+- The client functions of `Auth.Sessions` and `Auth.Flows` call through
+  `MqttLens.Auth.SafeCall` (ml-afc.5.7). A failed call still exits the caller, but the exit
+  reason is one atom of a closed list, with no argument of the call, also with no `LogFilter`:
+  `:auth_flows_timeout`, `:auth_flows_noproc`, `:auth_flows_down`, `:auth_sessions_timeout`,
+  `:auth_sessions_noproc` or `:auth_sessions_down`. A stop reason of the server is `down`. The
+  reason is an atom because `MqttLens.LogFilter` keeps only an atom reason in a crash line.
 - `Auth.Sessions` and `Auth.Flows` follow the same rules (review finding on PR #88, ml-afc.5.1;
   freeze rule reason 3). A raw session token, an `id_token`, a `live_socket_id`, a flow
   `state`, a `nonce` or a PKCE verifier is a usable credential. It must not be in the

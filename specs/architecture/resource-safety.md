@@ -6,9 +6,9 @@ status: draft
 tags: [resource-safety, beam, dos]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T02:45:00Z
+  at: 2026-12-26T12:00:00Z
 x-mqttlens-source: docs/DESIGN.md §7.3-7.5
-x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10, ml-dek.5, ml-dek.4, ml-40j.9, ml-4by, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-40j.16]
+x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10, ml-dek.5, ml-dek.4, ml-40j.9, ml-4by, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-40j.16, ml-y05.35.2.3, ml-40j.19]
 ---
 
 # Store limits (T6)
@@ -182,27 +182,6 @@ The `[limits]` table of `mqtt-lens.toml` is optional. Each key is optional and h
 of the table above. An unknown key, a non-integer value or a value out of range stops startup
 (fail closed). `MqttLens.Config.Limits` validates it.
 
-**As built (ml-mna.2, PR #63).** `MqttLens.Config.Limits` (`lib/mqtt_lens/config/limits.ex`)
-validates the table and runs both startup checks.
-
-- `load!(settings)` takes the parsed settings (string keys). A missing `[limits]` table gives
-  the defaults. A `[limits]` value that is not a table stops startup.
-- It returns a map with the 8 keys as atoms and the derived `max_packet_bytes`. Prod
-  `config/runtime.exs` puts it in the app env key `:limits`.
-- Only an integer in the range of the table is valid. A float, a string or a boolean stops
-  startup. An unknown key is reported as a string, with no atom.
-- All errors of the range and key rules are in one `MqttLens.Config.Error` message. The two
-  startup checks run only when all values are valid. Their message names the keys and the two
-  numbers, and says what to raise or lower.
-- `overhead_bytes/0` (640, owner decision 2026-12-09; ml-mna.12 changes the code from 384)
-  and `packet_margin_bytes/0` (1 024) are public functions of the
-  module. The `Store` does not call `Config.Limits.overhead_bytes/0`. It has its own
-  `@overhead_bytes` and a public `MqttLens.Store.overhead_bytes/0`. A test of ml-mna.6 checks
-  that the two values are equal.
-- Known gap: `load!/1` has no clause for a `settings` argument that is not a map; it raises
-  `FunctionClauseError`, not `Config.Error` (ml-mna.2.4, ml-mna.10). In prod the caller always
-  gives a map.
-
 | Key | Default | Allowed range |
 |---|---|---|
 | `max_topics` | 50 000 | 1 to 1 000 000 |
@@ -218,6 +197,25 @@ validates the table and runs both startup checks.
 "Ingest checks"). The MQTT client delivers QoS 0 messages with no flow control, so without
 this limit a fast publisher can make the `Broker` mailbox grow with no limit (T6). The default
 is 1 000 (not 10 000), because of startup check 2.
+
+**As built (ml-mna.2, PR #63).** `MqttLens.Config.Limits` (`lib/mqtt_lens/config/limits.ex`)
+validates the table and runs both startup checks.
+
+- `load!(settings)` takes the parsed settings (string keys). A missing `[limits]` table gives
+  the defaults. A `[limits]` value that is not a table stops startup.
+- It returns a map with the 8 keys as atoms and the derived `max_packet_bytes`. Prod
+  `config/runtime.exs` puts it in the app env key `:limits`.
+- Only an integer in the range of the table is valid. A float, a string or a boolean stops
+  startup. An unknown key is reported as a string, with no atom.
+- All errors of the range and key rules are in one `MqttLens.Config.Error` message. The two
+  startup checks run only when all values are valid. Their message names the keys, their values
+  and the limit, and says what to raise or lower.
+- `overhead_bytes/0` (640, owner decision 2026-12-09; ml-mna.12 changes the code from 384)
+  and `packet_margin_bytes/0` (1 024) are public functions of the
+  module. The `Store` does not call `Config.Limits.overhead_bytes/0`. It has its own
+  `@overhead_bytes` and a public `MqttLens.Store.overhead_bytes/0`. A test of ml-mna.6 checks
+  that the two values are equal.
+- A `settings` argument that is not a map gives `Config.Error` (ml-mna.10).
 
 ## Telemetry events
 
@@ -259,8 +257,9 @@ log event and the metrics are built (ml-y05.35.3.2, PR #145;
   process nor the browser keeps all messages.
 - As built (ml-dek.4, PR #119): `TopicsLive` sets the heap limit (64 MiB, in words) only on a
   connected mount under the socket limit. The static render runs in the HTTP request process
-  and has no limit; it takes its tree from the shared cache. The mailbox check is `Dispatcher.overloaded?/0` at each batch, then
-  `Dispatcher.drain/0` and a resync. A paused page drops each batch and does not do the check.
+  and has no limit; it takes its tree from the shared cache. The mailbox check is `Dispatcher.overloaded?/0` at each batch and
+  at each `:resync` (ml-y05.35.2.3), then `Dispatcher.drain/0` and one resync. A paused page
+  drops each batch and `:resync` and does not do the check.
 - As built (ml-40j.9, PR #137): the public endpoint accepts at most 800 connections and a
   WebSocket message in fragments of at most 65 536 bytes. The numbers and the memory reason are
   in [web security](/features/web-security.md), "Request limits".

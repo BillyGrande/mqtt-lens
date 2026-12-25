@@ -6,9 +6,9 @@ status: draft
 tags: [architecture, overview]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T02:45:00Z
+  at: 2026-12-26T12:00:00Z
 x-mqttlens-source: docs/DESIGN.md §1, §3
-x-mqttlens-beads: [ml-6rc.1, ml-gc6, ml-afc.12, ml-hp6, ml-muf, ml-afc.4, ml-afc.11, ml-627.2, ml-40j.10, ml-y05.35.3.1, ml-y05.35.3.2, ml-40j.16]
+x-mqttlens-beads: [ml-6rc.1, ml-gc6, ml-afc.12, ml-hp6, ml-muf, ml-afc.4, ml-afc.11, ml-627.2, ml-40j.10, ml-y05.35.3.1, ml-y05.35.3.2, ml-40j.16, ml-bf6, ml-40j.19]
 ---
 
 # Overview
@@ -100,7 +100,7 @@ The process tree below the pod is in [supervision tree](/architecture/supervisio
 | OIDC | `oidcc` 3.9 (Erlang Ecosystem Foundation) | OpenID-certified. PKCE, nonce, claim and signature checks. No `oidcc_plug` (owner decision 2026-12-09, D4): the flow state stays in `Auth.Flows` (ETS). As built (ml-afc.4, PR #101): `oidcc` 3.9.2 only, see [OIDC login](/features/oidc-login.md), "As built (ml-afc.4, PR #101: D3 and D4)". |
 | MQTT | `emqtt` 1.16.2 (EMQ) with `BUILD_WITHOUT_QUIC=1` **and** `{:quicer, ">= 0.0.0", only: :never_env, override: true}` | S0: the env var alone is not enough — Mix still compiles `quicer` (msquic, C). With the override, `_build` contains no `.so` file. CI fails if any `.so` appears in `_build`. Other deps: `gun`, `cowlib`, `getopt`. The build applies a local patch to its source ([supply chain](/architecture/supply-chain.md), "Patch of emqtt"). |
 | JSON | Built-in `JSON` module for decoding (string keys); `Jason` (already a Phoenix dependency) for pretty print | No atoms from payloads. |
-| Rate limit | `hammer` 7.6.1 with the ETS backend | The `/auth/*` limit per client IP. The LiveView limits are in the app (`MqttLensWeb.LiveLimits`). |
+| Rate limit | `hammer` 7.6.1 with the ETS backend | The `/auth/*` limit per client (IPv4 address or IPv6 /64). The LiveView limits are in the app (`MqttLensWeb.LiveLimits`). |
 | Client IP | Own module `MqttLensWeb.ClientIp`, no dependency (as built, ml-afc.11) | Correct client IP behind the reverse proxy. The proxy is in `trusted_proxies`. `remote_ip` cannot follow the rule of [web security](/features/web-security.md), "Request limits". |
 | Logs | `logger_json` | Structured JSON logs. |
 | Metrics | Own exporter `MqttLensWeb.Telemetry.Exporter` (telemetry handlers + ETS + text format), no new dependency (as built, ml-y05.35.3.2). | Prometheus text format on the ops endpoint. `telemetry_metrics_prometheus_core` had its last release in 2024-03 and is not used. |

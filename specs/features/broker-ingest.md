@@ -6,9 +6,9 @@ status: draft
 tags: [mqtt, broker]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T08:38:59Z
+  at: 2026-12-26T12:00:00Z
 x-mqttlens-source: docs/DESIGN.md §7.1-7.2
-x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-mna.10, ml-mna.6, ml-mna.5.2, ml-y05.33, ml-40j.8, ml-40j.10, ml-40j.13, ml-y05.35.3.3, ml-40j.16, ml-y05.35.3.4, ml-40j.17]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-mna.10, ml-mna.6, ml-mna.5.2, ml-y05.33, ml-40j.8, ml-40j.10, ml-40j.13, ml-y05.35.3.3, ml-40j.16, ml-y05.35.3.4, ml-40j.17, ml-40j.19]
 ---
 
 # Broker requirements
@@ -126,7 +126,8 @@ out of range stops startup (fail closed).
   directory. See "The `mqtt_password` entry" below.
 - Default `client_id`: `mqtt-lens-` and the host name. The host name comes from the env var
   `HOSTNAME` (Kubernetes sets it to the pod name), else from `:inet.gethostname/0`. Each
-  character outside `A-Z a-z 0-9 _ -` becomes `-`. The result is cut to 64 bytes.
+  character outside `A-Z a-z 0-9 _ -` becomes `-` (a byte that is not valid UTF-8 counts as
+  one character). The result is cut to 64 bytes.
 - The broker config is validated in a module of its own (`MqttLens.Config.Broker`), not in
   `MqttLens.Config.load!/2`. `MqttLens.Config` only accepts `broker` and `limits` as known top
   keys. The existing config tests change only in their test data: the tests that run prod
@@ -146,7 +147,7 @@ out of range stops startup (fail closed).
   then `nil` too. The function is in the app env, so the release reboot concern is open
   (ml-mna.2.1).
 - The module reports all errors of the `[broker]` table in one `MqttLens.Config.Error`
-  message. Each error names the key (`broker.<key>`) or the file (`mqtt_password`). No message
+  message. Each error names the table (`broker`, `settings`), the key (`broker.<key>`) or the file (`mqtt_password`). No message
   has the content of the password file. An unknown key is reported as a string, with no atom.
 - The `[broker]` table is required: a missing table, or a table that is not a table, stops
   startup. A non-map `settings` argument also gives `Config.Error`.
@@ -165,15 +166,13 @@ out of range stops startup (fail closed).
   `MissedMetadataKeyInLoggerConfig` sits on this call; the proper fix is `:event` in the
   default formatter metadata of `config/config.exs` (ml-mna.2.2).
 
-Known gaps (not fixed in this change):
+File reads (ml-mna.10): `MqttLens.Config.Files` reads only a regular file, or a symlink to
+one, of at most 1 MiB. The type check comes before the open, so a FIFO or a device does not
+block the start. This applies to `mqtt_password` and `ca_file`.
 
-- The default `client_id` replaces each byte outside `A-Z a-z 0-9 _ -` with `-`, not each
-  character. A non-ASCII host name gives more than one `-` for one character
-  (ml-mna.2.3, ml-mna.10).
-- A FIFO or a device as `mqtt_password` is not rejected, and `load!/2` can block. No secret
-  file read has a file type or size check yet (ml-mna.2.6, ml-mna.10).
-- Prod `config/runtime.exs` reports the errors of `MqttLens.Config`, `Broker` and `Limits` one
-  module at a time, not together (ml-mna.2.5, ml-mna.10).
+The app reads `ca_file` only at connect time. A missing file, a wrong type, a size above 1 MiB
+or a file with no certificate does not stop the start: the connect fails with the reason
+`tls_error`. Open: must the start check the file (ml-mna.10.1)?
 
 ## Anonymous broker access (opt-in)
 
@@ -181,7 +180,8 @@ Some brokers allow a connection with no username and no password. The app suppor
 with an explicit opt-in: `anonymous = true` in the `[broker]` table.
 
 - Default `anonymous = false`: `username` and `mqtt_password` are required (fail closed). A
-  missing `username` or a missing, empty or whitespace-only `mqtt_password` stops startup.
+  missing `username` or a missing or invalid `mqtt_password` entry (see "The `mqtt_password`
+  entry" below) stops startup.
 - `anonymous = true`: `username` must not be in the `[broker]` table, and an entry with the
   name `mqtt_password` must not exist in the secrets directory. If one of them is set, startup
   stops with a `MqttLens.Config.Error` that names the key or the file. The error text never
@@ -195,7 +195,8 @@ with an explicit opt-in: `anonymous = true` in the `[broker]` table.
     exist.
   - `anonymous = true`: an entry that exists stops startup (also an empty file). Any
     `File.lstat/1` error other than `:enoent` also stops startup (fail closed).
-  - `anonymous = false`: the entry must be a readable regular file, or a symlink to one. A
+  - `anonymous = false`: the entry must be a readable regular file of at most 1 MiB, or a
+    symlink to one. A larger file, a FIFO, a device, a
     missing entry, a directory, a broken symlink or a file that the app cannot read stops
     startup.
 - `anonymous` with a value that is not a boolean (for example `"true"` or `1`) stops startup.
@@ -253,7 +254,9 @@ with an explicit opt-in: `anonymous = true` in the `[broker]` table.
 
 - `subscribe_roots` in the config (default `["#"]`), QoS 0.
 - `$SYS/#` only if the config asks for it: an entry `"$SYS/#"` in `subscribe_roots`. The `#`
-  root does not get `$SYS` topics (MQTT rule).
+  root does not get `$SYS` topics (MQTT rule). Do not set `"$SYS/#"` in `subscribe_roots`
+  together with `anonymous = true`: the app is then an anonymous client too, so the
+  recommended deny rule for `$SYS/#` (see "Client ID takeover") also refuses this root.
 - At startup, retained messages arrive with the subscription and fill the tree.
 - After each reconnect the app subscribes again (clean session). Retained messages arrive again.
   The store keeps its data over a reconnect.

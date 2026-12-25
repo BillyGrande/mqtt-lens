@@ -6,9 +6,9 @@ status: draft
 tags: [routes, liveview]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T08:38:59Z
+  at: 2026-12-26T12:00:00Z
 x-mqttlens-source: docs/DESIGN.md §4.4
-x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml-afc.11, ml-dek.3, ml-dek.4, ml-ljf, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.3, ml-40j.14, ml-40j.15, ml-40j.16, ml-y05.35.3.4, ml-40j.17]
+x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml-afc.11, ml-dek.3, ml-dek.4, ml-ljf, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.3, ml-40j.14, ml-40j.15, ml-40j.16, ml-y05.35.3.4, ml-40j.17, ml-bf6, ml-y05.35.2.3, ml-40j.19]
 ---
 
 # Routes and LiveViews
@@ -16,9 +16,9 @@ x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml
 | Route | Auth | Notes |
 |---|---|---|
 | `/login` (login page) | none | GET only. Static page. See "Login page". |
-| `/auth/login`, `/auth/callback` | none | Rate-limited per IP. |
-| `/auth/logout` | session | DELETE with CSRF token. Rate-limited per IP. With no valid session: 303 to `/login`. |
-| `/auth/logged-out` (local logout page) | none | GET only. Static page. Rate-limited per IP. See "Local logout page". |
+| `/auth/login`, `/auth/callback` | none | Rate-limited per client ([web security](/features/web-security.md), "Request limits"). |
+| `/auth/logout` | session | DELETE with CSRF token. Rate-limited per client. With no valid session: 303 to `/login`. |
+| `/auth/logged-out` (local logout page) | none | GET only. Static page. Rate-limited per client. See "Local logout page". |
 | `/` (LiveView `TopicsLive`) | session | Tree, topic detail (with the message count), live updates. See "TopicsLive". |
 | `/live` (LiveView socket) | session | `check_origin` on. Session from `connect_info`. |
 | `/assets/*` | none | Static, digested files only. |
@@ -106,7 +106,9 @@ Live updates (only a connected page under the socket limit):
   has all topics of the `Store`.
 - A resync (from the `Dispatcher`, from `resume`, or after a mailbox overload) makes the
   message list empty (not a held list, see "Message list and detail") and reloads the detail
-  and the tree.
+  and the tree. It makes the view of the payload again only when the entry of the selected
+  topic changed: a new message (new `seq`), or a payload that eviction removed. It always
+  reads the message count again (ml-y05.35.2.3).
 - While paused, the page takes and drops batches and `:resync`. User events still work.
 - Server messages do not touch the session, so they do not stop the idle timeout.
 

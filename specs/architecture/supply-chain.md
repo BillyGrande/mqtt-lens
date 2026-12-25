@@ -6,9 +6,9 @@ status: draft
 tags: [supply-chain, ci]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T08:38:59Z
+  at: 2026-12-26T12:00:00Z
 x-mqttlens-source: docs/DESIGN.md §10
-x-mqttlens-beads: [ml-dek, ml-dek.8, ml-40j.3, ml-40j.2, ml-40j.7, ml-40j.8, ml-40j.10, ml-y05.35.3.1, ml-40j.16, ml-40j.5, ml-40j.17]
+x-mqttlens-beads: [ml-dek, ml-dek.8, ml-40j.3, ml-40j.2, ml-40j.7, ml-40j.8, ml-40j.10, ml-y05.35.3.1, ml-40j.16, ml-40j.5, ml-40j.17, ml-y05.35.4.9, ml-40j.19]
 ---
 
 # Supply chain
@@ -127,6 +127,19 @@ When emqtt gets a new version:
    task.
 3. If it does not, make the patch again for the new source. The tests of the parser and of the
    patch script must pass.
+
+## Hex and Rebar3 of the image build (as built, ml-y05.35.4.9)
+
+- The `Dockerfile` installs Hex 2.8.0 (`mix archive.install`) and Rebar3 3.28.0
+  (`mix local.rebar`) from fixed URLs on `builds.hex.pm`, each with a SHA-512. A file with a
+  different sum stops the build.
+- The sums are the lines of `builds.hex.pm/installs/hex.csv` and `rebar.csv` for these URLs.
+- To update: set the new URL and sum, and compare the sum of the downloaded file with the CSV
+  line. Check the versions again when Elixir or OTP of the builder changes.
+- The Debian packages of the builder have no fixed version (accepted): the base images are
+  pinned by digest, and security updates must come in.
+- These rules apply to the image only. The CI workflows install Hex and Rebar with
+  `erlef/setup-beam`, with no fixed version. Open: must CI pin them too?
 
 ## Browser test dependencies (owner decision 2026-12-12, D4, ml-dek.8)
 
