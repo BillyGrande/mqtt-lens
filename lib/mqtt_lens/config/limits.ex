@@ -43,6 +43,8 @@ defmodule MqttLens.Config.Limits do
     end
   end
 
+  def load!(_settings), do: fail!(["settings must be a table"])
+
   defp build!(table) do
     known = Enum.map(@keys, fn {key, _, _, _} -> Atom.to_string(key) end)
 

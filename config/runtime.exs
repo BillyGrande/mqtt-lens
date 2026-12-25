@@ -49,18 +49,18 @@ if config_env() == :prod do
     |> MqttLens.Config.read_settings!()
 
   secrets_dir = System.get_env("MQTT_LENS_SECRETS_DIR", "/run/secrets/mqtt-lens")
-  app_config = MqttLens.Config.load!(settings, secrets_dir)
 
-  endpoint_url = [host: app_config.public_host, port: 443, scheme: "https"]
-  oidc = MqttLens.Config.Oidc.load!(settings, endpoint_url)
+  # One error reports the problems of all four loaders.
+  %{app: app_config, endpoint_url: endpoint_url, oidc: oidc, broker: broker, limits: limits} =
+    MqttLens.Config.Startup.load!(settings, secrets_dir)
 
   config :mqtt_lens, :oidc, oidc
   config :mqtt_lens, :oidc_origin, app_config.issuer_origin
   config :mqtt_lens, :oidc_insecure_http_issuer, app_config.insecure_http_issuer
   config :mqtt_lens, :roles, app_config.roles
   config :mqtt_lens, :trusted_proxies, app_config.trusted_proxies
-  config :mqtt_lens, :broker, MqttLens.Config.Broker.load!(settings, secrets_dir)
-  config :mqtt_lens, :limits, MqttLens.Config.Limits.load!(settings)
+  config :mqtt_lens, :broker, broker
+  config :mqtt_lens, :limits, limits
 
   config :mqtt_lens, MqttLensWeb.Endpoint,
     url: endpoint_url,
