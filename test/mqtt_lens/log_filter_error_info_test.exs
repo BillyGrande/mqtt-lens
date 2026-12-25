@@ -27,8 +27,10 @@ defmodule MqttLens.LogFilterErrorInfoTest do
   import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
 
-  # Text and bytes that are not UTF-8. Only test data.
-  @payload "Zq7#VxW!kJ9" <> <<207, 1, 2, 3, 228, 246>>
+  # Text and bytes that are not UTF-8. Only test data. The crash report of a LiveView has its
+  # random ID (A-Z a-z 0-9 _ -). Thus the payload has no 3 of these characters in sequence:
+  # `leaks/1` must not find a part of the payload in a random ID (ml-d2h).
+  @payload "Zq*7V|xW?kJ^9" <> <<207, 1, 2, 3, 228, 246>>
   @number 918_273_645_546_372_819
 
   # --- processes that crash -----------------------------------------------------------------
@@ -305,6 +307,30 @@ defmodule MqttLens.LogFilterErrorInfoTest do
       {message, _line} = unfiltered(kind, value)
       assert leaks(message) != [], "leaks/1 finds nothing for #{kind}: #{message}"
     end
+  end
+
+  test "control: a random LiveView ID cannot have a part that leaks/1 looks for", %{conn: conn} do
+    {:ok, view, _html} = live_isolated(conn, CrashLive)
+    assert "phx-" <> random = view.id
+    assert random =~ ~r/\A[A-Za-z0-9_-]+\z/, "the ID has a new alphabet: #{view.id}"
+
+    # Text, and the hex of an ID: a part has 4 bytes, and no 3 bytes in sequence are characters
+    # of an ID. (The 8 hex digits of a part are also characters of an ID. No payload can prevent
+    # that, but the chance is less than 1 in 10^11 for each ID.)
+    refute @payload =~ ~r/[A-Za-z0-9_-]{3}/
+
+    # Numbers: a match can start and end inside a number ("7,74,5" is in "107,74,57").
+    ids = Enum.filter(0..255, &(<<&1>> =~ ~r/[A-Za-z0-9_-]/))
+
+    for [first, middle, last] <- @payload |> :binary.bin_to_list() |> windows(3) do
+      refute middle in ids and
+               Enum.any?(ids, &String.ends_with?("#{&1}", "#{first}")) and
+               Enum.any?(ids, &String.starts_with?("#{&1}", "#{last}")),
+             "a random ID can have the numbers #{first},#{middle},#{last}"
+    end
+
+    # @number has more digits than an ID has characters.
+    assert length(Integer.digits(@number)) > byte_size(random)
   end
 
   # --- criterion 1 --------------------------------------------------------------------------
