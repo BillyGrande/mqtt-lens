@@ -6,20 +6,21 @@ defmodule MqttLensWeb.Router do
   alias MqttLensWeb.ClientIp
   alias MqttLensWeb.Plugs.SecurityHeaders
 
-  # The rate limit of /auth/* per client IP (features/web-security.md, "Request
-  # limits"). It is the first pipeline of these routes, so a refused request
-  # reads no session and changes no state.
+  # The rate limit of /auth/* per client (features/web-security.md, "Request
+  # limits"). A client is one IPv4 address or one IPv6 /64 network. This is the
+  # first pipeline of these routes, so a refused request reads no session and
+  # changes no state.
   pipeline :auth_rate_limit do
     plug :limit_auth
   end
 
   # 10 per minute, burst 5: 1 token per second, 30 tokens, 6 for each request.
-  # One bucket per client IP for all routes. It raises when the limiter does not
-  # run (fail closed).
+  # One bucket per client for all routes. It raises when the limiter does not
+  # run (fail closed). The log line has the full client address.
   defp limit_auth(conn, _opts) do
     ip = ClientIp.client_ip(conn, Application.get_env(:mqtt_lens, :trusted_proxies, []))
 
-    case MqttLens.RateLimit.hit({:auth, ip}, 1, 30, 6) do
+    case MqttLens.RateLimit.hit({:auth, client_key(ip)}, 1, 30, 6) do
       {:allow, _tokens} ->
         conn
 
@@ -35,6 +36,12 @@ defmodule MqttLensWeb.Router do
         |> halt()
     end
   end
+
+  # One IPv6 client normally has a full /64, so the first 64 bits are the client.
+  # The tag keeps these keys different from the IPv4 addresses. client_ip/2
+  # already gives an IPv4-mapped address as IPv4.
+  defp client_key({a, b, c, d, _, _, _, _}), do: {:net64, a, b, c, d}
+  defp client_key(ipv4), do: ipv4
 
   pipeline :browser do
     plug :accepts, ["html"]
