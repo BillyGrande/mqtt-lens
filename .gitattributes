@@ -1,0 +1,6 @@
+# Each text file has LF line endings on each checkout, also with core.autocrlf=true.
+# Tests and scripts read the exact bytes: the SHA-256 pin of lib/mqtt_lens/config/files.ex,
+# config/tool-sums.txt, patches/ and all shell scripts.
+* text=auto eol=lf
+
+*.ico binary
