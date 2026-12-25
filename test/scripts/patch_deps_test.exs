@@ -463,11 +463,98 @@ defmodule MqttLens.PatchDepsScriptTest do
     end
 
     # The mix commands of a file, in sequence. `mix local.*` does not touch the dependencies.
+    # `mix archive.install` does not touch them either, but it runs code from its source. So it
+    # is left out only as "archive.install https://<host>/<path> --sha512 <128 hex>", with or
+    # without --force (ml-y05.35.4.9). Each other form stays in the list. An ARG or ENV name
+    # is not a value here: the Dockerfile has the values in the command.
+    # The lookahead reads the arguments up to the end of the shell command and does not take
+    # them, so a mix command in the arguments is also in the list.
     defp mix_commands(lines) do
       for line <- lines,
-          [task] <- Regex.scan(~r/\bmix ([a-z][a-z._]*)/, line, capture: :all_but_first),
+          [task, args] <-
+            Regex.scan(~r/\bmix ([a-z][a-z._]*)(?=([^&|;]*))/, line, capture: :all_but_first),
           not String.starts_with?(task, "local."),
+          not (task == "archive.install" and checked_archive?(args)),
           do: task
+    end
+
+    defp checked_archive?(args) do
+      case args |> String.split() |> List.delete("--force") do
+        [url, "--sha512", sum] ->
+          url =~ ~r{\Ahttps://[A-Za-z0-9.-]+/[A-Za-z0-9._/-]+\z} and sum =~ ~r/\A[0-9a-f]{128}\z/
+
+        _ ->
+          false
+      end
+    end
+
+    test "mix_commands leaves out an archive install only with an https URL and a SHA-512" do
+      url = "https://example.org/installs/tool-1.2.3.ez"
+      sum = String.duplicate("0a", 64)
+
+      for args <- [
+            "#{url} --sha512 #{sum} --force",
+            "#{url} --sha512 #{sum}",
+            "#{url}   --sha512 #{sum} --force ",
+            "--force #{url} --sha512 #{sum}"
+          ] do
+        line = "RUN mix archive.install #{args}&& mix local.rebar --force && mix deps.get"
+        assert mix_commands([line]) == ["deps.get"], args
+      end
+
+      for args <- [
+            "",
+            "--force",
+            # No checksum, or not a SHA-512 in this command.
+            "#{url} --force",
+            "#{url} --sha512 --force",
+            "#{url} --sha512 #{String.slice(sum, 1..-1//1)} --force",
+            "#{url} --sha512 #{sum}0 --force",
+            "#{url} --sha512 #{String.duplicate("0g", 64)} --force",
+            "#{url} --sha256 #{sum} --force",
+            "#{url} --force && echo --sha512 #{sum}",
+            "#{url} --force ; echo --sha512 #{sum}",
+            "#{url} --force # --sha512 #{sum}",
+            "#{url} --sha512 #{sum} --sha512 #{String.duplicate("0b", 64)}",
+            # An ARG or ENV name.
+            "#{url} --sha512 $HEX_SHA512 --force",
+            "#{url} --sha512 ${HEX_SHA512} --force",
+            "$HEX_URL --sha512 #{sum} --force",
+            "https://$HOST/tool-1.2.3.ez --sha512 #{sum} --force",
+            # Not an https URL.
+            "http://example.org/tool-1.2.3.ez --sha512 #{sum} --force",
+            "tool-1.2.3.ez --sha512 #{sum} --force",
+            "./tool-1.2.3.ez --sha512 #{sum} --force",
+            "/tmp/tool-1.2.3.ez --sha512 #{sum} --force",
+            "file:///tmp/tool-1.2.3.ez --sha512 #{sum} --force",
+            "--sha512 #{sum} --force",
+            # Not a file with a checksum: mix builds the archive from the source.
+            "git #{url} --sha512 #{sum} --force",
+            "git https://example.org/tool.git --force",
+            "github example/tool --sha512 #{sum} --force",
+            "github example/tool --force",
+            "hex tool 1.2.3 --sha512 #{sum} --force",
+            "hex tool 1.2.3 --force",
+            # A different option or a second source.
+            "#{url} --sha512 #{sum} --force --app tool",
+            "#{url} #{url} --sha512 #{sum} --force"
+          ] do
+        line = "RUN mix archive.install #{args} && mix deps.get"
+        assert mix_commands([line]) == ["archive.install", "deps.get"], args
+      end
+
+      # A good install does not hide the other commands of the line.
+      good = "mix archive.install #{url} --sha512 #{sum} --force"
+      assert mix_commands(["RUN #{good} && mix compile"]) == ["compile"]
+      assert mix_commands(["RUN mix compile; #{good}"]) == ["compile"]
+      assert mix_commands(["RUN mix archive.install $(mix run)"]) == ["archive.install", "run"]
+
+      assert mix_commands(["RUN mix archive.build && mix archive"]) == [
+               "archive.build",
+               "archive"
+             ]
+
+      assert mix_commands(["RUN mix escript.install #{url}"]) == ["escript.install"]
     end
 
     test "each build path runs mix deps.get before each other mix command" do
