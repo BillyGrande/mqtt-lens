@@ -8,11 +8,21 @@ WORKDIR /build
 
 # git is for the heroicons dependency (a git dep, pinned by commit in mix.lock).
 # patch is for scripts/ci/patch-deps.sh.
+# Debian packages have no fixed version (accepted): base images pinned by digest, security updates must come in.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates patch \
     && rm -rf /var/lib/apt/lists/*
 
-RUN mix local.hex --force && mix local.rebar --force
+# Hex and Rebar3 have a fixed version and a SHA-512. A file with a different sum stops the
+# build. Hex is a Mix archive, so archive.install checks it ("mix local.hex X.Y.Z" takes the
+# sum from the download server). One file is correct for amd64 and arm64.
+# The sums are the lines of builds.hex.pm/installs/hex.csv and rebar.csv for these URLs.
+# To update: check the versions again when Elixir or OTP of the builder changes, set the new
+# URL and sum, and compare the sum of the downloaded file with the CSV line.
+RUN mix archive.install https://builds.hex.pm/installs/1.20.0/hex-2.8.0-otp-28.ez \
+      --sha512 344997029c6ddba0965afb317b0d079e4446a6ab94c9bf21cdbc1d6505c02875ef012fc0bb4e840f3e53c9de7c9ea7ec93408148dbb6dadaba68e7e94e996e3b --force \
+    && mix local.rebar rebar3 https://builds.hex.pm/installs/1.18.4/rebar3-3.28.0-otp-28 \
+      --sha512 518c2956c6a73a3522fd13b5c2a031c7524ee753c956161d37a38803be568ed1d7d7fae62ab31989d197271f12198ba9f2616fbc94bc042b6775b1be619eeedc --force
 
 COPY mix.exs mix.lock ./
 # mix deps.get applies the patch to emqtt, before the first compile (mix.exs).
