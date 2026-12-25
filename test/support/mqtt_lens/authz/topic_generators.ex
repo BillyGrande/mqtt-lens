@@ -5,13 +5,14 @@ defmodule MqttLens.Authz.TopicGenerators do
   The alphabet is small, so that random filters and topics often match. It has
   `$`, a space, multi-byte UTF-8 (2, 3 bytes) and empty levels. The level `$SYS`
   occurs often, so that the `$`-topic rule (MQTT 5.0, 4.7.2) gets many runs.
+  The letter `a` occurs in upper case and in lower case.
 
   Only `StreamData` functions are used (no macros).
   """
 
   alias StreamData, as: SD
 
-  @chars ["a", "b", "$", " ", "é", "€", "日"]
+  @chars ["a", "A", "b", "$", " ", "é", "€", "日"]
 
   # Levels with a + that is not the whole level. No # in them.
   @bad_plus_levels ["a+", "+a", "++", "a+b", "é+", "+$", "+ "]
@@ -54,17 +55,38 @@ defmodule MqttLens.Authz.TopicGenerators do
   def filter, do: SD.map(filter_levels(), &join/1)
 
   @doc """
-  A `{filter, topic}` pair. Both values are valid. Half of the pairs are
-  independent. The other half has a filter made from the topic (some levels
-  become `+`, some change, the tail can become `#`), so that many pairs match.
+  A `{filter, topic}` pair. Both values are valid. There are three kinds:
+
+    * Independent values (6 of 14 pairs).
+    * A filter made from the topic (6 of 14 pairs): some levels become `+`, some
+      change, the tail can become `#`. Thus many pairs match.
+    * A near miss (2 of 14 pairs), see `near_miss/0`.
   """
   def filter_and_topic do
-    SD.one_of([
-      SD.tuple({filter(), topic()}),
-      SD.bind(topic_levels(), fn levels ->
-        SD.map(filter_levels_from(levels), &{join(&1), join(levels)})
-      end)
+    SD.frequency([
+      {6, SD.tuple({filter(), topic()})},
+      {6,
+       SD.bind(topic_levels(), fn levels ->
+         SD.map(filter_levels_from(levels), &{join(&1), join(levels)})
+       end)},
+      {2, near_miss()}
     ])
+  end
+
+  @doc """
+  A `{filter, topic}` pair that a matcher with one of two faults accepts, but
+  that usually does not match (ml-5qk):
+
+    * The two values have the same text, but some levels have the other case
+      (`a/b` and `A/b`). MQTT compares bytes (MQTT 5.0, 4.7.3).
+    * The filter has a last `+` that has no level in the topic (`a/+` and `a`).
+
+  In the two kinds some levels of the filter can be `+`.
+  """
+  def near_miss do
+    SD.bind(topic_levels(), fn levels ->
+      SD.one_of([other_case(levels), plus_over_missing_level(levels)])
+    end)
   end
 
   @doc "A filter that is valid except for one + that is not a whole level."
@@ -207,6 +229,41 @@ defmodule MqttLens.Authz.TopicGenerators do
   defp apply_op(level, :keep), do: level
   defp apply_op(_level, :plus), do: "+"
   defp apply_op(level, :change), do: level <> "x"
+  defp apply_op(level, :swap_case), do: swap_case(level)
+
+  # The levels with the other case are in the filter or in the topic.
+  defp other_case(levels) do
+    {SD.list_of(SD.member_of([:keep, :swap_case]), length: length(levels)), plus_ops(levels),
+     SD.boolean()}
+    |> SD.tuple()
+    |> SD.map(fn {case_ops, plus_ops, swap_filter?} ->
+      swapped = Enum.zip_with(levels, case_ops, &apply_op/2)
+      {base, topic} = if swap_filter?, do: {swapped, levels}, else: {levels, swapped}
+      {base |> Enum.zip_with(plus_ops, &apply_op/2) |> join(), join(topic)}
+    end)
+  end
+
+  defp plus_over_missing_level(levels) do
+    SD.map(plus_ops(levels), fn ops ->
+      {join(Enum.zip_with(levels, ops, &apply_op/2) ++ ["+"]), join(levels)}
+    end)
+  end
+
+  defp plus_ops(levels) do
+    SD.list_of(SD.frequency([{3, SD.constant(:keep)}, {1, SD.constant(:plus)}]),
+      length: length(levels)
+    )
+  end
+
+  # The same text with each letter in the other case. No change if it has no letter.
+  defp swap_case(level) do
+    level
+    |> String.graphemes()
+    |> Enum.map_join(fn char ->
+      upper = String.upcase(char)
+      if upper == char, do: String.downcase(char), else: upper
+    end)
+  end
 
   defp join(levels), do: Enum.join(levels, "/")
 end
