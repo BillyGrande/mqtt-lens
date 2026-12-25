@@ -37,7 +37,12 @@ defmodule MqttLensWeb.TopicsLive do
       A tick accepts a tree that was built after the last change that the page got.
       The static render accepts a tree that is at most one interval old.
     * A resync reloads the tree and the detail and makes the list empty. It comes from the
-      Dispatcher, from `resume`, or from a mailbox overload.
+      Dispatcher, from `resume`, or from a mailbox overload. The page checks its mailbox at
+      each batch and at each resync of the Dispatcher. On an overload, it drops the waiting
+      batches and resyncs and does one resync.
+    * A resync makes the view of the payload again only when the entry of the selected topic
+      changed: a new message, or an evicted payload. It always reads the count of the messages,
+      because the count is not a part of the entry.
     * While paused, the page takes and drops the batches.
     * The list is held while the user reads it (`hold`). No batch and no resync changes a
       held list. The detail, the tree and the notices stay live. The page keeps no message
@@ -117,19 +122,14 @@ defmodule MqttLensWeb.TopicsLive do
   def handle_info({:mqtt_lens, _kind, _items}, %{assigns: %{paused: true}} = socket),
     do: {:noreply, socket}
 
-  def handle_info({:mqtt_lens, :batch, items}, socket) do
-    if Dispatcher.overloaded?() do
-      Dispatcher.drain()
-      {:noreply, resync(socket)}
-    else
-      {:noreply, apply_batch(socket, items)}
-    end
-  end
+  def handle_info({:mqtt_lens, :batch, items}, socket),
+    do: {:noreply, unless_overloaded(socket, &apply_batch(&1, items))}
 
   def handle_info({:mqtt_lens, :resync}, %{assigns: %{paused: true}} = socket),
     do: {:noreply, socket}
 
-  def handle_info({:mqtt_lens, :resync}, socket), do: {:noreply, resync(socket)}
+  def handle_info({:mqtt_lens, :resync}, socket),
+    do: {:noreply, unless_overloaded(socket, &resync/1)}
 
   # A tree that was built after the last change that this page got is new enough.
   def handle_info(:tree_tick, socket) do
@@ -190,6 +190,16 @@ defmodule MqttLensWeb.TopicsLive do
 
   # --- live updates -----------------------------------------------------------
 
+  # A slow page drops the waiting messages of the Dispatcher and does one resync for them.
+  defp unless_overloaded(socket, handle) do
+    if Dispatcher.overloaded?() do
+      Dispatcher.drain()
+      resync(socket)
+    else
+      handle.(socket)
+    end
+  end
+
   # The check comes first: a hidden item causes no Store read and no change.
   defp apply_batch(socket, items) do
     scope = socket.assigns.view_scope
@@ -241,22 +251,33 @@ defmodule MqttLensWeb.TopicsLive do
   end
 
   defp update_detail(%{assigns: %{selected: %Store.Entry{topic: topic}}} = socket, items) do
-    if List.keymember?(items, topic, 0), do: reload_detail(socket), else: socket
+    if List.keymember?(items, topic, 0), do: load_topic(socket, topic), else: socket
   end
 
   defp update_detail(socket, _items), do: socket
 
-  defp reload_detail(%{assigns: %{selected: %Store.Entry{topic: topic}}} = socket),
-    do: load_topic(socket, topic)
-
-  defp reload_detail(socket), do: socket
-
   defp resync(socket) do
     socket
     |> reset_list()
-    |> reload_detail()
+    |> refresh_detail()
     |> mark_tree()
   end
+
+  # Resyncs can come many times each second (T8), so the view of an entry that the page
+  # already shows is not made again. The full entry is compared: an eviction keeps the seq.
+  # The count is read each time: the Store writes it after the entry.
+  defp refresh_detail(%{assigns: %{selected: %Store.Entry{topic: topic} = shown}} = socket) do
+    case read_entry(socket, topic) do
+      ^shown ->
+        count = Store.count(topic)
+        assign(socket, count: count, detail: %{socket.assigns.detail | count: count})
+
+      entry ->
+        show_entry(socket, entry)
+    end
+  end
+
+  defp refresh_detail(socket), do: socket
 
   defp reset_list(%{assigns: %{held: true}} = socket), do: assign(socket, missed: true)
   defp reset_list(socket), do: stream(socket, :messages, [], reset: true)
@@ -376,14 +397,17 @@ defmodule MqttLensWeb.TopicsLive do
 
   # --- detail -----------------------------------------------------------------
 
-  defp load_topic(socket, topic) do
-    with true <- Authz.visible?(socket.assigns.view_scope, topic),
-         %Store.Entry{} = entry <- Store.last(topic) do
-      socket |> assign(selected: entry, count: Store.count(topic)) |> build_detail()
-    else
-      _hidden_or_missing -> assign(socket, selected: :not_found, detail: :not_found)
-    end
+  defp load_topic(socket, topic), do: show_entry(socket, read_entry(socket, topic))
+
+  # nil for a hidden or missing topic.
+  defp read_entry(socket, topic) do
+    if Authz.visible?(socket.assigns.view_scope, topic), do: Store.last(topic)
   end
+
+  defp show_entry(socket, %Store.Entry{topic: topic} = entry),
+    do: socket |> assign(selected: entry, count: Store.count(topic)) |> build_detail()
+
+  defp show_entry(socket, nil), do: assign(socket, selected: :not_found, detail: :not_found)
 
   defp build_detail(%{assigns: %{selected: %Store.Entry{} = entry}} = socket) do
     %{view: view, count: count} = socket.assigns
