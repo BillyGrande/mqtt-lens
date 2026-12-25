@@ -86,10 +86,6 @@ defmodule MqttLens.Auth.Oidc do
   @allowed_algs ["RS256", "PS256", "ES256"]
   @max_skew_s 60
 
-  # {:error, {tag, ...}} with an atom tag. A guard that raises is false.
-  defguardp tagged_error?(result)
-            when elem(result, 0) == :error and is_atom(elem(elem(result, 1), 0))
-
   @type config :: %{
           required(:issuer) => String.t(),
           required(:insecure_http_issuer) => boolean(),
@@ -346,7 +342,9 @@ defmodule MqttLens.Auth.Oidc do
       )
 
     # An unknown kid loads the JWKS again (at most one time per minute).
-    refresh_jwks = fn _jwks, kid -> refresh_jwks_for_unknown_kid(name, kid) end
+    refresh_jwks = fn _jwks, kid ->
+      refresh_jwks_for_unknown_kid(name, kid)
+    end
 
     opts = %{
       redirect_uri: config.redirect_uri,
@@ -372,8 +370,10 @@ defmodule MqttLens.Auth.Oidc do
   # example a token response with no ID token) gives :token_error.
   defp reason_name({:error, reason}) when is_atom(reason), do: reason
 
-  defp reason_name(result),
-    do: if(tagged_error?(result), do: elem(elem(result, 1), 0), else: :token_error)
+  # A guard that raises is false.
+  defp reason_name({:error, reason}) when is_atom(elem(reason, 0)), do: elem(reason, 0)
+
+  defp reason_name(_result), do: :token_error
 
   # oidcc gets only the algs of the allow list. This check is a second guard.
   defp check_alg(id_token) do
@@ -558,10 +558,12 @@ defmodule MqttLens.Auth.Oidc do
   defp load(state) do
     case discover(state.config) do
       {:ok, provider, jwks_uri, jwks} ->
+        # The time of the JWKS load. It is there before ready?/1 gives true.
+        loaded_at = state.clock.()
         true = :ets.insert(state.table, [{:jwks, jwks}, {:provider, provider}])
         Logger.info("OIDC discovery of #{state.config.issuer} passed the checks")
 
-        {:noreply, %{state | jwks_uri: jwks_uri, jwks: jwks, jwks_fetched_at: state.clock.()}}
+        {:noreply, %{state | jwks_uri: jwks_uri, jwks: jwks, jwks_fetched_at: loaded_at}}
 
       {:error, {:bad, reason}} ->
         {:stop, bad_discovery(state.config, reason), state}

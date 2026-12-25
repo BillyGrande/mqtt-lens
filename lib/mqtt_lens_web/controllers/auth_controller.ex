@@ -8,7 +8,9 @@ defmodule MqttLensWeb.AuthController do
     * `login/2` makes a flow in `MqttLens.Auth.Flows`, puts the flow ID in
       the `__Host-mlens-flow` cookie and redirects to the
       `authorization_endpoint` of the provider (Authorization Code + PKCE).
-    * `callback/2` takes the flow of the cookie (one use), checks the state,
+    * `callback/2` gives 503 to a request with a flow cookie when the provider
+      is not ready. This check comes first: the flow is not used and the cookie
+      stays. Then it takes the flow of the cookie (one use), checks the state,
       sends the code to the provider (`MqttLens.Auth.Oidc.exchange_code/4`),
       maps the groups to roles and a Scope, and makes a session. No role
       gives the generic 403 page and no session. With
@@ -71,6 +73,15 @@ defmodule MqttLensWeb.AuthController do
 
   @doc "Checks the provider response and makes the session."
   def callback(conn, params) do
+    # A cookie with any value counts, also an empty one.
+    if Map.has_key?(conn.req_cookies, @flow_cookie) and not Oidc.ready?() do
+      send_status(conn, 503)
+    else
+      finish_callback(conn, params)
+    end
+  end
+
+  defp finish_callback(conn, params) do
     conn = delete_resp_cookie(conn, @flow_cookie, Keyword.delete(@flow_cookie_opts, :max_age))
     config = oidc_config()
 
