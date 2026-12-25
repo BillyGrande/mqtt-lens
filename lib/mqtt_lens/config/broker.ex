@@ -210,7 +210,10 @@ defmodule MqttLens.Config.Broker do
           to_string(name)
       end
 
-    full = "mqtt-lens-" <> String.replace(host, ~r/[^A-Za-z0-9_-]/, "-")
+    # One "-" for each character, not for each byte. A byte that is not valid
+    # UTF-8 counts as a character.
+    safe = host |> String.replace_invalid("-") |> String.replace(~r/[^A-Za-z0-9_-]/u, "-")
+    full = "mqtt-lens-" <> safe
     binary_part(full, 0, min(64, byte_size(full)))
   end
 
