@@ -41,6 +41,7 @@ defmodule MqttLens.Broker do
 
   alias MqttLens.Authz.Topic
   alias MqttLens.Config.Files
+  alias MqttLens.CrashReason
 
   @dropped [:mqtt_lens, :ingest, :dropped]
   @connection [:mqtt_lens, :broker, :connection]
@@ -210,7 +211,7 @@ defmodule MqttLens.Broker do
     status
     |> Map.update(:state, :redacted, &format_state/1)
     |> Map.update(:message, :redacted, &format_message/1)
-    |> Map.update(:reason, :redacted, &format_reason/1)
+    |> Map.update(:reason, :redacted, &CrashReason.format/1)
     |> Map.put(:log, [])
   end
 
@@ -231,20 +232,6 @@ defmodule MqttLens.Broker do
     do: {:publish, %{topic_bytes: byte_size(t), payload_bytes: byte_size(p)}}
 
   defp format_message(_other), do: :redacted
-
-  defp format_reason({reason, stack}) when is_list(stack) do
-    {redact_reason(reason), Enum.map(stack, &redact_frame/1)}
-  end
-
-  defp format_reason(reason) when is_atom(reason), do: reason
-  defp format_reason(_other), do: :redacted
-
-  defp redact_reason(reason) when is_atom(reason), do: reason
-  defp redact_reason(%{__exception__: true, __struct__: module}), do: module
-  defp redact_reason(_other), do: :redacted
-
-  defp redact_frame({m, f, args, loc}) when is_list(args), do: {m, f, length(args), loc}
-  defp redact_frame(frame), do: frame
 
   # --- ingest -------------------------------------------------------------------
 

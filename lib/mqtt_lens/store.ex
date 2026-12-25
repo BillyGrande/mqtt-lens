@@ -15,7 +15,13 @@ defmodule MqttLens.Store do
       the last message
     * payload index: `:ordered_set`, `{{last_seq, topic}}`, topics whose last message has a
       payload
-    * meta: `{:stats, topics, entries, bytes, byte_budget}` and `{:version, start, topics}`
+    * meta: `{:stats, topics, entries, bytes, byte_budget}`, `{:version, start, topics}` and
+      `{:history_per_topic, limit}`
+
+  A read can run between the table writes of a put. The put inserts the new entry and then
+  drops the oldest one, so a known topic is never empty. The table can thus hold one entry
+  more than the limit for a short time: `history/1` reads at most `history_per_topic`
+  entries, newest first. `last/1` finds and reads the entry in one table call.
 
   Eviction takes the first key of an index, so each evicted item costs O(log n) and `put/1`
   never scans all topics (architecture/resource-safety.md, "Eviction index").
@@ -23,6 +29,7 @@ defmodule MqttLens.Store do
 
   use GenServer
 
+  alias MqttLens.CrashReason
   alias MqttLens.Store.Entry
 
   @overhead_bytes 640
@@ -103,8 +110,8 @@ defmodule MqttLens.Store do
   @doc "The newest entry of a topic, or `nil`."
   @spec last(term()) :: Entry.t() | nil
   def last(topic) when is_binary(topic) do
-    case :ets.prev(@entries, {topic, :infinity}) do
-      {^topic, _seq} = key -> lookup_entry(key)
+    case :ets.prev_lookup(@entries, {topic, :infinity}) do
+      {{^topic, _seq}, [{_key, entry}]} -> entry
       _ -> nil
     end
   rescue
@@ -116,7 +123,14 @@ defmodule MqttLens.Store do
   @doc "The entries of a topic, newest first."
   @spec history(term()) :: [Entry.t()]
   def history(topic) when is_binary(topic) do
-    :ets.select_reverse(@entries, [{{{topic, :_}, :"$1"}, [], [:"$1"]}])
+    spec = [{{{topic, :_}, :"$1"}, [], [:"$1"]}]
+
+    with [{_, limit}] <- :ets.lookup(@meta, :history_per_topic),
+         {entries, _continuation} <- :ets.select_reverse(@entries, spec, limit) do
+      entries
+    else
+      _ -> []
+    end
   rescue
     ArgumentError -> []
   end
@@ -165,13 +179,6 @@ defmodule MqttLens.Store do
     %{topics: 0, entries: 0, bytes: 0, byte_budget: budget}
   end
 
-  defp lookup_entry(key) do
-    case :ets.lookup(@entries, key) do
-      [{^key, entry}] -> entry
-      [] -> nil
-    end
-  end
-
   # --- GenServer ------------------------------------------------------------
 
   @impl true
@@ -183,6 +190,7 @@ defmodule MqttLens.Store do
     case floor_check(state) do
       :ok ->
         create_tables()
+        :ets.insert(@meta, {:history_per_topic, state.history_per_topic})
         write_stats(state)
         {:ok, state}
 
@@ -238,7 +246,7 @@ defmodule MqttLens.Store do
     status
     |> Map.update(:state, :redacted, &format_state/1)
     |> Map.update(:message, :redacted, &format_message/1)
-    |> Map.update(:reason, :redacted, &format_reason/1)
+    |> Map.update(:reason, :redacted, &CrashReason.format/1)
     |> Map.put(:log, [])
   end
 
@@ -258,20 +266,6 @@ defmodule MqttLens.Store do
     do: {:put, %{topic_bytes: byte_size(t), payload_bytes: byte_size(p)}}
 
   defp format_message(_other), do: :redacted
-
-  defp format_reason({reason, stack}) when is_list(stack) do
-    {redact_reason(reason), Enum.map(stack, &redact_frame/1)}
-  end
-
-  defp format_reason(reason) when is_atom(reason), do: reason
-  defp format_reason(_other), do: :redacted
-
-  defp redact_reason(reason) when is_atom(reason), do: reason
-  defp redact_reason(%{__exception__: true, __struct__: module}), do: module
-  defp redact_reason(_other), do: :redacted
-
-  defp redact_frame({m, f, args, loc}) when is_list(args), do: {m, f, length(args), loc}
-  defp redact_frame(frame), do: frame
 
   # --- put ------------------------------------------------------------------
 

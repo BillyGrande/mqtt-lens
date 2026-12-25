@@ -15,6 +15,8 @@ defmodule MqttLens.Dispatcher do
   """
   use GenServer
 
+  alias MqttLens.CrashReason
+
   @topic "mqtt_lens:messages"
   @overload_limit 50
   @resync_event [:mqtt_lens, :dispatcher, :resync]
@@ -26,18 +28,28 @@ defmodule MqttLens.Dispatcher do
             count: 0,
             overflow: false
 
-  @doc "Start the Dispatcher. Options: `:batch_max`, `:batch_interval_ms`, `:pubsub`, `:name`."
+  @doc """
+  Start the Dispatcher. Options: `:batch_max`, `:batch_interval_ms`, `:pubsub`, `:name`.
+  `push/2` casts to `#{inspect(__MODULE__)}`, so `:name` accepts only this value.
+  """
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts \\ []) do
-    name = Keyword.get(opts, :name, __MODULE__)
-    GenServer.start_link(__MODULE__, opts, name: name)
+    __MODULE__ = Keyword.get(opts, :name, __MODULE__)
+    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   end
 
-  @doc "Add one item to the current batch. The topic is copied in the caller process."
+  @doc """
+  Add one item to the current batch. The topic is copied in the caller process.
+  Raises `ArgumentError` when `seq` is not a positive integer.
+  """
   @spec push(binary(), pos_integer()) :: :ok
-  def push(topic, seq) when is_binary(topic) do
+  def push(topic, seq) when is_binary(topic) and is_integer(seq) and seq > 0 do
     GenServer.cast(__MODULE__, {:push, :binary.copy(topic), seq})
   end
+
+  # A FunctionClauseError would put the topic in the stack trace of the caller (T17).
+  def push(topic, _seq) when is_binary(topic),
+    do: raise(ArgumentError, "seq must be a positive integer")
 
   @doc "Subscribe the calling process to the batches."
   @spec subscribe(module()) :: :ok | {:error, term()}
@@ -112,7 +124,7 @@ defmodule MqttLens.Dispatcher do
     status
     |> Map.update(:state, :redacted, &format_state/1)
     |> Map.update(:message, :redacted, &format_message/1)
-    |> Map.update(:reason, :redacted, &format_reason/1)
+    |> Map.update(:reason, :redacted, &CrashReason.format/1)
     |> Map.put(:log, [])
   end
 
@@ -126,20 +138,6 @@ defmodule MqttLens.Dispatcher do
     do: {:push, %{topic_bytes: byte_size(t)}}
 
   defp format_message(_other), do: :redacted
-
-  defp format_reason({reason, stack}) when is_list(stack) do
-    {redact_reason(reason), Enum.map(stack, &redact_frame/1)}
-  end
-
-  defp format_reason(reason) when is_atom(reason), do: reason
-  defp format_reason(_other), do: :redacted
-
-  defp redact_reason(reason) when is_atom(reason), do: reason
-  defp redact_reason(%{__exception__: true, __struct__: module}), do: module
-  defp redact_reason(_other), do: :redacted
-
-  defp redact_frame({m, f, args, loc}) when is_list(args), do: {m, f, length(args), loc}
-  defp redact_frame(frame), do: frame
 
   # --- internal -------------------------------------------------------------
 
