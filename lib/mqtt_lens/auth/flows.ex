@@ -14,6 +14,8 @@ defmodule MqttLens.Auth.Flows do
   """
   use GenServer
 
+  alias MqttLens.Auth.SafeCall
+
   @type flow :: %{state: binary(), nonce: binary(), pkce_verifier: binary()}
 
   # --- client ---------------------------------------------------------------
@@ -29,16 +31,25 @@ defmodule MqttLens.Auth.Flows do
 
     # The call holds the hash of the flow ID, never the flow ID. format_status/1
     # reduces the message, so a crash report does not show the flow.
-    with :ok <- GenServer.call(__MODULE__, {:put, :crypto.hash(:sha256, id), flow}),
+    with :ok <- call({:put, :crypto.hash(:sha256, id), flow}),
          do: {:ok, id, flow}
   end
 
   @doc "Returns the flow one time and deletes it."
   @spec take(term()) :: {:ok, flow()} | {:error, atom()}
   def take(id) when is_binary(id),
-    do: GenServer.call(__MODULE__, {:take, :crypto.hash(:sha256, id)})
+    do: call({:take, :crypto.hash(:sha256, id)})
 
   def take(_), do: {:error, :invalid}
+
+  # A failed call exits with one of these atoms, never with the request.
+  defp call(request) do
+    SafeCall.call(__MODULE__, request, %{
+      timeout: :auth_flows_timeout,
+      noproc: :auth_flows_noproc,
+      down: :auth_flows_down
+    })
+  end
 
   defp random, do: Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
 

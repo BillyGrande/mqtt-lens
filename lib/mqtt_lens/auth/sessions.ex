@@ -20,6 +20,7 @@ defmodule MqttLens.Auth.Sessions do
 
   require Logger
 
+  alias MqttLens.Auth.SafeCall
   alias MqttLens.Auth.Sessions.Session
   alias Phoenix.Channel.Server, as: ChannelServer
 
@@ -60,34 +61,39 @@ defmodule MqttLens.Auth.Sessions do
     id_token_fun = fn -> id_token end
     attrs = Map.delete(attrs, :id_token)
 
-    with :ok <-
-           GenServer.call(
-             __MODULE__,
-             {:create, :crypto.hash(:sha256, token), attrs, id_token_fun}
-           ),
+    with :ok <- call({:create, :crypto.hash(:sha256, token), attrs, id_token_fun}),
          do: {:ok, token}
   end
 
   @doc "Returns the session if it is valid. Does not change the last activity."
   @spec lookup(term()) :: {:ok, Session.t()} | {:error, atom()}
   def lookup(token) when is_binary(token),
-    do: GenServer.call(__MODULE__, {:lookup, :crypto.hash(:sha256, token)})
+    do: call({:lookup, :crypto.hash(:sha256, token)})
 
   def lookup(_), do: {:error, :invalid}
 
   @doc "Sets the last activity of a valid session to now."
   @spec touch(term()) :: :ok | {:error, atom()}
   def touch(token) when is_binary(token),
-    do: GenServer.call(__MODULE__, {:touch, :crypto.hash(:sha256, token)})
+    do: call({:touch, :crypto.hash(:sha256, token)})
 
   def touch(_), do: {:error, :invalid}
 
   @doc "Deletes a session (also an unknown one) and broadcasts \"disconnect\"."
   @spec delete(term()) :: :ok | {:error, atom()}
   def delete(token) when is_binary(token),
-    do: GenServer.call(__MODULE__, {:delete, :crypto.hash(:sha256, token)})
+    do: call({:delete, :crypto.hash(:sha256, token)})
 
   def delete(_), do: {:error, :invalid}
+
+  # A failed call exits with one of these atoms, never with the request.
+  defp call(request) do
+    SafeCall.call(__MODULE__, request, %{
+      timeout: :auth_sessions_timeout,
+      noproc: :auth_sessions_noproc,
+      down: :auth_sessions_down
+    })
+  end
 
   # --- server ---------------------------------------------------------------
 
