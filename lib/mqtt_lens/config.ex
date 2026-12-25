@@ -96,6 +96,10 @@ defmodule MqttLens.Config do
   headers, `[[roles]]` array-of-tables headers (no other `[[x]]`) and `key = value` lines where the value is a string, boolean,
   number or array of these in JSON syntax. Duplicate keys or tables, a table
   header over a value, and other value types raise `Error`. A missing or unreadable file raises.
+  A key `roles` before the first `[[roles]]` header defines `roles` twice and raises.
+
+  A `#` outside a string after a value starts a comment to the end of the line, as in TOML.
+  Thus `deny = ["secret/"]#"]` gives the one filter `secret/`.
   """
   # The path comes from operator config (an env var), not from a request.
   @spec read_settings!(Path.t()) :: map()
@@ -128,7 +132,8 @@ defmodule MqttLens.Config do
     case Regex.run(~r/\A\[\[([A-Za-z0-9_-]+)\]\]\z/, line) do
       [_, "roles"] ->
         case settings do
-          %{"roles" => list} when is_list(list) ->
+          # A value of a key `roles` never holds a table, so this list is from headers.
+          %{"roles" => [%{} | _] = list} ->
             {Map.put(settings, "roles", list ++ [%{}]), :roles_array}
 
           %{"roles" => _} ->
@@ -233,7 +238,6 @@ defmodule MqttLens.Config do
 
     case Role.new(Map.put_new(entry, "deny", [])) do
       {:ok, %{groups: []}} -> {:error, "role #{label}: groups must not be empty"}
-      {:ok, %{name: ""}} -> {:error, "role #{label}: name must not be empty"}
       {:ok, role} -> {:ok, role}
       {:error, reason} -> {:error, "role #{label}: #{inspect(reason)}"}
     end
@@ -241,7 +245,8 @@ defmodule MqttLens.Config do
 
   defp build_role(_entry, index), do: {:error, "role ##{index}: must be a table"}
 
-  defp role_label(%{"name" => name}, index) when is_binary(name) and name != "",
+  # An empty or very long name is not useful in the text: the number is enough.
+  defp role_label(%{"name" => name}, index) when is_binary(name) and byte_size(name) in 1..256,
     do: inspect(name) <> " (##{index})"
 
   defp role_label(_entry, index), do: "##{index}"

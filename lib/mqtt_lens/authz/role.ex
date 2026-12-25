@@ -5,12 +5,19 @@ defmodule MqttLens.Authz.Role do
   `new/1` checks every filter with `MqttLens.Authz.Topic.validate_filter/1`.
   `MqttLens.Authz.Topic.matches?/2` does not validate, so an invalid deny
   filter would match nothing and the deny would fail open.
+
+  A name and each group must be valid UTF-8 of at most 256 bytes, not blank,
+  and with no control, bidi or invisible character. `inspect/1` shows the name
+  and the groups only, so that a log or an error text has no filter.
   """
 
   alias MqttLens.Authz.Topic
 
   @keys ["allow", "deny", "groups", "name"]
+  # For the name and for each group.
+  @max_text_bytes 256
 
+  @derive {Inspect, only: [:name, :groups]}
   defstruct name: nil, groups: [], allow: [], deny: []
 
   @type t :: %__MODULE__{
@@ -20,12 +27,17 @@ defmodule MqttLens.Authz.Role do
           deny: [String.t()]
         }
 
+  @typedoc "Why a name or a group is refused. It has no part of the input."
+  @type text_fault ::
+          :too_long | :invalid_utf8 | :blank | :control_character | :invisible_character
+
   @type reason ::
           :not_a_map
           | :not_a_role
           | :bad_keys
           | :bad_name
           | :bad_groups
+          | {:bad_name | :bad_groups, text_fault()}
           | :bad_allow
           | :bad_deny
           | {:bad_filter, :allow | :deny, Topic.reason()}
@@ -58,8 +70,8 @@ defmodule MqttLens.Authz.Role do
     do: if(is_struct(role, __MODULE__), do: check_fields(role), else: {:error, :not_a_role})
 
   defp check_fields(%{name: name, groups: groups, allow: allow, deny: deny} = role) do
-    with {:ok, _name} <- name(name),
-         {:ok, _groups} <- strings(groups, :bad_groups),
+    with :ok <- name(name),
+         :ok <- groups(groups),
          {:ok, _allow} <- filters(allow, :allow, :bad_allow),
          {:ok, _deny} <- filters(deny, :deny, :bad_deny) do
       {:ok, role}
@@ -72,8 +84,39 @@ defmodule MqttLens.Authz.Role do
     if map |> Map.keys() |> Enum.sort() == @keys, do: :ok, else: {:error, :bad_keys}
   end
 
-  defp name(name) when is_binary(name), do: {:ok, name}
+  defp name(name) when is_binary(name), do: texts([name], :bad_name)
   defp name(_other), do: {:error, :bad_name}
+
+  defp groups(list) do
+    with {:ok, groups} <- strings(list, :bad_groups), do: texts(groups, :bad_groups)
+  end
+
+  defp texts(texts, error) do
+    case Enum.find_value(texts, &text_fault/1) do
+      nil -> :ok
+      fault -> {:error, {error, fault}}
+    end
+  end
+
+  # The length comes first, so that a very long value is not read.
+  defp text_fault(text) do
+    cond do
+      byte_size(text) > @max_text_bytes -> :too_long
+      not String.valid?(text) -> :invalid_utf8
+      # String.trim/1 keeps the no-break spaces, so it is not enough here.
+      Regex.match?(~r/\A[\s\p{Z}]*\z/u, text) -> :blank
+      true -> text |> String.to_charlist() |> Enum.find_value(&char_fault/1)
+    end
+  end
+
+  # The same set as the escape set of MqttLens.Display.
+  defp char_fault(cp) when cp <= 0x1F or cp in 0x7F..0x9F, do: :control_character
+
+  defp char_fault(cp)
+       when cp in 0x200B..0x200F or cp in 0x202A..0x202E or cp in 0x2066..0x2069 or cp == 0xFEFF,
+       do: :invisible_character
+
+  defp char_fault(_cp), do: nil
 
   defp filters(list, kind, error) do
     with {:ok, list} <- strings(list, error),
