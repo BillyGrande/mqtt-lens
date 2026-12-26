@@ -424,13 +424,14 @@ defmodule MqttLensWeb.TopicsLive do
   defp build_detail(socket), do: socket
 
   defp detail(entry, view, count) do
-    {data, view_error, view_cut} = payload_view(entry, view)
+    {data, view_error, view_cut, duplicate_keys} = payload_view(entry, view)
 
     %{
       topic: entry.topic,
       count: count,
       data: data,
       view_error: view_error,
+      duplicate_keys: duplicate_keys,
       evicted: entry.payload == nil,
       cut: entry.truncated or view_cut or byte_size(entry.payload || "") > @max_view_bytes,
       size: entry.size,
@@ -442,8 +443,9 @@ defmodule MqttLensWeb.TopicsLive do
 
   defp received_at(entry), do: DateTime.from_unix!(entry.received_at, :millisecond)
 
-  # {data of the view or nil, error text or nil, cut by the display limit}
-  defp payload_view(%{payload: nil}, _view), do: {nil, nil, false}
+  # {data of the view or nil, error text or nil, cut by the display limit,
+  #  JSON view with a duplicate key}
+  defp payload_view(%{payload: nil}, _view), do: {nil, nil, false, false}
 
   defp payload_view(%{payload: payload} = entry, view) do
     opts = [truncated: entry.truncated, size: entry.size]
@@ -456,8 +458,8 @@ defmodule MqttLensWeb.TopicsLive do
       end
 
     case result do
-      {:ok, shown} -> {shown.data, nil, shown.cut}
-      {:error, reason} -> {nil, error_text(reason), false}
+      {:ok, shown} -> {shown.data, nil, shown.cut, Map.has_key?(shown, :duplicate_keys)}
+      {:error, reason} -> {nil, error_text(reason), false, false}
     end
   end
 

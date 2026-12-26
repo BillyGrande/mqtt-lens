@@ -26,7 +26,12 @@ defmodule MqttLens.Display do
   @type mode :: :topic | :payload
   @type kind :: :text | :binary | :empty | :evicted
   @type reason :: :invalid_json | :not_text | :evicted | :too_large | :too_deep
-  @type shown :: %{data: binary(), size: non_neg_integer(), cut: boolean()}
+  @type shown :: %{
+          required(:data) => binary(),
+          required(:size) => non_neg_integer(),
+          required(:cut) => boolean(),
+          optional(:duplicate_keys) => true
+        }
   @type result :: {:ok, shown()} | {:error, reason()}
   @type opts :: [truncated: boolean(), size: non_neg_integer()]
 
@@ -98,15 +103,19 @@ defmodule MqttLens.Display do
 
   A payload that the Store cut, or that is over #{@max_bytes} bytes, is not decoded
   (`:too_large`). More than #{@max_depth} nested levels give `:too_deep`.
+
+  A number shows with the characters of the source. When an object has two equal keys, the
+  view shows the first value and the result has `duplicate_keys: true`.
   """
   @spec json(binary() | nil, opts()) :: result()
   def json(payload, opts \\ []) do
     with {:ok, text} <- json_source(payload, opts),
-         {:ok, value} <- decode(text) do
+         {:ok, value, duplicate?} <- decode(text) do
       pretty = Jason.encode!(value, pretty: true)
       data = pretty |> limit() |> sanitize(:payload)
       result = shown(payload, opts, data)
-      {:ok, %{result | cut: byte_size(pretty) > @max_bytes}}
+      result = %{result | cut: byte_size(pretty) > @max_bytes}
+      {:ok, if(duplicate?, do: Map.put(result, :duplicate_keys, true), else: result)}
     end
   end
 
@@ -184,14 +193,101 @@ defmodule MqttLens.Display do
     end
   end
 
-  # JSON.decode/1 refuses integers with more than 310 digits. The view must show all
-  # digits, and the source is at most @max_bytes, so the conversion time stays small.
+  # The value and whether an object has two equal keys. The decoder does not give the
+  # characters of a number. An integer is exact: Jason writes the same characters for its
+  # value. Each other number (a fraction, an exponent, -0) is replaced in the text with a
+  # marker, a float with the position of the number. So each float that the decoder sees is
+  # a marker, and its callback gives the source characters.
   defp decode(text) do
-    case JSON.decode(text, [], integer: &String.to_integer/1) do
-      {value, _acc, ""} -> {:ok, value}
+    {marked, fragments, colons} = mark_numbers(text, "", [], 0, 0)
+    fragments = fragments |> Enum.reverse() |> List.to_tuple()
+    fragment = fn marker -> elem(fragments, marker |> Integer.parse() |> elem(0)) end
+
+    # JSON.decode/1 refuses integers with more than 310 digits. The view must show all
+    # digits, and the source is at most @max_bytes, so the conversion time stays small.
+    case JSON.decode(marked, [], integer: &String.to_integer/1, float: fragment) do
+      # Each colon outside of a string is one entry of the source.
+      {value, _acc, ""} -> {:ok, value, colons > entries(value)}
       _error_or_trailing_data -> {:error, :invalid_json}
     end
   end
+
+  # Replaces each number of the JSON grammar that is not exact with its marker, and counts
+  # the colons. A marker has a space on each side: text that is not valid JSON stays not
+  # valid.
+  defp mark_numbers(<<>>, out, fragments, _count, colons), do: {out, fragments, colons}
+
+  defp mark_numbers(<<?", rest::binary>>, out, fragments, count, colons) do
+    after_string = skip_string(rest)
+    string = binary_part(rest, 0, byte_size(rest) - byte_size(after_string))
+    mark_numbers(after_string, <<out::binary, ?", string::binary>>, fragments, count, colons)
+  end
+
+  defp mark_numbers(<<char, rest::binary>> = text, out, fragments, count, colons)
+       when char == ?- or char in ?0..?9 do
+    case skip_number(text) do
+      :error ->
+        mark_numbers(rest, <<out::binary, char>>, fragments, count, colons)
+
+      after_number ->
+        literal = binary_part(text, 0, byte_size(text) - byte_size(after_number))
+
+        if exact?(literal) do
+          mark_numbers(after_number, <<out::binary, literal::binary>>, fragments, count, colons)
+        else
+          out = <<out::binary, ?\s, Integer.to_string(count)::binary, ".0 ">>
+          # A copy, so that the fragment does not refer to the whole source.
+          fragments = [Jason.Fragment.new(:binary.copy(literal)) | fragments]
+          mark_numbers(after_number, out, fragments, count + 1, colons)
+        end
+    end
+  end
+
+  defp mark_numbers(<<?:, rest::binary>>, out, fragments, count, colons),
+    do: mark_numbers(rest, <<out::binary, ?:>>, fragments, count, colons + 1)
+
+  defp mark_numbers(<<char, rest::binary>>, out, fragments, count, colons),
+    do: mark_numbers(rest, <<out::binary, char>>, fragments, count, colons)
+
+  defp exact?("-0"), do: false
+  defp exact?(literal), do: not String.contains?(literal, [".", "e", "E"])
+
+  # The text after the number at the start, or :error when no number starts there.
+  defp skip_number(<<?-, rest::binary>>), do: skip_integer(rest)
+  defp skip_number(text), do: skip_integer(text)
+
+  defp skip_integer(<<?0, rest::binary>>), do: skip_fraction(rest)
+
+  defp skip_integer(<<digit, rest::binary>>) when digit in ?1..?9,
+    do: rest |> skip_digits() |> skip_fraction()
+
+  defp skip_integer(_text), do: :error
+
+  defp skip_fraction(<<?., digit, rest::binary>>) when digit in ?0..?9,
+    do: rest |> skip_digits() |> skip_exponent()
+
+  defp skip_fraction(text), do: skip_exponent(text)
+
+  defp skip_exponent(<<e, sign, digit, rest::binary>>)
+       when e in ~c"eE" and sign in ~c"+-" and digit in ?0..?9,
+       do: skip_digits(rest)
+
+  defp skip_exponent(<<e, digit, rest::binary>>) when e in ~c"eE" and digit in ?0..?9,
+    do: skip_digits(rest)
+
+  defp skip_exponent(text), do: text
+
+  defp skip_digits(<<digit, rest::binary>>) when digit in ?0..?9, do: skip_digits(rest)
+  defp skip_digits(text), do: text
+
+  # The entries of all objects of a decoded value.
+  defp entries(%Jason.Fragment{}), do: 0
+
+  defp entries(%{} = object),
+    do: :maps.fold(fn _key, value, sum -> sum + entries(value) end, map_size(object), object)
+
+  defp entries([item | rest]), do: entries(item) + entries(rest)
+  defp entries(_leaf), do: 0
 
   # Counts the open brackets outside of strings, before the decoder sees the text.
   defp too_deep?(_text, depth) when depth > @max_depth, do: true

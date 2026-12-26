@@ -219,6 +219,9 @@ defmodule MqttLensWeb.TopicComponents do
       <p :if={@detail.evicted} id="detail-evicted" class="detail-notice">
         The payload is no longer in memory.
       </p>
+      <p :if={@detail.duplicate_keys} id="detail-duplicate-keys" class="detail-notice">
+        The JSON has a duplicate key. This view shows only one of its values. The text view shows all.
+      </p>
       <p :if={@detail.view_error} id="detail-view-error" class="topics-error">
         {@detail.view_error}
       </p>
