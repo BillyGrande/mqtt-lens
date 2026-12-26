@@ -84,8 +84,12 @@ defmodule MqttLensWeb.TopicsLive do
   @max_view_bytes 65_536
 
   @impl true
-  # Over the socket limit: no Store read.
-  def mount(_params, _session, %{assigns: %{limit_reached: true}} = socket), do: {:ok, socket}
+  # Over a socket limit: no subscription and no Store read, but the same heap limit.
+  # Only a connected socket has this assign.
+  def mount(_params, _session, %{assigns: %{limit_reached: true}} = socket) do
+    limit_heap()
+    {:ok, socket}
+  end
 
   def mount(_params, _session, socket) do
     # Before the first Store read, so that no change is lost between the two.
@@ -146,7 +150,7 @@ defmodule MqttLensWeb.TopicsLive do
 
   def handle_info(_message, socket), do: {:noreply, socket}
 
-  defp start_live_updates do
+  defp limit_heap do
     Process.flag(:max_heap_size, %{
       size: div(@max_heap_bytes, :erlang.system_info(:wordsize)),
       kill: true,
@@ -154,7 +158,10 @@ defmodule MqttLensWeb.TopicsLive do
       # The frames of waiting events are binaries outside the heap.
       include_shared_binaries: true
     })
+  end
 
+  defp start_live_updates do
+    limit_heap()
     :ok = Dispatcher.subscribe()
     :ok = Broker.subscribe_status()
     schedule_notice_tick()
