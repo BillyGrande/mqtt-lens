@@ -111,10 +111,9 @@ defmodule MqttLens.Display do
   def json(payload, opts \\ []) do
     with {:ok, text} <- json_source(payload, opts),
          {:ok, value, duplicate?} <- decode(text) do
-      pretty = Jason.encode!(value, pretty: true)
+      {pretty, cut?} = pretty(value)
       data = pretty |> limit() |> sanitize(:payload)
-      result = shown(payload, opts, data)
-      result = %{result | cut: byte_size(pretty) > @max_bytes}
+      result = %{shown(payload, opts, data) | cut: cut?}
       {:ok, if(duplicate?, do: Map.put(result, :duplicate_keys, true), else: result)}
     end
   end
@@ -288,6 +287,43 @@ defmodule MqttLens.Display do
 
   defp entries([item | rest]), do: entries(item) + entries(rest)
   defp entries(_leaf), do: 0
+
+  # The pretty form of Jason, and whether it is longer than @max_bytes. The full form of a
+  # deep value can be much bigger than its source, so it is made in steps and stops after the
+  # first step over the limit.
+  defp pretty(value) do
+    {print(value, "\n", ""), false}
+  catch
+    {:full, out} -> {out, true}
+  end
+
+  # `line` is the line break and the indentation of the value.
+  defp print([first | rest], line, out) do
+    inner = line <> "  "
+    out = print(first, inner, add(out, "[" <> inner))
+    out = Enum.reduce(rest, out, &print(&1, inner, add(&2, "," <> inner)))
+    add(out, line <> "]")
+  end
+
+  # A number marker is a struct and goes to the last clause.
+  defp print(%{} = object, line, out)
+       when not is_struct(object) and map_size(object) > 0 do
+    inner = line <> "  "
+    [first | rest] = Map.to_list(object)
+    out = print_entry(first, inner, add(out, "{" <> inner))
+    out = Enum.reduce(rest, out, &print_entry(&1, inner, add(&2, "," <> inner)))
+    add(out, line <> "}")
+  end
+
+  defp print(leaf, _line, out), do: add(out, Jason.encode!(leaf))
+
+  defp print_entry({key, value}, line, out),
+    do: print(value, line, add(out, Jason.encode!(key) <> ": "))
+
+  defp add(out, part) do
+    out = <<out::binary, part::binary>>
+    if byte_size(out) > @max_bytes, do: throw({:full, out}), else: out
+  end
 
   # Counts the open brackets outside of strings, before the decoder sees the text.
   defp too_deep?(_text, depth) when depth > @max_depth, do: true
