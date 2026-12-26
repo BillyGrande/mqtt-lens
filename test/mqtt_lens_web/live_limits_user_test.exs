@@ -14,8 +14,11 @@ defmodule MqttLensWeb.LiveLimitsUserTest do
 
   ## Contract
 
-    * `config :mqtt_lens, MqttLensWeb.LiveLimits`, key `sockets_per_user`, default 8, read at
-      run time. A user is the `sub` of the session.
+    * `config :mqtt_lens, MqttLensWeb.LiveLimits`, key `sockets_per_user`, read at run
+      time. A user is the `sub` of the session.
+    * With no key, the limit is 2 x `sockets_per_session` (the value in use at the mount), so
+      8 with no config. A user can thus fill two sessions. An explicit `sockets_per_user`
+      always wins, also when it is above or below this value.
     * A socket is counted only if it has a slot of its session, of its user and of the total.
       A socket that is not counted holds no slot, also while its LiveView runs. It gets the
       assign `limit_reached: true`, as for the limits of `live_limits_test.exs`.
@@ -88,13 +91,44 @@ defmodule MqttLensWeb.LiveLimitsUserTest do
       assert LiveLimits.socket_count() == 8
     end
 
-    test "the default is also used when only other keys are set" do
-      set_limits(sockets_per_session: 100, sockets_total: 100)
-      [one, two] = sessions("user-a", 2)
-      for _ <- 1..8, do: open_counted(one)
+    test "the default is also 8 when only other keys are set" do
+      set_limits(events_per_second: 100, sockets_total: 100)
+      [one, two, three] = sessions("user-a", 3)
+      for token <- [one, two], _ <- 1..4, do: open_counted(token)
 
-      open_limited(one)
-      open_limited(two)
+      open_limited(three)
+    end
+
+    test "with no key the limit is two times the sockets_per_session in use" do
+      set_limits(sockets_per_session: 1)
+      [one, two, three] = sessions("user-a", 3)
+      open_counted(one)
+      open_counted(two)
+      open_limited(three)
+
+      # The page reads the value at its mount: now the limit is 6.
+      set_limits(sockets_per_session: 3)
+      for token <- [one, one, two, two], do: open_counted(token)
+      assert LiveLimits.socket_count() == 6
+      open_limited(three)
+    end
+
+    test "with no key a high sockets_per_session also raises the limit of a user (control)" do
+      # As the setup of the page tests, which open many pages of one user.
+      set_limits(sockets_per_session: 1_000, sockets_total: 1_000)
+      for token <- sessions("user-a", 5), _ <- 1..4, do: open_counted(token)
+      assert LiveLimits.socket_count() == 20
+    end
+
+    test "an explicit sockets_per_user wins, above and below two times the session limit" do
+      set_limits(sockets_per_session: 1, sockets_per_user: 3)
+      [one, two, three, four] = sessions("user-a", 4)
+      for token <- [one, two, three], do: open_counted(token)
+      open_limited(four)
+
+      set_limits(sockets_per_session: 1_000, sockets_per_user: 4)
+      open_counted(four)
+      open_limited(four)
     end
 
     test "the option sockets_per_user is read at each mount" do
@@ -127,7 +161,7 @@ defmodule MqttLensWeb.LiveLimitsUserTest do
 
   describe "sockets that mount at the same time (criterion 2)" do
     test "one user never gets more than the limit" do
-      set_limits(sockets_per_session: 1_000, sockets_total: 1_000)
+      set_limits(sockets_per_session: 1_000, sockets_per_user: 8, sockets_total: 1_000)
 
       for round <- 1..25 do
         tokens = sessions("user-race-#{round}", 5)
