@@ -6,12 +6,12 @@ status: approved
 tags: [authz, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-26T12:00:00Z
+  at: 2026-12-26T01:23:53Z
 verified:
   - by: human:BillyGrande
     at: 2026-11-28T00:00:00Z
 x-mqttlens-source: docs/DESIGN.md §5
-x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1, ml-1qx.2.1.2, ml-1qx.2.1.2.1, ml-1qx.2.1.3, ml-1qx.2.1.5, ml-1qx.2.1.6, ml-1qx.2.1.7, ml-6rc.1, ml-dek.2, ml-dek.3, ml-dek.4, ml-y05.35.2.2, ml-40j.11, ml-40j.14, ml-40j.17, ml-wwz, ml-40j.19]
+x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1, ml-1qx.2.1.2, ml-1qx.2.1.2.1, ml-1qx.2.1.3, ml-1qx.2.1.5, ml-1qx.2.1.6, ml-1qx.2.1.7, ml-6rc.1, ml-dek.2, ml-dek.3, ml-dek.4, ml-y05.35.2.2, ml-40j.11, ml-40j.14, ml-40j.17, ml-wwz, ml-40j.19, ml-gz8, ml-40j.20]
 ---
 
 # Authorization
@@ -111,7 +111,7 @@ PR #37 (ml-1qx.2). The modules are pure. They have no state and make no atoms fr
   - `Role.new/1` returns `{:ok, role}` or `{:error, reason}`. It never raises.
   - The input is a map with string keys only. The keys must be exactly `name`, `groups`, `allow` and `deny`. A missing or unknown key gives `{:error, :bad_keys}`. Atom keys also give `:bad_keys`.
   - `reason` is `:not_a_map`, `:bad_keys`, `:bad_name`, `:bad_groups`, `:bad_allow`, `:bad_deny`, `{:bad_name | :bad_groups, fault}` or `{:bad_filter, :allow | :deny, topic_reason}`. A value that is not a string, or a list with a non-string item, gives the `:bad_*` reason.
-  - Names and groups (ml-wwz): a name and each group has at most 256 bytes, is valid UTF-8, is not empty or only white space, and has no control character (C0, DEL, C1) and none of U+200B–U+200F, U+202A–U+202E, U+2066–U+2069 and U+FEFF. This set is smaller than the display escape set ([web security](/features/web-security.md)). `fault` is `:too_long`, `:invalid_utf8`, `:blank`, `:control_character` or `:invisible_character`. It has no part of the input. The configuration does not start with such a role, and the error names the role and the reason. A group path that starts with `/`, spaces inside a name and letters that are not ASCII are accepted.
+  - Names and groups (ml-wwz): a name and each group has at most 256 bytes, is valid UTF-8, is not empty or only white space, and has no control character (C0, DEL, C1) and no code point of the invisible set (Default_Ignorable_Code_Point). Together this is the escape set of the display for topic names ([web security](/features/web-security.md), "Escape rule and cut rule"), so it also has the variation selectors (for example U+FE0F in emoji) (ml-gz8, PR #182). `role.ex` has its own copy of the list, and a test compares the two sets over all code points (`test/mqtt_lens/authz/role_invisible_names_test.exs`). `fault` is `:too_long`, `:invalid_utf8`, `:blank`, `:control_character` or `:invisible_character`. It has no part of the input. The configuration does not start with such a role, and the error names the role and the reason. A group path that starts with `/`, spaces inside a name and letters that are not ASCII are accepted.
   - `inspect/1` of a `Role` shows only `name` and `groups`, so a log or an error text has no filter.
   - `Role.check/1` is the one validation of a role: name, groups, allow, deny, and every filter through `Topic.validate_filter/1`. An invalid deny filter matches nothing, so it would fail open. `Role.new/1` uses `Role.check/1` and rejects it. `compile/2` and `roles_for_groups/2` also use it (ml-1qx.2.1, ml-1qx.2.1.1). `Role.valid_filters?/1` does not exist any more. This check is needed because the `Role` struct is public: a role made with a struct literal or `struct/2` skips `Role.new/1`.
 - `MqttLens.Authz.Scope` (`lib/mqtt_lens/authz/scope.ex`): struct with `roles` (names), `allow`, `deny` and `view` (lists of filters) and `checked`. The lists default to `[]` and `checked` defaults to `nil`, so the default scope sees nothing. `checked` is a closure that only `compile/2` and `narrow/2` make (private `seal/3`). It holds the filters in a checked, pre-split form (lists of levels). `visible?/2` uses only `checked` and ignores the `allow`, `deny` and `view` fields, which are for display and for `narrow/2`. The parts of a closure are not open to code, so a changed field cannot make the scope wider. `inspect/1` shows only `roles` (`@derive {Inspect, only: [:roles]}`), so no filter and no closure goes into a log. Build a scope only with `compile/2` and `narrow/2`.

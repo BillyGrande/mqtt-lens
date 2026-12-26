@@ -5,10 +5,10 @@ description: Live updates use the LiveView WebSocket.
 status: draft
 tags: [websocket, liveview]
 generated:
-  by: claude-opus-5-5
-  at: 2026-12-12T14:00:00Z
+  by: claude-sonnet-5-6
+  at: 2026-12-26T01:13:45Z
 x-mqttlens-source: docs/DESIGN.md §3, §4.4, §6
-x-mqttlens-beads: [ml-muf]
+x-mqttlens-beads: [ml-muf, ml-y05.35.2.5, ml-40j.20]
 ---
 
 # Context
@@ -24,7 +24,7 @@ Use the LiveView WebSocket (WSS through the reverse proxy) for live updates. The
 - A cross-site WebSocket hijack is a threat (T9). The controls are `check_origin`, the CSRF token in the connect parameters and a SameSite cookie.
 - The CSP allows `connect-src 'self' wss://<host>`.
 - The `/live` socket uses WebSocket only. Long-poll is off (owner decision 2026-12-11, ml-66o). A client that cannot use WebSocket gets no live updates.
-- Limits: WebSocket frame size 64 KiB (`max_frame_size`), 4 sockets per session, 200 sockets in total, 20 events per second per socket.
+- Limits: WebSocket frame size 64 KiB (`max_frame_size`), 4 sockets per session, 8 sockets per user, 200 sockets in total, 20 events per second per socket.
 - The server closes the user's sockets at logout or session deletion.
 - The reverse proxy must forward the WebSocket upgrade and must not close an idle `/live` connection too early. See "Reverse proxy contract" in [deployment](/architecture/deployment.md).
 

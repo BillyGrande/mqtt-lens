@@ -6,9 +6,9 @@ status: draft
 tags: [logging, metrics, audit]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-26T12:00:00Z
+  at: 2026-12-26T01:13:45Z
 x-mqttlens-source: docs/DESIGN.md §9
-x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6, ml-rs6, ml-e68, ml-y05.35.3.2, ml-40j.12, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-irg, ml-afc.5.7, ml-40j.19]
+x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6, ml-rs6, ml-e68, ml-y05.35.3.2, ml-40j.12, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-irg, ml-afc.5.7, ml-40j.19, ml-rre, ml-40j.20]
 ---
 
 # Logging, audit and metrics
@@ -128,6 +128,14 @@ once. The drops after the last line show with a later drop of the same reason.
     also the `cause` of a failed binary construction, which holds the bad value. A frame of an
     unknown shape, also with a wrong type of module, function or fun, becomes `:redacted`. The
     crash report stays; only the unknown value is removed.
+  - In a terminate report of a `GenServer`, a `gen_statem` or a `gen_event`, the process label
+    stays only if it is an atom (also `:undefined`). Each other label becomes `:redacted`. A
+    report with no label gets none. In a `proc_lib` crash report each label becomes `:redacted`
+    (ml-rre, PR #179).
+  - It replaces the error of a supervisor about a message that it does not expect (OTP
+    supervisor, `DynamicSupervisor` and `Task.Supervisor`) with its own text (ml-rre). The text
+    says that the supervisor received an unexpected message and has the pid from the event
+    metadata, not a registered name. It has no part of the message or of the report.
   - It redacts the event values of the emqtt client (a log event with an `mfa` module whose name
     starts with `emqtt`). The event keeps its `msg` text. The values of `data`, `reason`,
     `stacktrace` and all other keys become `:redacted`. This covers `frame_parse_error` with
