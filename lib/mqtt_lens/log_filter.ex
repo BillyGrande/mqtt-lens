@@ -15,7 +15,11 @@ defmodule MqttLens.LogFilter do
       exception becomes its module; any other reason becomes `:redacted`. The last message,
       the state, the queue and the process dictionary are removed. The module names in the
       stack frames stay, so the crash stays visible. A `name` in a terminate report stays only
-      if it is an atom or a pid (a `:global` or `:via` name can hold any value).
+      if it is an atom or a pid (a `:global` or `:via` name can hold any value). The process
+      label of a terminate report stays only if it is an atom, else it becomes `:redacted`.
+    * The errors of a supervisor about a message that it does not expect (OTP supervisor,
+      DynamicSupervisor and Task.Supervisor): the filter replaces the message with its own
+      text. The text has only the pid of the supervisor.
     * A supervisor report keeps only known entries, in their order. In the child (`offender` or
       `started`), the number of arguments replaces the start arguments (`:undefined` if the
       number is not known). The id stays only if it is an atom. The name of the supervisor
@@ -68,6 +72,9 @@ defmodule MqttLens.LogFilter do
   # The metadata keys that stay in a crash event with our own text.
   @crash_meta [:time, :gl, :pid, :domain, :mfa, :file, :line, :request_id, :stream_id]
 
+  # The start of the format of the OTP supervisor for a message that it does not expect.
+  @unexpected_format ~c"Supervisor received unexpected message"
+
   # --- dispatch -------------------------------------------------------------
 
   defp rewrite(%{msg: {:report, %{label: {Task.Supervisor, :terminating}} = report}} = event),
@@ -85,6 +92,12 @@ defmodule MqttLens.LogFilter do
   defp rewrite(%{meta: %{domain: [:elixir, :bandit | _], crash_reason: why}} = event),
     do: crash_event(event, "HTTP request", fn -> why end)
 
+  # A supervisor and a message that it does not expect. The message can hold any value.
+  defp rewrite(%{msg: {@unexpected_format ++ _, _args}} = event), do: unexpected_message(event)
+
+  defp rewrite(%{msg: {:report, %{label: {DynamicSupervisor, :unexpected_msg}}}} = event),
+    do: unexpected_message(event)
+
   defp rewrite(%{msg: {:report, %{label: label} = report}} = event) do
     case rewrite_labeled(label, report) do
       :ignore -> rewrite_emqtt(event)
@@ -93,6 +106,14 @@ defmodule MqttLens.LogFilter do
   end
 
   defp rewrite(event), do: rewrite_emqtt(event)
+
+  # --- unexpected messages of a supervisor ----------------------------------
+
+  # Our own text. No part of the message or of the report goes into it.
+  defp unexpected_message(%{meta: meta} = event) do
+    text = ["Supervisor", pid_text(meta), " received an unexpected message (removed)"]
+    %{event | msg: {:string, text}}
+  end
 
   # --- Task, plain process and HTTP request ---------------------------------
 
@@ -160,6 +181,7 @@ defmodule MqttLens.LogFilter do
     |> put_if_key(:log, [])
     |> Map.update(:client_info, :undefined, &client_info/1)
     |> reduce_name()
+    |> reduce_label()
   end
 
   defp rewrite_labeled({:gen_statem, :terminate}, report) do
@@ -172,6 +194,7 @@ defmodule MqttLens.LogFilter do
     |> put_if_key(:log, [])
     |> Map.update(:client_info, :undefined, &client_info/1)
     |> reduce_name()
+    |> reduce_label()
   end
 
   defp rewrite_labeled({:gen_event, :terminate}, report) do
@@ -180,6 +203,7 @@ defmodule MqttLens.LogFilter do
     |> put_if_key(:last_message, :redacted)
     |> put_if_key(:state, :redacted)
     |> reduce_name()
+    |> reduce_label()
   end
 
   defp rewrite_labeled({:proc_lib, :crash}, %{report: [own, linked]} = report)
@@ -204,6 +228,12 @@ defmodule MqttLens.LogFilter do
     do: %{report | name: :redacted}
 
   defp reduce_name(report), do: report
+
+  # :undefined (no label) is an atom too, thus it stays.
+  defp reduce_label(%{process_label: label} = report) when not is_atom(label),
+    do: %{report | process_label: :redacted}
+
+  defp reduce_label(report), do: report
 
   # --- supervisor reports ---------------------------------------------------
 
