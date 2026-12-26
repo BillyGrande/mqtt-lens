@@ -7,10 +7,11 @@ defmodule MqttLensWeb.LiveLimits do
 
   ## Sockets
 
-  A socket must get one slot of its session and one slot of the total. A slot is a
-  key in a unique `Registry`, so two sockets can never hold the same slot. Thus
-  sockets that mount at the same time cannot go above a limit. The `Registry` frees
-  the slots when the LiveView process stops.
+  A socket must get one slot of its session, one slot of its user (the `sub`, over
+  all sessions) and one slot of the total. A slot is a key in a unique `Registry`,
+  so two sockets can never hold the same slot. Thus sockets that mount at the same
+  time cannot go above a limit. A socket that finds one limit full gives back the
+  slots that it has. The `Registry` frees the slots when the LiveView process stops.
 
   A socket with no slot is not counted. It gets the assign `limit_reached: true`,
   and none of its events reaches `handle_event`. A LiveView must check this assign:
@@ -40,7 +41,8 @@ defmodule MqttLensWeb.LiveLimits do
 
   `config :mqtt_lens, MqttLensWeb.LiveLimits`, read at run time:
   `events_per_second` (20), `excess_disconnect_ms` (10 000), `sockets_per_session`
-  (4), `sockets_total` (200) and `clock` (a function that gives the time in ms).
+  (4), `sockets_per_user` (two times `sockets_per_session`, so 8), `sockets_total`
+  (200) and `clock` (a function that gives the time in ms).
   """
 
   require Logger
@@ -62,6 +64,10 @@ defmodule MqttLensWeb.LiveLimits do
   # `sockets_per_session` permits. More frames can arrive while one event runs. For
   # this, the heap limit of `TopicsLive` (64 MiB, the binaries count) is the limit
   # in bytes: 192 MiB for 3 sockets, 256 MiB for 4.
+  #
+  # One user, over all sessions: `sockets_per_user` permits 8 counted sockets, so
+  # 50 MiB of waiting frames, and 8 x 64 MiB = 512 MiB with the heap limit. A socket
+  # that is not counted has the same heap limit, but it is not in this number.
   @max_waiting 100
 
   @defaults %{
@@ -82,7 +88,7 @@ defmodule MqttLensWeb.LiveLimits do
   @doc "Counts the socket of the calling LiveView and attaches the event limit."
   @spec attach(LiveView.Socket.t(), String.t(), String.t()) :: LiveView.Socket.t()
   def attach(socket, live_socket_id, sub) do
-    limited? = claim_socket(live_socket_id) == :full
+    limited? = claim_socket(live_socket_id, sub) == :full
 
     socket =
       if limited?,
@@ -97,23 +103,32 @@ defmodule MqttLensWeb.LiveLimits do
   defp count(key),
     do: Registry.count_select(@registry, [{{key, :_, :_}, [], [true]}])
 
-  # The session slot comes first, so a session over its limit takes no total slot.
-  defp claim_socket(live_socket_id) do
-    session_key = &{:session, live_socket_id, &1}
+  # The order is session, user, total: a socket over the limit of its session or of
+  # its user never holds a total slot, also for a short time.
+  defp claim_socket(live_socket_id, sub) do
+    per_session = option(:sockets_per_session)
+    per_user = option(:sockets_per_user) || 2 * per_session
 
-    case claim_slot(session_key, option(:sockets_per_session)) do
-      {:ok, key} -> claim_total(key)
-      :full -> :full
-    end
+    claim_slots(
+      [
+        {&{:session, live_socket_id, &1}, per_session},
+        {&{:user, sub, &1}, per_user},
+        {&{:total, &1}, option(:sockets_total)}
+      ],
+      []
+    )
   end
 
-  defp claim_total(session_key) do
-    case claim_slot(&{:total, &1}, option(:sockets_total)) do
-      {:ok, _key} ->
-        :ok
+  # A refused LiveView continues to run, so it must give back its slots itself.
+  defp claim_slots([], _held), do: :ok
+
+  defp claim_slots([{key_fun, limit} | rest], held) do
+    case claim_slot(key_fun, limit) do
+      {:ok, key} ->
+        claim_slots(rest, [key | held])
 
       :full ->
-        :ok = Registry.unregister(@registry, session_key)
+        Enum.each(held, &Registry.unregister(@registry, &1))
         :full
     end
   end
