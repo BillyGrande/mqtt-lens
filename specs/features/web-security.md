@@ -6,9 +6,9 @@ status: draft
 tags: [web-security, csp, xss]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-26T12:00:00Z
+  at: 2026-12-26T01:13:45Z
 x-mqttlens-source: docs/DESIGN.md §6
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1, ml-afc.12.2, ml-dek, ml-dek.1, ml-dek.6, ml-afc.11, ml-sma, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-40j.11, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-mzu, ml-bf6, ml-40j.19]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1, ml-afc.12.2, ml-dek, ml-dek.1, ml-dek.6, ml-afc.11, ml-sma, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-40j.11, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-mzu, ml-bf6, ml-40j.19, ml-y05.35.2.5, ml-y05.35.2.4, ml-40j.20]
 ---
 
 # Web security
@@ -65,7 +65,9 @@ Topic names and payloads come from A3. They are hostile input.
 - No `phx-hook` reads payload data into `innerHTML`. Hooks get data only through
   `textContent` (a review rule; the MVP plans no hooks that display data).
 - JSON view: decode with the built-in `JSON` module (string keys), then pretty-print with
-  `Jason.encode!(value, pretty: true)`, then render as escaped text in `<pre>`.
+  `Jason.encode!(value, pretty: true)`, then render as escaped text in `<pre>`. A number shows
+  with the characters of the source, and a duplicate key gives a notice ("JSON view: duplicate
+  keys and numbers").
 - No auto-links, no Markdown, no images from payloads.
 - Binary payloads (not valid UTF-8) show as hex only.
 - Control characters (C0, DEL, C1) and bidi or invisible characters are shown as visible
@@ -120,6 +122,22 @@ The 64 KiB display cut:
   that are not valid UTF-8 show as hex only.
 - The result of the cut tells the original size and that a cut occurred.
 
+### JSON view: duplicate keys and numbers (as built, ml-y05.35.2.4, PR #181)
+
+- When an object at any level has a duplicate key, the view shows one entry for the key, with
+  the first value of the source. Keys are compared after the decode of the escapes, so `"a"`
+  and `"\u0061"` are the same key.
+- The result of `Display.json` then has `duplicate_keys: true`, also when the duplicate is
+  behind the display cut. A result with no duplicate has no such key. An error result has none.
+- The detail panel then shows this notice in the JSON view, with the id
+  `detail-duplicate-keys` and the style of the other notices: `The JSON has a duplicate key.
+  This view shows only one of its values. The text view shows all.` The notice has no part of
+  the payload. The text view and the hex view do not show it.
+- A number shows with the characters of the source (for example `1e-999`, `1.0`, `1E5`, `-0`,
+  `0.10`, or an integer with 20 digits). `1e400` is valid JSON, so the view shows it. A string
+  or a key that looks like a number stays a string.
+- The key sequence of the view is the sequence of the decoded object, not of the source.
+
 Trusted Types: LiveView's client applies server HTML with DOM patching, so
 `trusted-types 'none'` would break the app. Server-side escaping is the main control. The CSP
 blocks inline and third-party scripts, so an injection that gets through cannot run a script
@@ -169,6 +187,7 @@ that is not on our origin.
 | LiveView events per socket | 20 per second (excess events ignored, then disconnect after 10 s of excess) |
 | Waiting messages of one LiveView at an event | 100 (above it, the LiveView stops and the event does not run) |
 | LiveView sockets per session | 4 |
+| LiveView sockets per user (`sub`), over all sessions | 2 x the limit per session, so 8 |
 | LiveView sockets in total | 200 |
 | WebSocket frame size | 64 KiB (`max_frame_size` in the `websocket` options of the `/live` socket). The limit is 65 536 bytes for the full frame on the wire (header, mask key and payload), as Bandit counts it. A larger frame closes the socket with code 1009. |
 | WebSocket message in fragments | 65 536 bytes (`max_fragmented_message_size`, public endpoint). A larger message closes the socket with code 1009. |
@@ -211,8 +230,9 @@ The `/auth/*` rate limit is part of M4 (owner decision 2026-12-09, D9, task ml-a
 
 ### LiveView limits: what the user sees (owner decision 2026-12-12, D3, ml-dek.6)
 
-- Socket limit. When a connected socket is above the limit (the fifth socket of one session,
-  or socket 201 in total), the LiveView mounts and shows only this fixed text:
+- Socket limits. When a connected socket is above a limit (the fifth socket of one session,
+  the ninth socket of one user over all sessions, or socket 201 in total), the LiveView mounts
+  and shows only this fixed text:
   `Too many open tabs. Close a tab and reload.` The text contains no user data and no config
   value.
   - The LiveView does not subscribe to the `Dispatcher`. It reads no `Store` data.
@@ -230,9 +250,15 @@ The `/auth/*` rate limit is part of M4 (owner decision 2026-12-09, D9, task ml-a
 
 As built (ml-dek.6, PR #113): `MqttLensWeb.LiveLimits`.
 
-- A socket takes one slot of its session and one slot of the total in a unique `Registry`, so
-  sockets that mount at the same time cannot go above a limit. No committed test covers this.
-- A socket above a limit is not counted. It ignores all events, and it has the event limit
+- A socket takes one slot of its session, one slot of its user (ml-y05.35.2.5, PR #180) and
+  one slot of the total, in this sequence, in a unique `Registry`. So sockets that mount at the
+  same time cannot go above a limit. A committed test covers this for the limit of the user
+  (`test/mqtt_lens_web/live_limits_user_test.exs`). A socket that finds one limit full gives
+  back the slots that it has. The `Registry` frees the slots when the LiveView process stops.
+- The user is the `sub`, compared exactly. The limit of the user does not add the `sub` to a
+  log line or a metric.
+- A socket above a limit is not counted. It has the same heap limit as a counted socket
+  ([resource safety](/architecture/resource-safety.md)). It ignores all events, and it has the event limit
   too. The app writes no log line for it.
 - The event window is 1 000 ms. An ignored event reaches no later hook and no `handle_event`,
   so it writes no `authz_denied` line.
@@ -240,7 +266,11 @@ As built (ml-dek.6, PR #113): `MqttLensWeb.LiveLimits`.
   logs `rate_limited` with `sub` at level `:warning`.
 - LiveView runs no socket hook for the events of a `LiveComponent`. The app has none today.
 - The values are in `config :mqtt_lens, MqttLensWeb.LiveLimits` (`events_per_second`,
-  `excess_disconnect_ms`, `sockets_per_session`, `sockets_total`, `clock`).
+  `excess_disconnect_ms`, `sockets_per_session`, `sockets_per_user`, `sockets_total`,
+  `clock`). They are read at run time.
+- With no `sockets_per_user` key, the limit of a user is 2 x `sockets_per_session` (the value
+  in use), so 8 by default. An explicit value wins. The key is not a setting of
+  `mqtt-lens.toml`.
 - As built (ml-y05.35.2.1, PR #140): before each event, also an ignored one, the hook reads the
   length of the mailbox. With more than 100 waiting messages the LiveView stops with
   `{:shutdown, :rate_limited}` and logs `rate_limited` with `sub` and `limit=live_events`. The
@@ -332,7 +362,8 @@ The trusted proxy CIDRs come from the top-level config key `trusted_proxies` (ow
 2. **Reconnect after the event limit stop (D3).** After the LiveView stops, the client
    reconnects and gets a new socket with a new event window. A client that sends events in a
    loop can repeat the cycle: 10 s of excess, stop, reconnect. Each cycle has one `rate_limited`
-   log line and one mount. The socket limits (4 per session, 200 in total) still apply. Open:
+   log line and one mount. The socket limits (4 per session, 8 per user, 200 in total) still
+   apply. Open:
    is a block for some time after the stop necessary? Proposal: no for the MVP.
 # Citations
 

@@ -6,9 +6,9 @@ status: draft
 tags: [resource-safety, beam, dos]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-26T12:00:00Z
+  at: 2026-12-26T01:13:45Z
 x-mqttlens-source: docs/DESIGN.md §7.3-7.5
-x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10, ml-dek.5, ml-dek.4, ml-40j.9, ml-4by, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-40j.16, ml-y05.35.2.3, ml-40j.19]
+x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10, ml-dek.5, ml-dek.4, ml-40j.9, ml-4by, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-40j.16, ml-y05.35.2.3, ml-40j.19, ml-y05.35.2.5, ml-40j.20]
 ---
 
 # Store limits (T6)
@@ -255,8 +255,10 @@ log event and the metrics are built (ml-y05.35.3.2, PR #145;
 - `Broker`, `Store` and `Dispatcher` use `:message_queue_data, :off_heap`.
 - The message list in the UI is a LiveView stream with `limit: 200`, so neither the server
   process nor the browser keeps all messages.
-- As built (ml-dek.4, PR #119): `TopicsLive` sets the heap limit (64 MiB, in words) only on a
-  connected mount under the socket limit. The static render runs in the HTTP request process
+- As built (ml-dek.4, PR #119, and ml-y05.35.2.5, PR #180): `TopicsLive` sets the heap limit
+  (64 MiB, in words) on each connected mount, also on a socket that is above a socket limit.
+  Such a socket has no `Dispatcher` or `Broker` status subscription and reads no `Store` data.
+  The static render runs in the HTTP request process
   and has no limit; it takes its tree from the shared cache. The mailbox check is `Dispatcher.overloaded?/0` at each batch and
   at each `:resync` (ml-y05.35.2.3), then `Dispatcher.drain/0` and one resync. A paused page
   drops each batch and `:resync` and does not do the check.
@@ -281,6 +283,12 @@ log event and the metrics are built (ml-y05.35.3.2, PR #145;
   most 64 KiB, so 100 frames are 6.25 MiB, and 25 MiB for the 4 sockets of one session. More
   frames can arrive while one event runs. For this, the heap limit of `TopicsLive` (64 MiB,
   binaries included) is the limit in bytes: 256 MiB for 4 sockets.
+- One user, over all sessions (ml-y05.35.2.5): by default the limit of a user permits 8 counted
+  sockets ([web security](/features/web-security.md), "Request limits"). So the waiting frames
+  are 50 MiB, and the heap limit gives at most 8 x 64 MiB = 512 MiB.
+- Residual: a socket that is not counted has the same heap limit, but it is not in these
+  numbers. Only the connection limit of the public endpoint (800) limits the number of these
+  sockets.
 - Test: `test/mqtt_lens_web/live_limits_mailbox_test.exs`.
 
 ## Shared topic trees (as built, ml-y05.35.2.2, PR #142)

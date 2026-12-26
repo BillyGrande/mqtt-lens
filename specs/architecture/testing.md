@@ -6,9 +6,9 @@ status: draft
 tags: [testing]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-24T09:54:56Z
+  at: 2026-12-26T01:13:45Z
 x-mqttlens-source: docs/DESIGN.md §11
-x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9, ml-dek.7, ml-46y, ml-627.2, ml-40j.2, ml-40j.7, ml-4by, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-627.3, ml-40j.11, ml-40j.14, ml-y05.35.3.1, ml-y05.35.3.2, ml-y05.35.3.3, ml-40j.16, ml-y05.35.3.4, ml-y05.35.1.5, ml-y05.35.1.3, ml-y05.35.1.6, ml-56g, ml-40j.17, ml-40j.18]
+x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9, ml-dek.7, ml-46y, ml-627.2, ml-40j.2, ml-40j.7, ml-4by, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-627.3, ml-40j.11, ml-40j.14, ml-y05.35.3.1, ml-y05.35.3.2, ml-y05.35.3.3, ml-40j.16, ml-y05.35.3.4, ml-y05.35.1.5, ml-y05.35.1.3, ml-y05.35.1.6, ml-56g, ml-40j.17, ml-40j.18, ml-rre, ml-y05.35.2.5, ml-y05.35.2.4, ml-40j.20]
 ---
 
 # Tests
@@ -211,6 +211,16 @@ and of the workflow with fake commands, with no Docker and no cluster.
 - `test/mqtt_lens_web/live/topics_live_tree_cost_test.exs` checks the builds of the shared
   topic tree. A property test compares the shared tree with a direct access check for random
   roles.
+
+## Log, socket limit and JSON view tests (as built, PR #179 to #181)
+
+- `test/mqtt_lens/log_filter_labels_test.exs` checks the process labels and the unexpected
+  messages of a supervisor in the log.
+- `test/mqtt_lens_web/live_limits_user_test.exs` checks the limit of sockets of a user and the
+  heap limit of a refused socket.
+- `test/mqtt_lens/display_json_source_test.exs` and
+  `test/mqtt_lens_web/live/topics_live_json_notice_test.exs` check the duplicate keys, the
+  source numbers and the notice of the JSON view.
 
 ## Metrics, notice, parser and page tests (as built, PR #144 to #153)
 

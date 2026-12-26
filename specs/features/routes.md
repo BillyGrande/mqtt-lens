@@ -6,9 +6,9 @@ status: draft
 tags: [routes, liveview]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-26T12:00:00Z
+  at: 2026-12-26T01:13:45Z
 x-mqttlens-source: docs/DESIGN.md §4.4
-x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml-afc.11, ml-dek.3, ml-dek.4, ml-ljf, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.3, ml-40j.14, ml-40j.15, ml-40j.16, ml-y05.35.3.4, ml-40j.17, ml-bf6, ml-y05.35.2.3, ml-40j.19]
+x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml-afc.11, ml-dek.3, ml-dek.4, ml-ljf, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.3, ml-40j.14, ml-40j.15, ml-40j.16, ml-y05.35.3.4, ml-40j.17, ml-bf6, ml-y05.35.2.3, ml-40j.19, ml-y05.35.2.5, ml-40j.20]
 ---
 
 # Routes and LiveViews
@@ -86,7 +86,7 @@ Detail:
   and the payload as text, JSON or hex. A binary payload shows as hex in the text view. It
   also shows if the payload is cut or no longer in memory.
 
-Live updates (only a connected page under the socket limit):
+Live updates (only a connected page under the socket limits):
 
 - The page subscribes to the `Dispatcher` before its first read of the tree and of the
   `Store`, and sets the heap
@@ -160,9 +160,10 @@ no host name, subscribe root, reason text of the broker or number of topics.
   A forbidden topic gives no count in the render.
 - The M6 task ml-dek.5 shows the count in the topic detail only. See concern 3 for the tree.
 
-## Socket limit (owner decision 2026-12-12, D3, ml-dek.6)
+## Socket limits (owner decision 2026-12-12, D3, ml-dek.6)
 
-Above the socket limit (4 sockets per session or 200 sockets in total), `TopicsLive` mounts and
+Above a socket limit (4 sockets per session, 8 sockets per user over all sessions, or 200
+sockets in total; the numbers are the defaults), `TopicsLive` mounts and
 shows only the fixed text `Too many open tabs. Close a tab and reload.` It does not subscribe
 to the `Dispatcher`, reads no `Store` data and does not redirect. There is no new route. The
 full rule is in [web security](/features/web-security.md), "LiveView limits: what the user

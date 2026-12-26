@@ -6,9 +6,9 @@ status: draft
 tags: [architecture, otp]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-26T12:00:00Z
+  at: 2026-12-26T01:13:45Z
 x-mqttlens-source: docs/DESIGN.md §3
-x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1, ml-mna.6, ml-mna.1.12, ml-dek, ml-dek.5, ml-afc.11, ml-dek.6, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-y05.35.3.3, ml-e68, ml-40j.16, ml-40j.18, ml-226, ml-afc.5.7, ml-40j.19]
+x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1, ml-mna.6, ml-mna.1.12, ml-dek, ml-dek.5, ml-afc.11, ml-dek.6, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-y05.35.3.3, ml-e68, ml-40j.16, ml-40j.18, ml-226, ml-afc.5.7, ml-40j.19, ml-rre, ml-40j.20]
 ---
 
 # Supervision tree
@@ -230,7 +230,9 @@ processes they can contain topics, payloads and the broker password. Thus:
   crash reports of all processes (`{:gen_server, :terminate}`, `{:gen_statem, :terminate}`,
   `{:proc_lib, :crash}`). In each stack frame it puts the arity in place of the arguments. It
   keeps the reason only if it is an atom; an exception becomes its module name; any other reason
-  becomes `:redacted`. It is added with `:logger.add_primary_filter/2`, so it runs before
+  becomes `:redacted`. It also
+  reduces the process label of a terminate report and replaces the supervisor errors about an
+  unexpected message (ml-rre; [observability](/architecture/observability.md)). It is added with `:logger.add_primary_filter/2`, so it runs before
   `:logger_translator`. It also covers the crash lines of a `Task`, of a plain process and of an
   HTTP request (ml-e68, PR #146; the rules are in
   [observability](/architecture/observability.md)).
