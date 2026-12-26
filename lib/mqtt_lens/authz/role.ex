@@ -17,6 +17,19 @@ defmodule MqttLens.Authz.Role do
   # For the name and for each group.
   @max_text_bytes 256
 
+  # The same set as the topic-mode escape set of MqttLens.Display: the control characters
+  # and the code points with the Unicode property Default_Ignorable_Code_Point. The list is
+  # written again here. test/mqtt_lens/authz/role_invisible_names_test.exs compares the two
+  # sets over all code points, so change them together.
+  defguardp is_control(cp) when cp <= 0x1F or cp in 0x7F..0x9F
+
+  defguardp is_invisible(cp)
+            when cp in [0x00AD, 0x034F, 0x061C, 0x3164, 0xFEFF, 0xFFA0] or
+                   cp in 0x115F..0x1160 or cp in 0x17B4..0x17B5 or cp in 0x180B..0x180F or
+                   cp in 0x200B..0x200F or cp in 0x202A..0x202E or cp in 0x2060..0x206F or
+                   cp in 0xFE00..0xFE0F or cp in 0xFFF0..0xFFF8 or cp in 0x1BCA0..0x1BCA3 or
+                   cp in 0x1D173..0x1D17A or cp in 0xE0000..0xE0FFF
+
   @derive {Inspect, only: [:name, :groups]}
   defstruct name: nil, groups: [], allow: [], deny: []
 
@@ -109,13 +122,8 @@ defmodule MqttLens.Authz.Role do
     end
   end
 
-  # The same set as the escape set of MqttLens.Display.
-  defp char_fault(cp) when cp <= 0x1F or cp in 0x7F..0x9F, do: :control_character
-
-  defp char_fault(cp)
-       when cp in 0x200B..0x200F or cp in 0x202A..0x202E or cp in 0x2066..0x2069 or cp == 0xFEFF,
-       do: :invisible_character
-
+  defp char_fault(cp) when is_control(cp), do: :control_character
+  defp char_fault(cp) when is_invisible(cp), do: :invisible_character
   defp char_fault(_cp), do: nil
 
   defp filters(list, kind, error) do
