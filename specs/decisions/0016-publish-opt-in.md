@@ -1,19 +1,20 @@
 ---
 type: decision
 title: Sending payloads as an explicit opt-in (option A)
-description: PLANNED, not in the code. Users with a publish role can send payloads. It must also work with an anonymous broker that does not change (option A). The default is no sending. A second broker user with a narrow ACL (option B) stays the recommended control.
+description: PLANNED, not in the code. Users with a publish role can send payloads. The app can also use an anonymous broker (option A). The default is no sending. A second broker user with a narrow ACL (option B) stays the recommended control.
 status: draft
 tags: [mqtt, publish, authz, security]
 generated:
   by: claude-opus-5-6
-  at: 2026-12-28T18:40:00Z
+  at: 2026-12-28T18:40:45Z
 x-mqttlens-beads: [ml-orl, ml-orl.1]
 ---
 
 # Context
 
 Owner decision 2026-12-28 (epic ml-orl). After the read-only app, users of specific roles can
-send payloads. **This is planned. The code has no publish function now.**
+send payloads, also through a broker with anonymous access. **This is planned. The code has no
+publish function now.**
 
 [Decision 0013](/decisions/0013-broker-and-provider-agnostic.md), point 3, already plans the
 `publish` key of a role, a second MQTT connection with a second broker user, an audit log and a
@@ -34,12 +35,12 @@ publish ACL.
 
 - For: the broker blocks each topic that is not in the ACL, also when the app has a fault or the
   pod is compromised.
-- Against: the broker must have authentication and an ACL for each user.
+- Against: the broker must have authentication, an ACL for each user, and TLS.
 
 # Decision
 
-1. **The owner chose option A.** The app must work with an anonymous broker that does not
-   change.
+1. **The app supports option A** (choice of the owner), because some brokers cannot change. It
+   supports option B with the same code.
 2. **The default is no sending.** Without an explicit opt-in the app cannot send. Each wrong
    combination of settings stops the start (fail closed).
 3. Sending on an anonymous connection needs its own setting, `publish.anonymous = true`. It is
@@ -54,16 +55,24 @@ publish ACL.
 7. The first version sends only with QoS 0 and never sends a retained message.
 8. No code comes before the owner approves this decision, [publish](/features/publish.md) and
    the "Publish" section of the [threat model](/architecture/threat-model.md).
-9. Sending stays off in a public deployment until the M8 security review (ml-627) passes and the
-   checks in the threat model, "Checks before sending is on", pass.
-10. The deployment owner accepts the residual risk of option A in writing, with the list of the
-    allowed topics.
+9. During the implementation, a stop in the code keeps sending off in each release. It goes away
+   only after the security review of the code and the M8 security review (ml-627) pass. After
+   that, sending stays off in each public deployment until the checks of the threat model, "Checks
+   before sending is on", pass.
+10. The owner of each deployment that uses option A accepts its residual risk in writing, with the
+    list of the allowed topics.
+11. Option B needs TLS to the broker. Without TLS the start stops, because the password of the
+    second broker user would be readable on the network. Option A starts without TLS, with a
+    warning.
 
 # Consequences
 
 - With option A, a fault in the permission check of the app has no second control outside the
   app. The controls inside the app are: two independent topic lists, the confirmation, the
-  limits, the send window after the login and the audit log.
+  limits and the audit log. The send window after the login limits only how long old groups have
+  an effect.
+- The app starts no send after its deadline. It cannot promise that the network or the broker
+  does not deliver a message late.
 - The app becomes a path from the internet to the broker. Before this decision, a person needed
   access to the broker network to send a message.
 - The rule "the app never publishes" changes to "only the send connection publishes, and only
@@ -73,8 +82,8 @@ publish ACL.
   is not true with `broker.anonymous = true`.
 - The start stops with `insecure_http_issuer = true` and sending on. Thus the Docker Compose
   beta cannot send until ml-627.1 is complete.
-- The change from option A to option B needs only a broker user, a secret file and a change of
-  the settings.
+- The change from option A to option B needs only a broker user, TLS to the broker, a secret file
+  and a change of the settings.
 - Details: [publish](/features/publish.md).
 
 # Concerns and open questions

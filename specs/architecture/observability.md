@@ -6,7 +6,7 @@ status: draft
 tags: [logging, metrics, audit]
 generated:
   by: claude-opus-5-6
-  at: 2026-12-28T18:40:00Z
+  at: 2026-12-28T18:40:45Z
 x-mqttlens-source: docs/DESIGN.md §9
 x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6, ml-rs6, ml-e68, ml-y05.35.3.2, ml-40j.12, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-irg, ml-afc.5.7, ml-40j.19, ml-rre, ml-40j.20, ml-orl, ml-orl.1]
 ---
@@ -97,9 +97,12 @@ The rules are in [publish](/features/publish.md), section 6. The code has none o
 and metrics now.
 
 - `publish_start`: one audit line immediately before a send.
-- `publish_result`: one audit line for each send and each refusal, with `sub`, topic, size, QoS,
-  retain, result, reason and time. The payload is never in the line. The line has a keyed hash
-  of it (`payload_mac`).
+- `publish_result`: one audit line for each send and each refusal, with `sub`, `session_ref`,
+  topic, size, QoS, retain, result, reason and time. P6.1 names the exceptions. The payload is
+  never in the line. The line has a keyed hash over the `send_id` and the payload
+  (`payload_mac`).
+- `session_ref`: a random value for each session that gives no access. `login_success` gets the
+  same field.
 - The audit lines are JSON objects on standard output. They do not go through the `Logger`,
   because its overload protection can drop lines. If the app cannot write `publish_start`, it
   does not send.
@@ -108,10 +111,12 @@ and metrics now.
 - `publish_anonymous`: level `:warning`, one time for each application start, only with
   `publish.enabled = true` and `publish.anonymous = true`. It has the rules of
   `broker_anonymous`: a fixed text that starts with `INSECURE:`, and no config value. The text
-  says that the checks of the app are the only control for sent messages.
+  says that the checks of the app are the only control for sent messages. With
+  `broker.tls = false`, a second fixed text says that the connection is not encrypted.
 - `publish_connected` and `publish_disconnected`: as `broker_connected` and
   `broker_disconnected`, for the send connection, with only a reduced reason.
-- `publish_audit_failed`: level `:error`, when the app cannot write an audit line. It has no
+- `publish_audit_failed`: level `:error`, when the app cannot write an audit line. It has the
+  `send_id` and the field `line`. `line` = `start` means that the app did not send. It has no
   topic, no `sub` and no payload.
 - `filter_parameters` gets the key `payload`.
 - Metrics: `publish_requests_total` (counter, label `result` with the values `sent`, `refused`

@@ -6,7 +6,7 @@ status: draft
 tags: [mqtt, broker]
 generated:
   by: claude-opus-5-6
-  at: 2026-12-28T18:40:00Z
+  at: 2026-12-28T18:40:45Z
 x-mqttlens-source: docs/DESIGN.md §7.1-7.2
 x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-mna.10, ml-mna.6, ml-mna.5.2, ml-y05.33, ml-40j.8, ml-40j.10, ml-40j.13, ml-y05.35.3.3, ml-40j.16, ml-y05.35.3.4, ml-40j.17, ml-40j.19, ml-orl, ml-orl.1]
 ---
@@ -102,7 +102,7 @@ The planned send function does not change this rule. The read connection stays s
 and its client gets no send function. Sending is not in the code. It will use a second connection
 ([publish](/features/publish.md), section 3):
 
-- Recommended (option B): a second broker user with a narrow publish ACL.
+- Recommended (option B): a second broker user with a narrow publish ACL. It needs `tls = true`.
 - Option A: a second anonymous connection, only for a broker with `anonymous = true` and only
   with its own opt-in ([decision 0016](/decisions/0016-publish-opt-in.md)).
 

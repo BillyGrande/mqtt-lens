@@ -6,7 +6,7 @@ status: draft
 tags: [mqtt, publish, authz, security]
 generated:
   by: claude-opus-5-6
-  at: 2026-12-28T18:40:00Z
+  at: 2026-12-28T18:40:45Z
 x-mqttlens-beads: [ml-orl, ml-orl.1]
 ---
 
@@ -24,8 +24,9 @@ tense for the planned behaviour.
   `[publish]` table, a role with a `publish` list and, for an anonymous broker, one more key.
 - A user can send only to a topic that a role of the user permits **and** that the deployment
   permits.
-- Each send has two steps: prepare and confirm. The app sends a message at most one time and
-  never sends it late.
+- Each send has two steps: prepare and confirm. The app sends a message at most one time. It
+  starts no send after the deadline. The network or the broker can still deliver a message late
+  (P3.13).
 - Each send and each refusal is in the audit log. If the app cannot write the audit line, it
   does not send.
 - The read connection stays subscribe-only. `allow` and `deny` keep their meaning.
@@ -60,8 +61,11 @@ publish = ["lab/test/+/set"]
 - P1.4 `publish` gives no read access. `allow` gives no permission to send. A user can have the
   permission to send to a topic that the user cannot read.
 - P1.5 The permission is a separate compiled value, `MqttLens.Authz.PublishScope`. It is never
-  a part of the read `Scope`, and no function takes one in place of the other. It has the same
-  protection as the `Scope`: a sealed closure, and each hand-made value permits nothing.
+  a part of the read `Scope`, and no function takes one in place of the other. It is a sealed
+  closure, and each hand-made value permits nothing. The module `MqttLens.Authz.PublishScope`
+  makes the closure, and its check accepts only a closure of this module. The check of the
+  `Scope` accepts only a closure of `MqttLens.Authz`. Thus a `Scope` with a publish closure
+  shows nothing, and a `PublishScope` with a read closure permits nothing. A test shows both.
 - P1.6 If a role in the list is invalid, no user gets a permission to send (fail closed).
 - P1.7 The permission is compiled at login and is in the server-side session. The view filter
   of the page has no effect on it.
@@ -79,6 +83,7 @@ out of range stops the start, also with `enabled = false`.
 | `client_id` | string | client ID of the read connection, cut to 60 bytes, and `-pub` | Same rules as `broker.client_id`. |
 | `allowed_topics` | array of strings | required if `enabled = true` | The topics that the deployment permits for all users. 1 to 32 filters with the rules of P1.2. With `anonymous = true`: 1 to 16 exact topic names, with no wildcard. |
 | `send_window_minutes` | integer | `15` | 1 to 60 (section 7). |
+| `require_fresh_login` | boolean | `false` | `true`: the send window needs a real new login at the provider (P7.8). |
 | `max_payload_bytes` | integer | `4096` | 1 to 16384 (section 5). |
 | `user_events_per_minute` | integer | `20` | 2 to 120 (section 5). |
 | `total_sends_per_minute` | integer | `30` | 1 to 600 (section 5). |
@@ -102,12 +107,23 @@ rules of the `mqtt_password` entry ([broker ingest](/features/broker-ingest.md))
   6. The two connections have the same client ID.
   7. `allowed_topics` is missing, empty or not valid for the mode.
   8. `oidc.insecure_http_issuer = true`.
+  9. `publish.anonymous = false` and `broker.tls = false`. Without TLS, a person on the network
+     path can read the password of the second broker user and send with no check of the app.
 - P2.4 `broker.anonymous = true` alone never permits sending. `broker.anonymous = true` with a
   second broker user (`publish.anonymous = false`) is a valid combination, and it is better
   than option A.
 - P2.5 With `enabled = true` and `anonymous = true`, the app logs one `INSECURE:` warning at each
-  start (event `publish_anonymous`, [observability](/architecture/observability.md)).
+  start (event `publish_anonymous`, [observability](/architecture/observability.md)). With
+  `broker.tls = false` the app starts, because option A has no password to protect. The warning
+  then also says that the connection is not encrypted and that a person on the network path can
+  read and change the messages.
 - P2.6 No default config and no example file that runs as it is sets `publish.enabled = true`.
+- P2.7 During the implementation, the code has a stop: `publish.enabled = true` stops each
+  start, and no setting or environment variable changes this. Only a test build can go past the
+  stop, with a value that is fixed at compile time. A check of the release image shows that the
+  image does not start with `publish.enabled = true`. The stop goes away only after the security
+  review of the code and the M8 security review pass
+  ([threat model](/architecture/threat-model.md), "Checks before sending is on").
 
 # 3. The send connection
 
@@ -132,10 +148,33 @@ rules of the `mqtt_password` entry ([broker ingest](/features/broker-ingest.md))
 - P3.9 There is no send queue. The connection handles one send at a time:
   - A request has a deadline of 2 s after the confirmation. The process checks the deadline
     immediately before the send. After the deadline it does not send (`expired`).
-  - If the MQTT client does not answer in 3 s, the process stops this client and closes the
-    connection. The result is `unknown`.
+  - If the MQTT client does not answer in 3 s, the process kills this client. It does not ask
+    the client to stop, because a client that hangs in a send does not answer. The result is
+    `unknown`.
   - The page waits for at most 6 s. Then the result is `unknown`.
   - After a reconnect the app sends nothing again.
+- P3.10 **After the call of the MQTT client starts, each result that is not `ok` is `unknown`**:
+  an error, an exit of the client or a timeout. It is never `refused`, because the message is
+  possibly on the network. The process catches the exit, does not try again and sends nothing
+  again. Only a failure before this call is `refused`.
+- P3.11 The TCP socket of the send connection, also below TLS, has these options, so that old data
+  does not stay in it for a long time:
+  - A send timeout of 2 s that closes the socket.
+  - A TCP user timeout of 5 s: the operating system closes the connection when the other side
+    does not confirm data in this time.
+  - Linger on with 0 s: when the socket closes, the data that is not sent is removed.
+- P3.12 With `protocol_version = "5.0"`, each message has a Message Expiry Interval of 5 s. A
+  broker that obeys MQTT 5 then does not give the message to a device that connects later. MQTT
+  3.1.1 has no such property, and the app sends none. The expiry argument of the send function of
+  the MQTT library is not used: it has no effect with QoS 0.
+- P3.13 The rule of the app is: **it starts no send after the deadline.** It is not a promise
+  about the delivery. These cases stay possible:
+  - The network stops after the send. The operating system can send the data again until the
+    timeout of P3.11. A proxy between the app and the broker can keep it longer.
+  - The broker keeps the message for a device that is not connected. With MQTT 3.1.1 there is no
+    time limit from the app.
+  - The connection of the browser is slow. The confirmation can come to the server up to 60 s
+    after the draft was made (P4.9). The 2 s start only then.
 
 # 4. The send events
 
@@ -166,16 +205,32 @@ obey the event rule of [authorization](/features/authorization.md).
   Reason: a retained message stays in the broker and acts on each device that connects later.
 - P4.6 An event with one more key (for example `qos` or `retain`) is rejected with
   `unexpected_key`. A value that is too long for P4.1 or P4.3, or that is not UTF-8, is rejected
-  too. `MqttLensWeb.LiveEvents` does this, as for each other event.
+  too. `MqttLensWeb.LiveEvents` does this, as for each other event. LiveView itself adds some
+  keys. Only these keys are dropped, and their values are never read:
+
+  | Event | Binding | Dropped keys |
+  |---|---|---|
+  | `prepare_publish` | `phx-submit` of the form | `_unused_topic`, `_unused_payload` |
+  | `confirm_publish` | `phx-click` of a button | `value` |
+  | `cancel_publish` | `phx-click` of a button | `value` |
+
+  The submit button of the form has no `name`.
 - P4.7 The form has no `phx-change`, so no form recovery sends a payload after a reconnect.
   Query parameters never fill the form. No HTTP route sends a message.
 
 ## Confirmation
 
-- P4.8 After `prepare_publish` the page shows the topic, the number of bytes, the payload with
-  the escape rule of the payload views, `QoS 0` and `not retained`. The server makes these
-  values from the draft, so the user sees what the app will send. It has the buttons `Send` and
-  `Cancel`.
+- P4.8 After `prepare_publish` the page shows the topic, the number of bytes, the payload,
+  `QoS 0` and `not retained`. The server makes these values from the draft, so the user sees what
+  the app will send. The page has the buttons `Send` and `Cancel`. The topic and the payload
+  obey these rules:
+  - They have the escape rule for **topic names**, not the rule of the payload views. Thus each
+    line feed, tab and variation selector shows as a mark, for example `⟨U+000A⟩`.
+  - Each space at the start or at the end, and each white space character that is not the usual
+    space (U+0020), shows as a mark, for example `⟨U+0020⟩`.
+  - The page does not join two or more spaces into one.
+  - A payload can have the text of a mark. The number of bytes is then larger than for the real
+    character.
 - P4.9 A page has at most one draft. A new `prepare_publish` replaces it. The draft has a random
   ID of 128 bits and is valid for 60 s. It is only in the memory of the LiveView process.
 - P4.10 `confirm_publish` removes the draft from the page **before** all checks. Thus a double
@@ -195,7 +250,7 @@ all.
 | 2 | The page had a draft with this ID, and it is not older than 60 s. | `draft_missing`, `draft_expired` |
 | 3 | Sending is on. | `sending_off` |
 | 4 | The session is valid. The app reads it from `Auth.Sessions` again; it does not use the values of the page. | `session_ended` |
-| 5 | The login is not older than the send window (section 7). | `window_closed` |
+| 5 | The send window is open (section 7). | `window_closed` |
 | 6 | The topic and the payload obey P4.1 and P4.2. | `topic_invalid`, `payload_too_large` |
 | 7 | The permission of the session permits the topic, and `allowed_topics` permits it. | `not_permitted`, `topic_not_allowed` |
 | 8 | The limit of the full app permits the send (section 5). | `rate_limited_total` |
@@ -204,9 +259,10 @@ all.
 | 11 | The deadline is not over (P3.9). | `expired` |
 
 - P4.12 The process of the send connection checks `allowed_topics` one more time, with its own
-  copy of the list. Thus a fault in the page or in the role check cannot send to a topic that
-  the deployment does not permit.
-- P4.13 A check that raises or gets no answer is a refusal.
+  copy of the list. A failure is `refused` with the reason `topic_not_allowed`. Thus a fault in
+  the page or in the role check cannot send to a topic that the deployment does not permit.
+- P4.13 A check that raises or gets no answer is a refusal with the reason `check_failed`. This
+  is only for the time before the call of the MQTT client. After it, P3.10 applies.
 - P4.14 The page shows the form only to a user with a permission to send. This is not a
   control: the checks above also run for a user who sees no form.
 
@@ -230,34 +286,52 @@ all.
   up the limit of the others.
 - P5.4 If the limit process does not run, the app refuses the send.
 - P5.5 The event limits of the page (20 events per second, 100 waiting messages) also apply.
+- P5.6 One process counts the limits of P5.2 and P5.3, one event after the other. Thus events
+  that come at the same time cannot go above a limit. It keeps a bucket until the bucket is full
+  again, also when this takes more than 5 minutes. Sending does not use `MqttLens.RateLimit`:
+  its read and write of a bucket are two steps, and it removes a bucket after 5 minutes with no
+  use. With `total_sends_per_minute = 1` that gives the full burst back too early. After a
+  restart of the process, each bucket is full.
 
 # 6. Audit
 
 - P6.1 The app writes one `publish_result` line for each send and for each refusal. Before a send
   it also writes one `publish_start` line with the same `send_id` (check 10). A
-  `prepare_publish` that passes all checks writes no line.
-- P6.2 Fields: `event`, `send_id` (random), `time` (UTC, milliseconds), `sub`, `roles`, `topic`,
-  `size`, `qos`, `retain`, `stage` (`prepare` or `confirm`), `result`, `reason`, `payload_mac`
-  and `anonymous` (the mode of the send connection). `result` is `sent`, `refused` or `unknown`.
-  `reason` comes from the fixed list of section 4. `publish_start` has no `result` and no
-  `reason`.
+  `prepare_publish` that passes all checks writes no line. There are only three exceptions:
+  - The app cannot write the line (P6.6, P6.7).
+  - Many `rate_limited` refusals share one line (P6.8).
+  - A malformed event has a different line (P6.9).
+- P6.2 Fields: `event`, `send_id`, `time` (UTC, milliseconds), `sub`, `session_ref` (P6.12),
+  `roles`, `topic`, `size`, `qos`, `retain`, `stage` (`prepare` or `confirm`), `result`, `reason`,
+  `payload_mac` and `anonymous` (the mode of the send connection). `send_id` is a new random value
+  of 128 bits for each event that the app handles, and it is no secret. `result` is `sent`,
+  `refused` or `unknown`. `reason` comes from the fixed list of section 4, and only `refused` has
+  one. `publish_start` has no `result` and no `reason`. A field with no value is `null`, for
+  example `topic` and `payload_mac` when there is no draft. For `session_ended`, `sub`, `roles`
+  and `session_ref` are the values that the page got when it started.
 - P6.3 The topic is in the line, because the user entered it and the audit needs it. If the
   topic is not valid (P4.1), `topic` is `null`. Topic names from the broker stay out of the log.
 - P6.4 The payload is never in a log (T17). A plain hash of a short payload is easy to guess, so
-  the line has no plain hash. `payload_mac` is an HMAC-SHA-256 with a key that the app derives
-  from `secret_key_base` and uses only for this purpose. A person with this secret can check if a
-  known payload was sent.
+  the line has no plain hash. `payload_mac` is an HMAC-SHA-256 over the 16 bytes of the `send_id`
+  and then the payload. Its key comes from `secret_key_base`, and the app uses it only for this
+  purpose. Because of the `send_id`, two equal payloads have different values. Thus a sender who
+  can read the log cannot compare them with the values of their own messages. A person with
+  the secret can check if a known payload was sent.
 - P6.5 The line is one JSON object on standard output, with all control and invisible
   characters escaped. Thus a topic or a `sub` cannot make a false line. The line does not go
   through the Elixir `Logger`, because the overload protection of the `Logger` can drop lines
   with no error.
 - P6.6 **No audit line, no send.** The app writes `publish_start` and waits for at most 1 s
   until standard output accepts it. On an error or a timeout the app does not send
-  (`audit_failed`). It then logs the event `publish_audit_failed` through the `Logger`, with no
-  topic and no `sub`. This is the only refusal that can have no audit line.
-- P6.7 If the app cannot write `publish_result` after a send, the message is already sent. The
-  page shows the result `unknown`. A `publish_start` line with no `publish_result` line means
-  "result not known".
+  (`audit_failed`). It then logs the event `publish_audit_failed` through the `Logger`, with the
+  `send_id` and the field `line` = `start`, and with no topic and no `sub`. It tries to write no
+  `publish_result` line. After a timeout, the `publish_start` line can still come out later.
+- P6.7 If the app cannot write a `publish_result` line, it logs `publish_audit_failed` with the
+  `send_id` and `line` = `result`. A refusal stays a refusal. After a send, the message is
+  possibly already sent, and the page shows the result `unknown`. Thus a `publish_start` line with
+  no `publish_result` line has one of two meanings:
+  - A `publish_audit_failed` event with the same `send_id` and `line` = `start` exists: not sent.
+  - Each other case: the result is not known.
 - P6.8 Refusals with `rate_limited` give at most one line for each user in one minute, with the
   number of refusals in the field `count`. Thus a user cannot fill the log, and each refusal
   counts.
@@ -266,14 +340,25 @@ all.
   payload. Crash reports have no draft and no payload.
 - P6.11 The app does not store the audit log. The deployment must collect standard output and
   keep it where the senders cannot change it.
+- P6.12 `session_ref` shows which session of a user sent the message. It is a random value of 64
+  bits that the server makes at login and keeps in the session. It is not the session token, not
+  the hash of the token and not the `live_socket_id`, and it gives no access. The
+  `login_success` event gets the same field.
 
 # 7. Loss of access
 
-Today, a user who is removed from a group keeps the access until the session ends (at most
-8 h). This is too long for sending.
+The app reads the groups of a user only at login ([authorization](/features/authorization.md)).
+For sending, the time between two reads of the groups must be short. The send window gives this
+limit.
+
+**The send window is a control for old groups only.** It is no proof that the user is present.
+With an active session at the provider, a new login can need no password and no action of the
+user. Thus a script in the page, or a person at an open browser, can open a new window again and
+again. P7.8 is the optional control for this.
 
 - P7.1 A user can send only in the first `send_window_minutes` (default 15) after the login. The
-  time starts when the server makes the session. Activity does not make it longer.
+  time starts when the server makes the session. Activity does not make it longer. P7.8 can make
+  the window shorter, never longer.
 - P7.2 After this time the page shows `Log in again to send.` with a link to the normal login. A
   new login reads the groups again and makes a new session. Reading does not change.
 - P7.3 The check runs at `prepare_publish` and at `confirm_publish`. A draft does not make the
@@ -284,8 +369,24 @@ Today, a user who is removed from a group keeps the access until the session end
 - P7.6 To stop all sending at once, the operator sets `enabled = false` and restarts the app, or
   only stops the app. A restart ends all sessions.
 - P7.7 Deployment requirement: the provider must give the current groups at each login. A
-  provider that copies the groups from a second provider can have old values. Then the operator
-  must remove the user at the provider that the app uses.
+  provider that copies the groups from a second provider can have old values. It can also keep
+  the groups of its own session: then each login with no password gives the old groups and a new
+  send window. The limit is then the life of the session at the provider, not the send window. In
+  these cases the operator must remove the user at the provider that the app uses, and end the
+  session there.
+- P7.8 With `require_fresh_login = true`, the send window needs a real new login:
+  1. The link of P7.2 goes to `/auth/login?send=1`. For this path the login request has the
+     parameter `max_age` with the send window in seconds. Each other login does not change.
+  2. The server reads the claim `auth_time` from the checked ID token, at each login. The send
+     window ends at the earlier of two times: the start of the session plus the window, and
+     `auth_time` plus the window.
+  3. If `auth_time` is missing, is not an integer or is more than 60 s in the future, the send
+     window of this session is closed.
+
+  The check on the server is the control. The parameter alone is not sufficient, because the
+  user can remove it from the URL. For the same reason `prompt=login` is not sufficient. The
+  provider must set `auth_time` to the time of the real login. The setting does not stop a script
+  that sends while the window is open.
 
 # 8. Feedback to the user
 
@@ -294,7 +395,7 @@ network connection. The page never says "delivered", "received" or "done".
 
 | Result | Text |
 |---|---|
-| `sent` | `Given to the broker connection at <time> UTC. The app cannot know if the broker or a device received it.` |
+| `sent` | `Given to the broker connection at <time> UTC. The app cannot know if or when the broker or a device receives it. A device can get it late.` |
 | `unknown` | `The result is not known. The message was possibly sent. Check before you send it again.` |
 | `not_connected` | `Not sent. The app has no connection to the broker for sending.` |
 | `window_closed` | `Not sent. Log in again to send.` |
@@ -315,18 +416,24 @@ network connection. The page never says "delivered", "received" or "done".
 # Acceptance
 
 The implementation has one test or more for each rule with a number (P1.1 to P8.5), except the
-rules for the operator (P1.1, P6.11, P7.6, P7.7, P8.5). The tests send each event with a
-forbidden topic, with an expired window and with a deleted session, and check that the MQTT client
-gets no call.
+rules for the operator (P1.1, P6.11, P7.6, P7.7, P8.5) and the limits of P3.13. The tests send
+each event with a forbidden topic, with an expired window and with a deleted session, and check
+that the MQTT client gets no call.
+
+One integration test stops the network between the app and the broker, sends a message and opens
+the network again after 15 s (the timeout of P3.11 is 5 s). The broker gets no message. The page does
+not show `Not sent.` for it.
 
 # Open questions for the owner
 
 This is the only list of open questions about publish. Each one has a recommendation, and the
 text above uses it.
 
-1. **Send window.** Is 15 minutes after the login correct, and must the new login ask for the
-   password or MFA again? Recommendation: 15 minutes, with no forced password for test topics.
-   Force it before a real device acts on a message.
+1. **Send window.** Is 15 minutes after the login correct, and must the user do a real new login
+   to send? The default is a login that can have no question for the user, when the session at the
+   provider is active. The window then limits only old groups. Recommendation: 15 minutes, and
+   `require_fresh_login = false` for test topics. Set it to `true` before a real device acts on
+   a message (P7.8).
 2. **Retained messages.** Must a user be able to send one? Recommendation: no. If it becomes
    necessary, it gets its own role key and its own setting, default off.
 3. **Payload in the audit log.** Is `payload_mac` sufficient, or must the log have the payload?
