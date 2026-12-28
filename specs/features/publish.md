@@ -1,0 +1,348 @@
+---
+type: feature
+title: Send payloads (publish)
+description: PLANNED, not in the code. Rules for sending a payload to an MQTT topic - opt-in, role permission, second connection, confirmation, limits, audit and loss of access.
+status: draft
+tags: [mqtt, publish, authz, security]
+generated:
+  by: claude-opus-5-6
+  at: 2026-12-28T18:40:00Z
+x-mqttlens-beads: [ml-orl, ml-orl.1]
+---
+
+# Send payloads (publish)
+
+**Status: planned. This feature is not in the code.** The app cannot send a message now. A
+`publish` key in a role and a `[publish]` table each stop the start. No code comes before the
+owner approves this spec, [decision 0016](/decisions/0016-publish-opt-in.md) and the "Publish"
+section of the [threat model](/architecture/threat-model.md). The text below uses the present
+tense for the planned behaviour.
+
+## Summary
+
+- The default is no sending. The operator must turn it on in two or three places: the
+  `[publish]` table, a role with a `publish` list and, for an anonymous broker, one more key.
+- A user can send only to a topic that a role of the user permits **and** that the deployment
+  permits.
+- Each send has two steps: prepare and confirm. The app sends a message at most one time and
+  never sends it late.
+- Each send and each refusal is in the audit log. If the app cannot write the audit line, it
+  does not send.
+- The read connection stays subscribe-only. `allow` and `deny` keep their meaning.
+
+# 1. Role permission
+
+A role gets the optional key `publish`: a list of topic filters, default `[]`.
+
+```toml
+[[roles]]
+name    = "lab-tester"
+groups  = ["/mqtt-lens/lab-testers"]
+allow   = ["lab/test/#"]
+deny    = []
+publish = ["lab/test/+/set"]
+```
+
+- P1.1 A role applies to groups of the OIDC provider, not to user names. To let one user send,
+  the administrator of the provider puts the user in a group that only the senders have.
+- P1.2 A `publish` filter obeys `Topic.validate_filter/1` and these rules. A filter that breaks
+  one of them stops the start.
+  - It has no `#`.
+  - `+` is permitted, but not as the first level.
+  - The first level does not start with `$`.
+  - A role has at most 32 `publish` filters.
+
+  A later version can permit more with no breaking change. It cannot permit less. Thus the
+  first version is strict.
+- P1.3 A user can send to a topic only when a `publish` filter of an applied role matches the
+  topic **and** no `deny` filter of an applied role matches it. There is no `deny_publish` key:
+  to permit less, write a narrower `publish` list.
+- P1.4 `publish` gives no read access. `allow` gives no permission to send. A user can have the
+  permission to send to a topic that the user cannot read.
+- P1.5 The permission is a separate compiled value, `MqttLens.Authz.PublishScope`. It is never
+  a part of the read `Scope`, and no function takes one in place of the other. It has the same
+  protection as the `Scope`: a sealed closure, and each hand-made value permits nothing.
+- P1.6 If a role in the list is invalid, no user gets a permission to send (fail closed).
+- P1.7 The permission is compiled at login and is in the server-side session. The view filter
+  of the page has no effect on it.
+
+# 2. Opt-in and startup checks
+
+The `[publish]` table of `mqtt-lens.toml` is optional. An unknown key, a wrong type or a value
+out of range stops the start, also with `enabled = false`.
+
+| Key | Type | Default | Rule |
+|---|---|---|---|
+| `enabled` | boolean | `false` | Only `true` turns sending on. |
+| `anonymous` | boolean | `false` | `true`: the send connection has no username and no password (option A). This key is separate from `broker.anonymous`. |
+| `username` | string | required if `anonymous = false` | The second broker user (option B). Same rules as `broker.username`. |
+| `client_id` | string | client ID of the read connection, cut to 60 bytes, and `-pub` | Same rules as `broker.client_id`. |
+| `allowed_topics` | array of strings | required if `enabled = true` | The topics that the deployment permits for all users. 1 to 32 filters with the rules of P1.2. With `anonymous = true`: 1 to 16 exact topic names, with no wildcard. |
+| `send_window_minutes` | integer | `15` | 1 to 60 (section 7). |
+| `max_payload_bytes` | integer | `4096` | 1 to 16384 (section 5). |
+| `user_events_per_minute` | integer | `20` | 2 to 120 (section 5). |
+| `total_sends_per_minute` | integer | `30` | 1 to 600 (section 5). |
+
+The password of the second broker user is the secret file `mqtt_publish_password`. It has the
+rules of the `mqtt_password` entry ([broker ingest](/features/broker-ingest.md)).
+
+- P2.1 With no `[publish]` table, a role with a `publish` list that is not empty stops the
+  start. Thus an operator cannot think that sending works.
+- P2.2 With an explicit `enabled = false`, the app starts, also when roles have a `publish`
+  list. Sending is off, no user has a permission to send, and the send connection does not
+  start. This is the fast way to turn sending off.
+- P2.3 With `enabled = true`, each of these combinations stops the start:
+  1. No role has a `publish` list that is not empty.
+  2. `publish.anonymous = true` and `broker.anonymous = false`.
+  3. `publish.anonymous = true`, and `publish.username` or an entry `mqtt_publish_password`
+     exists.
+  4. `publish.anonymous = false`, and `publish.username` or a valid `mqtt_publish_password` is
+     missing.
+  5. `publish.username` is equal to `broker.username`.
+  6. The two connections have the same client ID.
+  7. `allowed_topics` is missing, empty or not valid for the mode.
+  8. `oidc.insecure_http_issuer = true`.
+- P2.4 `broker.anonymous = true` alone never permits sending. `broker.anonymous = true` with a
+  second broker user (`publish.anonymous = false`) is a valid combination, and it is better
+  than option A.
+- P2.5 With `enabled = true` and `anonymous = true`, the app logs one `INSECURE:` warning at each
+  start (event `publish_anonymous`, [observability](/architecture/observability.md)).
+- P2.6 No default config and no example file that runs as it is sets `publish.enabled = true`.
+
+# 3. The send connection
+
+- P3.1 The send connection is a second MQTT connection in its own process
+  (`MqttLens.Publisher`) under its own supervisor. A failure of it does not stop the ingest or
+  the app.
+- P3.2 It starts with the application, only with `enabled = true`. It does not wait for the
+  first send.
+- P3.3 It uses `host`, `port`, `tls`, `ca_file` and `protocol_version` of `[broker]`. A user
+  cannot enter a host.
+- P3.4 It has its own client ID and, with option B, its own username and password. With option
+  A the connect options have no `username` key and no `password` key.
+- P3.5 It has no Will message. It has a clean session or clean start. It never subscribes, and
+  it drops each message that it receives.
+- P3.6 The client behaviour of the read connection (`MqttLens.Broker.Client`) gets no send
+  function. The send connection has its own behaviour. Only one module of the app calls a send
+  function of the MQTT library.
+- P3.7 It reconnects with the backoff rules of the read connection. The reconnect function of
+  the MQTT library stays off, because it can send stored messages again.
+- P3.8 When it is not connected, a send is refused at once (`not_connected`). The page shows
+  this state in the send form. `/readyz` does not change.
+- P3.9 There is no send queue. The connection handles one send at a time:
+  - A request has a deadline of 2 s after the confirmation. The process checks the deadline
+    immediately before the send. After the deadline it does not send (`expired`).
+  - If the MQTT client does not answer in 3 s, the process stops this client and closes the
+    connection. The result is `unknown`.
+  - The page waits for at most 6 s. Then the result is `unknown`.
+  - After a reconnect the app sends nothing again.
+
+# 4. The send events
+
+Sending has three LiveView events. They are in the allow-list of `MqttLensWeb.LiveEvents` and
+obey the event rule of [authorization](/features/authorization.md).
+
+| Event | Parameters | Effect |
+|---|---|---|
+| `prepare_publish` | `topic`, `payload` | Checks the request and keeps one draft on the server. Sends nothing. |
+| `confirm_publish` | `draft` | Takes the draft with this ID, does all checks again and sends it. |
+| `cancel_publish` | none | Removes the draft. |
+
+## Request
+
+- P4.1 The topic is a full topic name: 1 to 1 024 bytes, valid for `Topic.validate_topic/1`
+  (thus with no `+` and no `#`), with no `$` at the start and with no character of the display
+  escape set for topic names ([web security](/features/web-security.md)). Else the reason is
+  `topic_invalid`. The app does not trim or change the topic.
+- P4.2 The payload is valid UTF-8 text of 0 to `max_payload_bytes` bytes. A longer payload has
+  the reason `payload_too_large`. The first version has no hex input and no file upload.
+- P4.3 The app sends the exact bytes of the `payload` parameter that the server received. It
+  does not trim them, change line ends or format JSON. The `payload` parameter is the only
+  exception to the limit of 1 024 bytes for an event parameter: its limit in
+  `MqttLensWeb.LiveEvents` is 16 384 bytes.
+- P4.4 QoS is always 0. No event has a QoS parameter. Reason: with QoS 1 the MQTT client can
+  send the message again, and a device can then act two times.
+- P4.5 Retain is always `false`. No event has a retain parameter, and no user can set it.
+  Reason: a retained message stays in the broker and acts on each device that connects later.
+- P4.6 An event with one more key (for example `qos` or `retain`) is rejected with
+  `unexpected_key`. A value that is too long for P4.1 or P4.3, or that is not UTF-8, is rejected
+  too. `MqttLensWeb.LiveEvents` does this, as for each other event.
+- P4.7 The form has no `phx-change`, so no form recovery sends a payload after a reconnect.
+  Query parameters never fill the form. No HTTP route sends a message.
+
+## Confirmation
+
+- P4.8 After `prepare_publish` the page shows the topic, the number of bytes, the payload with
+  the escape rule of the payload views, `QoS 0` and `not retained`. The server makes these
+  values from the draft, so the user sees what the app will send. It has the buttons `Send` and
+  `Cancel`.
+- P4.9 A page has at most one draft. A new `prepare_publish` replaces it. The draft has a random
+  ID of 128 bits and is valid for 60 s. It is only in the memory of the LiveView process.
+- P4.10 `confirm_publish` removes the draft from the page **before** all checks. Thus a double
+  click or a repeated event finds no draft (`draft_missing`) and sends nothing.
+- P4.11 A reconnect or a reload starts a new LiveView process with no draft. Thus the browser
+  cannot send an old confirmation again.
+
+## Checks
+
+One function does all checks, and each send goes through it. It does them in this sequence and
+stops at the first failure. `prepare_publish` does checks 1 and 3 to 7. `confirm_publish` does
+all.
+
+| # | Check | Reason of the refusal |
+|---|---|---|
+| 1 | The limit of the user permits the event (section 5). | `rate_limited` |
+| 2 | The page had a draft with this ID, and it is not older than 60 s. | `draft_missing`, `draft_expired` |
+| 3 | Sending is on. | `sending_off` |
+| 4 | The session is valid. The app reads it from `Auth.Sessions` again; it does not use the values of the page. | `session_ended` |
+| 5 | The login is not older than the send window (section 7). | `window_closed` |
+| 6 | The topic and the payload obey P4.1 and P4.2. | `topic_invalid`, `payload_too_large` |
+| 7 | The permission of the session permits the topic, and `allowed_topics` permits it. | `not_permitted`, `topic_not_allowed` |
+| 8 | The limit of the full app permits the send (section 5). | `rate_limited_total` |
+| 9 | The send connection is up. | `not_connected` |
+| 10 | The app wrote the audit line of the start (section 6). | `audit_failed` |
+| 11 | The deadline is not over (P3.9). | `expired` |
+
+- P4.12 The process of the send connection checks `allowed_topics` one more time, with its own
+  copy of the list. Thus a fault in the page or in the role check cannot send to a topic that
+  the deployment does not permit.
+- P4.13 A check that raises or gets no answer is a refusal.
+- P4.14 The page shows the form only to a user with a permission to send. This is not a
+  control: the checks above also run for a user who sees no form.
+
+## Cross-site protection (T9)
+
+- P4.15 Sending uses the LiveView WebSocket only. The upgrade needs the session cookie, the
+  CSRF token and an origin of the `check_origin` list
+  ([web security](/features/web-security.md), [sessions](/features/sessions.md)). With sending,
+  a failure of these controls changes the state of a device, not only a view. A test must show
+  that an event with a wrong origin, no session or no CSRF token does not get to the page.
+
+# 5. Limits
+
+- P5.1 Payload: `max_payload_bytes`, default 4 096. The maximum of 16 384 keeps a form event
+  below the WebSocket limit of 64 KiB, because the browser can write one byte as three.
+- P5.2 For each user (`sub`, over all sessions): `user_events_per_minute`, default 20, with a
+  burst of 10. Each `prepare_publish` and each `confirm_publish` counts, also a refused one. A
+  send has two events, so the default permits 10 sends per minute.
+- P5.3 For the full app: `total_sends_per_minute`, default 30, with a burst of 10. Only a
+  `confirm_publish` that passes checks 1 to 7 counts. Thus a user with no permission cannot use
+  up the limit of the others.
+- P5.4 If the limit process does not run, the app refuses the send.
+- P5.5 The event limits of the page (20 events per second, 100 waiting messages) also apply.
+
+# 6. Audit
+
+- P6.1 The app writes one `publish_result` line for each send and for each refusal. Before a send
+  it also writes one `publish_start` line with the same `send_id` (check 10). A
+  `prepare_publish` that passes all checks writes no line.
+- P6.2 Fields: `event`, `send_id` (random), `time` (UTC, milliseconds), `sub`, `roles`, `topic`,
+  `size`, `qos`, `retain`, `stage` (`prepare` or `confirm`), `result`, `reason`, `payload_mac`
+  and `anonymous` (the mode of the send connection). `result` is `sent`, `refused` or `unknown`.
+  `reason` comes from the fixed list of section 4. `publish_start` has no `result` and no
+  `reason`.
+- P6.3 The topic is in the line, because the user entered it and the audit needs it. If the
+  topic is not valid (P4.1), `topic` is `null`. Topic names from the broker stay out of the log.
+- P6.4 The payload is never in a log (T17). A plain hash of a short payload is easy to guess, so
+  the line has no plain hash. `payload_mac` is an HMAC-SHA-256 with a key that the app derives
+  from `secret_key_base` and uses only for this purpose. A person with this secret can check if a
+  known payload was sent.
+- P6.5 The line is one JSON object on standard output, with all control and invisible
+  characters escaped. Thus a topic or a `sub` cannot make a false line. The line does not go
+  through the Elixir `Logger`, because the overload protection of the `Logger` can drop lines
+  with no error.
+- P6.6 **No audit line, no send.** The app writes `publish_start` and waits for at most 1 s
+  until standard output accepts it. On an error or a timeout the app does not send
+  (`audit_failed`). It then logs the event `publish_audit_failed` through the `Logger`, with no
+  topic and no `sub`. This is the only refusal that can have no audit line.
+- P6.7 If the app cannot write `publish_result` after a send, the message is already sent. The
+  page shows the result `unknown`. A `publish_start` line with no `publish_result` line means
+  "result not known".
+- P6.8 Refusals with `rate_limited` give at most one line for each user in one minute, with the
+  number of refusals in the field `count`. Thus a user cannot fill the log, and each refusal
+  counts.
+- P6.9 A malformed event (P4.6) gives the usual `authz_denied` line, not a `publish_result` line.
+- P6.10 The parameter filter of Phoenix has the key `payload`, so that no debug log has a
+  payload. Crash reports have no draft and no payload.
+- P6.11 The app does not store the audit log. The deployment must collect standard output and
+  keep it where the senders cannot change it.
+
+# 7. Loss of access
+
+Today, a user who is removed from a group keeps the access until the session ends (at most
+8 h). This is too long for sending.
+
+- P7.1 A user can send only in the first `send_window_minutes` (default 15) after the login. The
+  time starts when the server makes the session. Activity does not make it longer.
+- P7.2 After this time the page shows `Log in again to send.` with a link to the normal login. A
+  new login reads the groups again and makes a new session. Reading does not change.
+- P7.3 The check runs at `prepare_publish` and at `confirm_publish`. A draft does not make the
+  time longer.
+- P7.4 The app stores no access token and no refresh token for this. Thus a stolen session store
+  gives no access to the provider.
+- P7.5 A logout or a deleted session stops sending at once (check 4).
+- P7.6 To stop all sending at once, the operator sets `enabled = false` and restarts the app, or
+  only stops the app. A restart ends all sessions.
+- P7.7 Deployment requirement: the provider must give the current groups at each login. A
+  provider that copies the groups from a second provider can have old values. Then the operator
+  must remove the user at the provider that the app uses.
+
+# 8. Feedback to the user
+
+A QoS 0 send has no answer from the broker. The app knows only that it gave the message to the
+network connection. The page never says "delivered", "received" or "done".
+
+| Result | Text |
+|---|---|
+| `sent` | `Given to the broker connection at <time> UTC. The app cannot know if the broker or a device received it.` |
+| `unknown` | `The result is not known. The message was possibly sent. Check before you send it again.` |
+| `not_connected` | `Not sent. The app has no connection to the broker for sending.` |
+| `window_closed` | `Not sent. Log in again to send.` |
+| `not_permitted`, `topic_not_allowed` | `Not sent. You cannot send to this topic.` |
+| Each other reason | `Not sent.` and a fixed text for the reason. |
+
+- P8.1 No text has a detail of the broker, a role name or a filter.
+- P8.2 A `draft_missing` refusal does not replace the text of the send before it. Thus a double
+  click does not show `Not sent.` for a message that the app sent.
+- P8.3 If the user can read the topic and the app subscribes to it, the message can come back
+  through the read connection. The page shows it as each other message. It does not mark it as
+  the message of the user, because each other client can send the same bytes.
+- P8.4 If the user cannot read the topic, the page says so in the confirmation step and shows no
+  message of this topic. `publish` gives no read access.
+- P8.5 The broker can refuse a QoS 0 message with no answer. Thus a wrong broker permission can
+  look like `sent`. The operator tests each allowed topic after a change of the settings.
+
+# Acceptance
+
+The implementation has one test or more for each rule with a number (P1.1 to P8.5), except the
+rules for the operator (P1.1, P6.11, P7.6, P7.7, P8.5). The tests send each event with a
+forbidden topic, with an expired window and with a deleted session, and check that the MQTT client
+gets no call.
+
+# Open questions for the owner
+
+This is the only list of open questions about publish. Each one has a recommendation, and the
+text above uses it.
+
+1. **Send window.** Is 15 minutes after the login correct, and must the new login ask for the
+   password or MFA again? Recommendation: 15 minutes, with no forced password for test topics.
+   Force it before a real device acts on a message.
+2. **Retained messages.** Must a user be able to send one? Recommendation: no. If it becomes
+   necessary, it gets its own role key and its own setting, default off.
+3. **Payload in the audit log.** Is `payload_mac` sufficient, or must the log have the payload?
+   Recommendation: `payload_mac` only (T17).
+4. **Storage of the audit log.** Who keeps it, and for how long? Recommendation: the deployment
+   keeps it for 90 days or more, apart from the pod, and this works before sending is on.
+5. **Limit of option A.** Can `publish.anonymous = true` be used for a topic on which a real
+   device acts? Recommendation: no. Use option A only for test topics on which no device acts,
+   and option B for all others. The app cannot check this.
+
+# Citations
+
+1. [Decision 0016](/decisions/0016-publish-opt-in.md)
+2. [Threat model](/architecture/threat-model.md)
+3. [Authorization](/features/authorization.md)
+4. [Broker ingest](/features/broker-ingest.md)
+5. [Observability](/architecture/observability.md)
+6. [Sessions and socket lifetime](/features/sessions.md)
+7. [Web security](/features/web-security.md)

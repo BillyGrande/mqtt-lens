@@ -5,10 +5,10 @@ description: Log events, filtered parameters and Prometheus metrics.
 status: draft
 tags: [logging, metrics, audit]
 generated:
-  by: claude-sonnet-5-6
-  at: 2026-12-26T01:13:45Z
+  by: claude-opus-5-6
+  at: 2026-12-28T18:40:00Z
 x-mqttlens-source: docs/DESIGN.md §9
-x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6, ml-rs6, ml-e68, ml-y05.35.3.2, ml-40j.12, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-irg, ml-afc.5.7, ml-40j.19, ml-rre, ml-40j.20]
+x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6, ml-rs6, ml-e68, ml-y05.35.3.2, ml-40j.12, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-irg, ml-afc.5.7, ml-40j.19, ml-rre, ml-40j.20, ml-orl, ml-orl.1]
 ---
 
 # Logging, audit and metrics
@@ -90,6 +90,32 @@ once. The drops after the last line show with a later drop of the same reason.
 - Not built: the events `session_expired` and `process_killed` (a killed LiveView gives only
   the OTP error report), and the metrics "logins by result" and "rate-limit hits". See
   "Concerns and open questions".
+
+## Audit of sending (planned, not in the code)
+
+The rules are in [publish](/features/publish.md), section 6. The code has none of these events
+and metrics now.
+
+- `publish_start`: one audit line immediately before a send.
+- `publish_result`: one audit line for each send and each refusal, with `sub`, topic, size, QoS,
+  retain, result, reason and time. The payload is never in the line. The line has a keyed hash
+  of it (`payload_mac`).
+- The audit lines are JSON objects on standard output. They do not go through the `Logger`,
+  because its overload protection can drop lines. If the app cannot write `publish_start`, it
+  does not send.
+- The topic of these lines is a topic that the user entered. The rule "topic names from the
+  broker are not logged" does not change.
+- `publish_anonymous`: level `:warning`, one time for each application start, only with
+  `publish.enabled = true` and `publish.anonymous = true`. It has the rules of
+  `broker_anonymous`: a fixed text that starts with `INSECURE:`, and no config value. The text
+  says that the checks of the app are the only control for sent messages.
+- `publish_connected` and `publish_disconnected`: as `broker_connected` and
+  `broker_disconnected`, for the send connection, with only a reduced reason.
+- `publish_audit_failed`: level `:error`, when the app cannot write an audit line. It has no
+  topic, no `sub` and no payload.
+- `filter_parameters` gets the key `payload`.
+- Metrics: `publish_requests_total` (counter, label `result` with the values `sent`, `refused`
+  and `unknown`) and `publish_connected` (gauge). No metric has a topic or a `sub`.
 
 ## Crash reports and library log events (T17)
 

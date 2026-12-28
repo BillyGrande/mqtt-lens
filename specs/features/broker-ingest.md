@@ -5,10 +5,10 @@ description: Broker-neutral MQTT connection, the subscribe-only broker user, and
 status: draft
 tags: [mqtt, broker]
 generated:
-  by: claude-sonnet-5-6
-  at: 2026-12-26T12:00:00Z
+  by: claude-opus-5-6
+  at: 2026-12-28T18:40:00Z
 x-mqttlens-source: docs/DESIGN.md §7.1-7.2
-x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-mna.10, ml-mna.6, ml-mna.5.2, ml-y05.33, ml-40j.8, ml-40j.10, ml-40j.13, ml-y05.35.3.3, ml-40j.16, ml-y05.35.3.4, ml-40j.17, ml-40j.19]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-mna.10, ml-mna.6, ml-mna.5.2, ml-y05.33, ml-40j.8, ml-40j.10, ml-40j.13, ml-y05.35.3.3, ml-40j.16, ml-y05.35.3.4, ml-40j.17, ml-40j.19, ml-orl, ml-orl.1]
 ---
 
 # Broker requirements
@@ -98,9 +98,13 @@ Examples (not requirements):
 - Mosquitto: an `acl_file` entry for the user with `topic read <root>` for each root and no
   `write` or `readwrite` entry.
 
-Publish after the beta does not change this rule. Publish uses a second connection with a
-second broker user ([decision 0013](/decisions/0013-broker-and-provider-agnostic.md)). The read
-connection stays subscribe-only.
+The planned send function does not change this rule. The read connection stays subscribe-only,
+and its client gets no send function. Sending is not in the code. It will use a second connection
+([publish](/features/publish.md), section 3):
+
+- Recommended (option B): a second broker user with a narrow publish ACL.
+- Option A: a second anonymous connection, only for a broker with `anonymous = true` and only
+  with its own opt-in ([decision 0016](/decisions/0016-publish-opt-in.md)).
 
 # Configuration (`[broker]` table)
 
@@ -241,6 +245,11 @@ with an explicit opt-in: `anonymous = true` in the `[broker]` table.
     IDs to anonymous clients. We recommend that the broker denies subscribe to `$SYS/#` for
     all anonymous clients, together with the deny-publish recommendation above. Even then, the
     control is weak. It does not stop a client that knows the `client_id` from the config.
+- `anonymous = true` does not permit sending. The planned send function needs its own settings
+  ([publish](/features/publish.md), section 2). If a deployment uses option A of
+  [decision 0016](/decisions/0016-publish-opt-in.md), it cannot follow the recommendation to
+  deny publish for all anonymous clients on the allowed topics. It keeps the deny rule for all
+  other topics, if the broker can do this.
 - Shipped examples: no default config and no file that runs as it is sets `anonymous = true`.
   One documentation example shows it: the chart README (`deploy/helm/mqtt-lens/README.md`),
   with a risk text and `tls = true` (as built, ml-40j.8, PR #138). Each other file that sets
@@ -368,3 +377,4 @@ EMQX 6.2.2 is the reference and test broker ([decision 0011](/decisions/0011-ref
 5. [Supervision tree](/architecture/supervision-tree.md)
 6. [Authorization](/features/authorization.md)
 7. [Anonymous broker access as an explicit opt-in](/decisions/0014-anonymous-broker-opt-in.md)
+8. [Send payloads (publish)](/features/publish.md)

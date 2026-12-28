@@ -18,13 +18,14 @@ license: Apache-2.0
 - [Supervision tree and data flow](/architecture/supervision-tree.md): Application supervisor children, the LiveView process model, and the data flow for one message.
 - [Supply chain](/architecture/supply-chain.md): Dependency pinning, CI gates and supply chain controls.
 - [Tests](/architecture/testing.md): Test levels and what each level checks.
-- [Threat model](/architecture/threat-model.md): Assets, attackers, threats T1-T20, controls and accepted residual risks.
+- [Threat model](/architecture/threat-model.md): Assets, attackers, threats T1-T20, planned publish threats T21-T27, controls and accepted residual risks.
 
 ## Features
 
 - [Authorization](/features/authorization.md): Role model, server-side checks and the LiveView event rule.
 - [Broker ingest](/features/broker-ingest.md): Broker-neutral MQTT connection, the subscribe-only broker user, and subscriptions.
 - [OIDC login](/features/oidc-login.md): Provider requirements, OIDC config values and the Authorization Code + PKCE login flow for any OIDC provider.
+- [Send payloads (publish)](/features/publish.md): PLANNED, not in the code. Rules for sending a payload to an MQTT topic: opt-in, role permission, second connection, confirmation, limits, audit and loss of access.
 - [Routes and LiveViews](/features/routes.md): Route table, authentication per route, and the live_session rule.
 - [Sessions and socket lifetime](/features/sessions.md): Server-side sessions, cookie settings, timeouts and socket lifetime.
 - [Web security](/features/web-security.md): Response headers, rendering of untrusted content, cross-site protection, request limits and errors.
@@ -46,6 +47,7 @@ license: Apache-2.0
 - [Broker and provider agnostic, publish-ready roles](/decisions/0013-broker-and-provider-agnostic.md): The app needs only standard MQTT and standard OIDC. EMQX and Keycloak stay the reference and test setup. The role format is ready for publish after the beta.
 - [Anonymous broker access as an explicit opt-in](/decisions/0014-anonymous-broker-opt-in.md): The key anonymous = true in [broker] lets the app connect with no username and no password. It is an exception to the subscribe-only broker user rule of decision 0013. The default stays fail closed.
 - [Deployment method](/decisions/0015-deployment-method.md): The owner pushes a tag, a workflow publishes the signed image and the OCI Helm chart, and the owner installs the chart with helm by hand. The cluster pulls the image by digest.
+- [Sending payloads as an explicit opt-in](/decisions/0016-publish-opt-in.md): PLANNED, not in the code. Users with a publish role can send payloads, also with an anonymous broker (option A). The default is no sending. A second broker user with a narrow ACL (option B) stays the recommended control.
 
 ## Development process
 
