@@ -6,9 +6,9 @@ status: draft
 tags: [deployment, kubernetes, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-26T12:00:00Z
+  at: 2026-12-28T10:41:15Z
 x-mqttlens-source: docs/DESIGN.md §8
-x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12, ml-muf, ml-afc.11, ml-40j.3, ml-40j.2, ml-627.2, ml-627.3, ml-40j.7, ml-4by, ml-40j.8, ml-40j.9, ml-40j.10, ml-40j.11, ml-wwz, ml-bf6, ml-40j.19]
+x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12, ml-muf, ml-afc.11, ml-40j.3, ml-40j.2, ml-627.2, ml-627.3, ml-40j.7, ml-4by, ml-40j.8, ml-40j.9, ml-40j.10, ml-40j.11, ml-wwz, ml-bf6, ml-40j.19, ml-gz8, ml-40j.21]
 ---
 
 # Kubernetes
@@ -110,8 +110,11 @@ public route of the first deployment exists before this check.
 - Settings file syntax (ml-wwz): a `#` outside a string after a value starts a comment to the
   end of the line, as in TOML. Thus `deny = ["secret/"]#"]` gives the one filter `secret/`.
   A key `roles` before the first `[[roles]]` header, also with an empty list, is refused.
-- Role names and groups ([authorization](/features/authorization.md)): a name with U+200C or
-  U+200D (some scripts and emoji use them) stops the start.
+- Role names and groups ([authorization](/features/authorization.md)): a name or a group with
+  a character of the display escape set for topic names stops the start (ml-gz8, PR #182).
+  The set has the control characters and all code points of the invisible set
+  ([web security](/features/web-security.md), "Escape rule and cut rule"), for example U+200C,
+  U+200D and the variation selector U+FE0F, which some scripts and emoji use.
 - The `http://` issuer rule has one exception: `insecure_http_issuer = true` **and** an
   `http://` issuer. This exception is for test and development only. Never use it in
   production. A production config never sets the key. With an `https://` issuer, the key does

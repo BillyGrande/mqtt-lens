@@ -6,9 +6,9 @@ status: draft
 tags: [testing]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-26T01:13:45Z
+  at: 2026-12-28T10:41:15Z
 x-mqttlens-source: docs/DESIGN.md §11
-x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9, ml-dek.7, ml-46y, ml-627.2, ml-40j.2, ml-40j.7, ml-4by, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-627.3, ml-40j.11, ml-40j.14, ml-y05.35.3.1, ml-y05.35.3.2, ml-y05.35.3.3, ml-40j.16, ml-y05.35.3.4, ml-y05.35.1.5, ml-y05.35.1.3, ml-y05.35.1.6, ml-56g, ml-40j.17, ml-40j.18, ml-rre, ml-y05.35.2.5, ml-y05.35.2.4, ml-40j.20]
+x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9, ml-dek.7, ml-46y, ml-627.2, ml-40j.2, ml-40j.7, ml-4by, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-627.3, ml-40j.11, ml-40j.14, ml-y05.35.3.1, ml-y05.35.3.2, ml-y05.35.3.3, ml-40j.16, ml-y05.35.3.4, ml-y05.35.1.5, ml-y05.35.1.3, ml-y05.35.1.6, ml-56g, ml-40j.17, ml-40j.18, ml-rre, ml-y05.35.2.5, ml-y05.35.2.4, ml-40j.20, ml-40j.22, ml-40j.21]
 ---
 
 # Tests
@@ -113,6 +113,16 @@ Chromium, through `e2e/stack.exs`, it checks that the page and a held message li
 while messages and resyncs come in. It does not change the DOM. The LiveView test
 `test/mqtt_lens_web/live/topics_live_scroll_test.exs` has the contract of the events and of the
 selectors of the hold.
+
+### Message list minimize test (as built, ml-40j.22, PR #185)
+
+`e2e/tests/topics_minimize.spec.ts` is part of `make e2e`. It uses the real Keycloak, EMQX and
+Chromium, through `e2e/stack.exs`, and does not change the DOM. It checks that `Minimize`
+removes the list and makes the page shorter, that no list entry comes to the browser while the
+tree and the detail stay live, that `Show` gives an empty list which is live again, that
+`Minimize` ends a hold, and that the button works with the keyboard and keeps the focus. The
+LiveView test `test/mqtt_lens_web/live/topics_live_minimize_test.exs` (part of `make check`)
+has the contract of the events and of the selectors.
 
 ## XSS corpus and event tests (as built, ml-dek.7, PR #123)
 
