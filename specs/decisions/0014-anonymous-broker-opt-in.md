@@ -6,8 +6,8 @@ status: draft
 tags: [mqtt, broker, security]
 generated:
   by: claude-opus-5-6
-  at: 2026-12-23T20:59:35Z
-x-mqttlens-beads: [ml-mna.7, ml-mna.7.4, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.8, ml-40j.8, ml-40j.10]
+  at: 2026-12-28T18:40:00Z
+x-mqttlens-beads: [ml-mna.7, ml-mna.7.4, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.8, ml-40j.8, ml-40j.10, ml-orl, ml-orl.1]
 ---
 
 # Context
@@ -47,6 +47,10 @@ user of its own. Thus the broker cannot give a subscribe-only rule to the app on
    is a file that is clearly for local test only."
 7. The deployment owner accepts the risk in writing for each production use.
 8. Details: [broker ingest](/features/broker-ingest.md), "Anonymous broker access (opt-in)".
+9. `anonymous = true` in `[broker]` does not permit sending. The planned send function on an
+   anonymous connection needs its own opt-in
+   ([decision 0016](/decisions/0016-publish-opt-in.md), 2026-12-28). It is not in the code. The
+   rules of this decision for the read connection do not change.
 
 # Consequences
 
@@ -81,3 +85,4 @@ user of its own. Thus the broker cannot give a subscribe-only rule to the app on
 2. [Broker ingest](/features/broker-ingest.md)
 3. [Threat model](/architecture/threat-model.md)
 4. [Deployment](/architecture/deployment.md)
+5. [Sending payloads as an explicit opt-in](/decisions/0016-publish-opt-in.md)

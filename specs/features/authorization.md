@@ -5,13 +5,13 @@ description: Role model, server-side checks and the LiveView event rule.
 status: approved
 tags: [authz, security]
 generated:
-  by: claude-sonnet-5-6
-  at: 2026-12-28T10:41:15Z
+  by: claude-opus-5-6
+  at: 2026-12-28T18:40:00Z
 verified:
   - by: human:BillyGrande
     at: 2026-11-28T00:00:00Z
 x-mqttlens-source: docs/DESIGN.md §5
-x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1, ml-1qx.2.1.2, ml-1qx.2.1.2.1, ml-1qx.2.1.3, ml-1qx.2.1.5, ml-1qx.2.1.6, ml-1qx.2.1.7, ml-6rc.1, ml-dek.2, ml-dek.3, ml-dek.4, ml-y05.35.2.2, ml-40j.11, ml-40j.14, ml-40j.17, ml-wwz, ml-40j.19, ml-gz8, ml-40j.20, ml-40j.22, ml-40j.21]
+x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1, ml-1qx.2.1.2, ml-1qx.2.1.2.1, ml-1qx.2.1.3, ml-1qx.2.1.5, ml-1qx.2.1.6, ml-1qx.2.1.7, ml-6rc.1, ml-dek.2, ml-dek.3, ml-dek.4, ml-y05.35.2.2, ml-40j.11, ml-40j.14, ml-40j.17, ml-wwz, ml-40j.19, ml-gz8, ml-40j.20, ml-40j.22, ml-40j.21, ml-orl, ml-orl.1]
 ---
 
 # Authorization
@@ -49,42 +49,31 @@ deny   = []
 
 ## Role format and publish (publish-ready)
 
-The role format is ready for a publish permission after the beta. Publish can be added with no
-breaking change to a role config file. Publish is not in the beta: there is no publish code in
-the release ([overview](/architecture/overview.md), goal 7).
+**Sending is planned. It is not in the code.** The role format is ready for a publish permission
+with no breaking change to a role config file. The rules for sending are in
+[publish](/features/publish.md) and [decision 0016](/decisions/0016-publish-opt-in.md).
 
 Rules for the format, now and later:
 
 1. `allow` and `deny` mean **read** (subscribe-side visibility). Their meaning never changes.
    No key is renamed.
-2. `publish` is a reserved key. In the beta, `Role.new/1` rejects it with `{:error, :bad_keys}`
+2. As built: `publish` is a reserved key. `Role.new/1` rejects it with `{:error, :bad_keys}`
    (the exact-keys rule), so startup fails. Because of this, an operator cannot think that
    publish works.
-3. After the beta, `publish` becomes an optional key: a list of topic filters, default `[]`.
+3. Planned: `publish` becomes an optional key, a list of topic filters with default `[]`.
    A role file without `publish` stays valid and keeps its meaning. This is the reason that
-   the change does not break.
-4. Every new key after the beta is optional and has a default that gives no new access. A file
-   that was valid before gives the same access after the change.
-5. Planned publish rule (after the beta, not final): a user can publish to a topic only when a
-   `publish` filter of an applied role matches the topic and no `deny` filter of the user
-   matches it. `publish` gives no read access. `allow` gives no publish access.
-6. Publish uses its own compiled permission, not the read `Scope`. A publish filter can never
-   make `visible?/2` true.
+   the change does not break. Without the `[publish]` opt-in table, a `publish` list that is not
+   empty still stops the start.
+4. Every new key is optional and has a default that gives no new access. A file that was valid
+   before gives the same access after the change.
+5. Planned: a user can send to a topic only when a `publish` filter of an applied role matches
+   the topic, no `deny` filter of the user matches it, and the deployment permits the topic.
+   `publish` gives no read access. `allow` gives no permission to send.
+6. Planned: publish uses its own compiled permission, not the read `Scope`. A publish filter can
+   never make `visible?/2` true.
 
-Example of a planned role (after the beta; the beta rejects it):
-
-```toml
-[[roles]]
-name    = "dev-operator"
-groups  = ["/mqtt-lens/dev-operators"]
-allow   = ["telemetry/dev/#"]
-deny    = []
-publish = ["commands/dev/+/reset"]
-```
-
-The planned publish path (after the beta) is in
-[decision 0013](/decisions/0013-broker-and-provider-agnostic.md): a second MQTT connection, a
-second broker user with a narrow publish ACL, an audit log, and its own threat-model pass.
+The example of a role, the filter rules and the checks of each send are in
+[publish](/features/publish.md), sections 1 and 4.
 
 ## Topic matcher (as built)
 
@@ -151,8 +140,8 @@ LiveView events are client input. The router does not protect them.
 - Event parameters are validated: only expected keys, strings only, max 1 024 bytes.
   An unknown event or a bad parameter is logged (`authz_denied`) and ignored.
 - The MVP has only read events: `select_topic`, `expand_node`, `set_filter`, `pause`,
-  `resume`, `hold`, `release`, `collapse_list`, `expand_list`, `set_view`. No event changes broker state. A publish event
-  after the beta needs its own authorization rule and threat-model pass.
+  `resume`, `hold`, `release`, `collapse_list`, `expand_list`, `set_view`. No event changes broker state. The
+  planned send events have their own rules ([publish](/features/publish.md), section 4).
 - Tests send each event with a forbidden topic and check that no data is in the render.
 
 ## Event check and live checks (as built)
@@ -176,3 +165,4 @@ PR #112 (ml-dek.2), PR #117 (ml-dek.3) and PR #119 (ml-dek.4).
 2. [Testing](/architecture/testing.md)
 3. [OIDC login](/features/oidc-login.md)
 4. [Broker and provider agnostic, publish-ready roles](/decisions/0013-broker-and-provider-agnostic.md)
+5. [Send payloads (publish)](/features/publish.md)
