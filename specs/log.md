@@ -1,5 +1,9 @@
 # Log
 
+## 2026-12-28
+
+- As-built update after PR #183, #185 and #186 (ml-40j.21; code and spec agreement). Code did not change. [Web security](/features/web-security.md) and [resource safety](/architecture/resource-safety.md): memory limit of the JSON view (ml-v86). [Deployment](/architecture/deployment.md): the full display escape set for topic names in a role name or group stops the start (ml-gz8). [Routes](/features/routes.md), [authorization](/features/authorization.md) (ten events) and [tests](/architecture/testing.md): button that minimizes the message list and stops its updates (ml-40j.22, PR #185). PR #186 (ml-sus) moved the `tailwind` library to 0.5.3 so that the download of the binary works again; no spec names the library version, so no spec text changed for it. `status` did not change.
+
 ## 2026-12-26
 
 - As-built update after PR #179 to #182 (ml-40j.20; code and spec agreement). Code did not change. [Observability](/architecture/observability.md) and [supervision tree](/architecture/supervision-tree.md): process labels and supervisor errors about unexpected messages in the log (ml-rre). [Web security](/features/web-security.md), [resource safety](/architecture/resource-safety.md), [routes](/features/routes.md) and [decision 0002](/decisions/0002-websocket-not-sse.md): limit of sockets for each user and heap limit of a refused socket, with the residual risk (ml-y05.35.2.5). [Web security](/features/web-security.md): duplicate keys and source numbers in the JSON view (ml-y05.35.2.4). [Authorization](/features/authorization.md): role names and groups refuse the full escape set of the display for topic names (ml-gz8, PR #182). [Threat model](/architecture/threat-model.md) and [tests](/architecture/testing.md) agree. `status` did not change.

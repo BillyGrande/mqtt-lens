@@ -6,9 +6,9 @@ status: draft
 tags: [routes, liveview]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-26T01:13:45Z
+  at: 2026-12-28T10:41:15Z
 x-mqttlens-source: docs/DESIGN.md §4.4
-x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml-afc.11, ml-dek.3, ml-dek.4, ml-ljf, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.3, ml-40j.14, ml-40j.15, ml-40j.16, ml-y05.35.3.4, ml-40j.17, ml-bf6, ml-y05.35.2.3, ml-40j.19, ml-y05.35.2.5, ml-40j.20]
+x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml-afc.11, ml-dek.3, ml-dek.4, ml-ljf, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.3, ml-40j.14, ml-40j.15, ml-40j.16, ml-y05.35.3.4, ml-40j.17, ml-bf6, ml-y05.35.2.3, ml-40j.19, ml-y05.35.2.5, ml-40j.20, ml-40j.22, ml-40j.21]
 ---
 
 # Routes and LiveViews
@@ -105,7 +105,8 @@ Live updates (only a connected page under the socket limits):
 - An `expand_node` or a `set_filter` asks for a tree at once. It builds only if no kept result
   has all topics of the `Store`.
 - A resync (from the `Dispatcher`, from `resume`, or after a mailbox overload) makes the
-  message list empty (not a held list, see "Message list and detail") and reloads the detail
+  message list empty (not a held list, see "Message list and detail"; a minimized list stays
+  as it is, see "Minimized message list") and reloads the detail
   and the tree. It makes the view of the payload again only when the entry of the selected
   topic changed: a new message (new `seq`), or a payload that eviction removed. It always
   reads the message count again (ml-y05.35.2.3).
@@ -147,6 +148,28 @@ no host name, subscribe root, reason text of the broker or number of topics.
 - `pause` ends the hold, and a paused page ignores `hold`. A new view filter ends the hold.
 - `hold` and `release` are in the allow-list of `MqttLensWeb.LiveEvents` and have no
   parameter of their own.
+
+## Minimized message list (as built, ml-40j.22, PR #185)
+
+- The row of the title `New messages` has one button: `Minimize` (`collapse_list`) on an open
+  list, `Show` (`expand_list`) on a minimized list. It is one element in both states, so it
+  keeps the focus, and it works with the keyboard. Its text gives the state. It has no
+  `aria-expanded` and no `aria-controls`.
+- A minimized list has only its title and its button. The list, its entries, the hold text and
+  `Show new messages` are not on the page.
+- While the list is minimized, a batch and a resync read no `Store` history for it and send no
+  entry to the browser. The detail, the tree and the notices stay live.
+- `collapse_list` ends a hold and makes the list empty. `hold` has no effect on a minimized
+  list.
+- `expand_list` shows an empty list. The list then gets only the messages that come after it.
+- Pause and minimize are independent. `expand_list` on a paused page shows an empty list, which
+  stays empty until `resume`.
+- A new view filter does not change the state: a minimized list stays minimized.
+- `collapse_list` on a minimized list and `expand_list` on an open list have no effect.
+- The server keeps the state only in the LiveView. The page does not remember it: after a
+  reload or a new connection the list is open.
+- Both events are in the allow-list of `MqttLensWeb.LiveEvents` and have no parameter of their
+  own.
 
 ## Message count (owner decision 2026-12-12, D2, ml-dek.5)
 

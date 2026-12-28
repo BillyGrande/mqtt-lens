@@ -6,9 +6,9 @@ status: draft
 tags: [web-security, csp, xss]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-26T01:13:45Z
+  at: 2026-12-28T10:41:15Z
 x-mqttlens-source: docs/DESIGN.md §6
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1, ml-afc.12.2, ml-dek, ml-dek.1, ml-dek.6, ml-afc.11, ml-sma, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-40j.11, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-mzu, ml-bf6, ml-40j.19, ml-y05.35.2.5, ml-y05.35.2.4, ml-40j.20]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2.1, ml-afc.12, ml-afc.1, ml-66o, ml-66o.1, ml-afc.12.2, ml-dek, ml-dek.1, ml-dek.6, ml-afc.11, ml-sma, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-40j.11, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-mzu, ml-bf6, ml-40j.19, ml-y05.35.2.5, ml-y05.35.2.4, ml-40j.20, ml-v86, ml-40j.21]
 ---
 
 # Web security
@@ -64,10 +64,10 @@ Topic names and payloads come from A3. They are hostile input.
   A custom Credo check and a CI grep fail the build if they appear.
 - No `phx-hook` reads payload data into `innerHTML`. Hooks get data only through
   `textContent` (a review rule; the MVP plans no hooks that display data).
-- JSON view: decode with the built-in `JSON` module (string keys), then pretty-print with
-  `Jason.encode!(value, pretty: true)`, then render as escaped text in `<pre>`. A number shows
-  with the characters of the source, and a duplicate key gives a notice ("JSON view: duplicate
-  keys and numbers").
+- JSON view: decode with the built-in `JSON` module (string keys), then make the pretty form
+  with the layout and the string escapes of `Jason`, at most 64 KiB of it ("JSON view: memory
+  limit"), then render as escaped text in `<pre>`. A number shows with the characters of the
+  source, and a duplicate key gives a notice ("JSON view: duplicate keys and numbers").
 - No auto-links, no Markdown, no images from payloads.
 - Binary payloads (not valid UTF-8) show as hex only.
 - Control characters (C0, DEL, C1) and bidi or invisible characters are shown as visible
@@ -138,6 +138,23 @@ The 64 KiB display cut:
   or a key that looks like a number stays a string.
 - The key sequence of the view is the sequence of the decoded object, not of the source.
 
+### JSON view: memory limit (as built, ml-v86, PR #183)
+
+The pretty form of a deep value can be much bigger than its source, because the indentation of
+each line grows with the depth.
+
+- `Display.json` decodes the full source first. Thus a JSON fault or a duplicate key behind the
+  display cut still counts.
+- It then makes the pretty form in steps and stops after the first step over 65 536 bytes. It
+  never makes the full form of a longer value.
+- The layout is the pretty layout of `Jason`: two spaces for each level, `: ` after a key, and
+  `[]` and `{}` for an empty array or object. Keys and values have the escapes of `Jason`.
+- The result has `cut: true` only when the full pretty form has more than 65 536 bytes. The cut
+  is at a code point boundary and comes before `sanitize`.
+- Each permitted source works in a process with a heap limit of 32 MiB, which counts binaries
+  too. A test checks this (`test/mqtt_lens/display_json_memory_test.exs`). The page has a limit
+  of 64 MiB ([resource safety](/architecture/resource-safety.md), "Process limits").
+
 Trusted Types: LiveView's client applies server HTML with DOM patching, so
 `trusted-types 'none'` would break the app. Server-side escaping is the main control. The CSP
 blocks inline and third-party scripts, so an injection that gets through cannot run a script
@@ -150,7 +167,8 @@ that is not on our origin.
 - `sanitize` shows a byte that is not part of a UTF-8 code point as `⟨0xXX⟩`.
 - The JSON view does not decode a payload that the `Store` cut or that is over 64 KiB. It also
   does not decode more than 64 nested levels. The page then shows a fixed error text.
-- Pretty-printed JSON that is over 64 KiB is cut at a code point boundary.
+- Pretty-printed JSON that is over 64 KiB is cut at a code point boundary. The output stops at
+  64 KiB, and the full pretty form is not made ("JSON view: memory limit").
 - The hex view shows at most the first 64 KiB of the payload, 16 bytes in each line.
 
 ## Cross-site protection (T9)

@@ -6,9 +6,9 @@ status: draft
 tags: [resource-safety, beam, dos]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-26T01:13:45Z
+  at: 2026-12-28T10:41:15Z
 x-mqttlens-source: docs/DESIGN.md §7.3-7.5
-x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10, ml-dek.5, ml-dek.4, ml-40j.9, ml-4by, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-40j.16, ml-y05.35.2.3, ml-40j.19, ml-y05.35.2.5, ml-40j.20]
+x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10, ml-dek.5, ml-dek.4, ml-40j.9, ml-4by, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-40j.16, ml-y05.35.2.3, ml-40j.19, ml-y05.35.2.5, ml-40j.20, ml-v86, ml-40j.21]
 ---
 
 # Store limits (T6)
@@ -248,6 +248,9 @@ log event and the metrics are built (ml-y05.35.3.2, PR #145;
 - LiveView processes set `Process.flag(:max_heap_size, %{size: <~64 MiB>, kill: true, error_logger: true, include_shared_binaries: true})`.
   The binaries that the process refers to count too, because the frames of waiting events are
   binaries outside the heap. A runaway process dies; the browser reconnects.
+- The JSON view fits in this limit: `Display.json` stops its output at the display limit and
+  works with a heap limit of 32 MiB for each permitted source (ml-v86, PR #183;
+  [web security](/features/web-security.md), "JSON view: memory limit").
 - LiveView processes check `Process.info(self(), :message_queue_len)` when a batch arrives.
   Above 50 batches, they drop the queue and do a resync.
 - A LiveView with more than 100 waiting messages stops at its next event (see "Limit of the
