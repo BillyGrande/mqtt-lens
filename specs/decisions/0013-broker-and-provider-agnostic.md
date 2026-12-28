@@ -5,9 +5,9 @@ description: The app needs only standard MQTT and standard OIDC. EMQX and Keyclo
 status: draft
 tags: [mqtt, oidc, authz, publish]
 generated:
-  by: claude-opus-5-5
-  at: 2026-12-08T21:20:00Z
-x-mqttlens-beads: [ml-6rc, ml-6rc.1, ml-mna.7]
+  by: claude-opus-5-6
+  at: 2026-12-28T18:40:00Z
+x-mqttlens-beads: [ml-6rc, ml-6rc.1, ml-mna.7, ml-orl, ml-orl.1]
 ---
 
 # Context
@@ -50,6 +50,9 @@ break of the role config files.
    - Publish needs an audit log and its own threat-model pass before any publish code.
    - Overview goal 7 (no publish code in the release) stays for the beta.
    - Details: [authorization](/features/authorization.md), "Role format and publish".
+   - **Changed by [decision 0016](/decisions/0016-publish-opt-in.md) (owner decision
+     2026-12-28):** the second connection can also be anonymous, with its own opt-in (option A).
+     The second broker user stays the recommended control. Publish is still not in the code.
 
 # Consequences
 
@@ -74,11 +77,10 @@ break of the role config files.
    listener port, Keycloak"), [sessions](/features/sessions.md) ("after the Keycloak
    redirect"), the `features/index.md` description of OIDC login, and the layout list in
    [OKF specs](/process/okf-specs.md) (no 0013). Follow-up task ml-6rc.2 changes them.
-2. **Config for the second broker user.** Open: the name of the config keys and the secret
-   file for the publish connection. This goes in the publish threat-model pass.
-3. **Deny and publish.** The planned rule says that a `deny` filter also blocks publish. Open:
-   is a separate `deny_publish` key necessary? If yes, it must be optional (rule 4 of the role
-   format).
+2. **Config for the second broker user.** Answered in [publish](/features/publish.md),
+   section 2 (draft).
+3. **Deny and publish.** Answered in [publish](/features/publish.md), P1.3 (draft): a `deny`
+   filter also blocks publish, and there is no `deny_publish` key.
 
 # Citations
 
@@ -89,3 +91,4 @@ break of the role config files.
 5. [OIDC provider is a deployment value](/decisions/0010-oidc-provider-deployment-value.md)
 6. [Reference broker EMQX 6.2.2](/decisions/0011-reference-broker-emqx.md)
 7. [Anonymous broker access as an explicit opt-in](/decisions/0014-anonymous-broker-opt-in.md)
+8. [Sending payloads as an explicit opt-in](/decisions/0016-publish-opt-in.md)

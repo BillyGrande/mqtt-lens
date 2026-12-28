@@ -9,4 +9,4 @@
 - [Supervision tree and data flow](/architecture/supervision-tree.md): Application supervisor children, the LiveView process model, and the data flow for one message.
 - [Supply chain](/architecture/supply-chain.md): Dependency pinning, CI gates and supply chain controls.
 - [Tests](/architecture/testing.md): Test levels and what each level checks.
-- [Threat model](/architecture/threat-model.md): Assets, attackers, threats T1-T20, controls and accepted residual risks.
+- [Threat model](/architecture/threat-model.md): Assets, attackers, threats T1-T20, planned publish threats T21-T28, controls and accepted residual risks.
