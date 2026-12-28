@@ -157,6 +157,8 @@ rules of the `mqtt_password` entry ([broker ingest](/features/broker-ingest.md))
   an error, an exit of the client or a timeout. It is never `refused`, because the message is
   possibly on the network. The process catches the exit, does not try again and sends nothing
   again. Only a failure before this call is `refused`.
+  If the send process itself stops or gives no answer after the page gave it the request, the page
+  cannot know if this call started. Then the result is also `unknown`, not `check_failed`.
 - P3.11 The TCP socket of the send connection, also below TLS, has these options, so that old data
   does not stay in it for a long time:
   - A send timeout of 2 s that closes the socket.
