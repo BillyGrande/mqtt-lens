@@ -83,5 +83,6 @@ button.tree-toggle { @apply cursor-pointer rounded border border-zinc-300; }
 #topic-detail > pre { @apply min-h-40 shrink grow basis-0 overflow-auto; }
 
 /* The message list: its own scroll area (ml-40j.14). */
+.list-title { @apply flex items-center justify-between gap-3; }
 .list-hold { @apply flex h-16 flex-wrap content-center items-center gap-x-3 gap-y-1 overflow-hidden sm:h-8; }
 #message-list { @apply h-[min(24rem,70vh)] overflow-y-auto; }

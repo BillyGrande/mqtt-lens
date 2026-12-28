@@ -1,7 +1,8 @@
 defmodule MqttLensWeb.TopicComponents do
   @moduledoc """
   The elements of `MqttLensWeb.TopicsLive`: the filter form, the pause button, the topic
-  tree, the topic detail and the message list.
+  tree, the topic detail and the message list. The button of the message list sends
+  `collapse_list` or `expand_list`, which minimize it and show it again.
 
   Topic names and levels are shown through `MqttLens.Display.sanitize/1`, and HEEx
   escapes all text. The path is only in the attributes that send it back to the server,
@@ -50,23 +51,37 @@ defmodule MqttLensWeb.TopicComponents do
   end
 
   attr :messages, :any, required: true, doc: "the stream of the list entries"
+  attr :open, :boolean, default: true, doc: "false: the list is minimized"
   attr :held, :boolean, default: false
   attr :paused, :boolean, default: false
 
   # The list is its own scroll area with a fixed height, so it does not change the length of
   # the page. app.js reads `data-state` and runs `data-hold` after a scroll down. The row of
   # the hold has a fixed height too: its text does not move the list.
+  #
+  # A minimized list has only its title and its button. The button is one element in both
+  # states, so it keeps the focus. Its text gives the state.
   def message_list(assigns) do
     ~H"""
     <section class="topic-detail">
-      <h2 id="message-list-title">New messages</h2>
-      <div class="list-hold" role="status">
+      <div class="list-title">
+        <h2 id="message-list-title">New messages</h2>
+        <button
+          type="button"
+          class="topics-button"
+          phx-click={if @open, do: "collapse_list", else: "expand_list"}
+        >
+          {if @open, do: "Minimize", else: "Show"}
+        </button>
+      </div>
+      <div :if={@open} class="list-hold" role="status">
         <span :if={@held} data-list-hold>The message list waits while you read.</span>
         <button :if={@held} type="button" class="topics-button" phx-click="release">
           Show new messages
         </button>
       </div>
       <ol
+        :if={@open}
         id="message-list"
         phx-update="stream"
         data-state={list_state(@held, @paused)}

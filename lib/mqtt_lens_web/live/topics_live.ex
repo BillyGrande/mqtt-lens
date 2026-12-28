@@ -51,6 +51,12 @@ defmodule MqttLensWeb.TopicsLive do
       ignores `hold`.
     * A new view filter makes the list empty, so that no hidden topic stays on the page. It
       also ends the hold.
+    * The list can be minimized (`collapse_list`). Then it is not on the page: a batch and a
+      resync read no history for it and send no entry to the browser, and `hold` has no
+      effect. The detail, the tree and the notices stay live. `collapse_list` ends the hold
+      and makes the list empty. `expand_list` shows an empty list, which gets only the
+      messages that come after it. Both events have no effect when the list is already in
+      that state. Pause and minimize are independent.
     * Server messages do not touch the session, so they do not stop the idle timeout.
 
   A second `expand_node` of an expanded node closes it, and the nodes below it. Expanded
@@ -99,7 +105,7 @@ defmodule MqttLensWeb.TopicsLive do
       socket
       |> assign(view_scope: socket.assigns.scope, filter: "", filter_error: false)
       |> assign(expanded: MapSet.new(), selected: nil, count: 0, detail: nil, view: "text")
-      |> assign(paused: false, held: false, missed: false)
+      |> assign(paused: false, list_open: true, held: false, missed: false)
       |> assign(tree_timer: nil, tree_changed_at: nil)
       |> stream(:messages, [], limit: @max_messages)
       |> assign_notices()
@@ -220,6 +226,7 @@ defmodule MqttLensWeb.TopicsLive do
     end
   end
 
+  defp add_to_list(%{assigns: %{list_open: false}} = socket, _items), do: socket
   defp add_to_list(%{assigns: %{held: true}} = socket, _items), do: assign(socket, missed: true)
   defp add_to_list(socket, items), do: add_messages(socket, items)
 
@@ -286,6 +293,7 @@ defmodule MqttLensWeb.TopicsLive do
 
   defp refresh_detail(socket), do: socket
 
+  defp reset_list(%{assigns: %{list_open: false}} = socket), do: socket
   defp reset_list(%{assigns: %{held: true}} = socket), do: assign(socket, missed: true)
   defp reset_list(socket), do: stream(socket, :messages, [], reset: true)
 
@@ -362,7 +370,9 @@ defmodule MqttLensWeb.TopicsLive do
   defp run(:resume, _values, socket),
     do: socket |> assign(paused: false) |> end_hold() |> resync()
 
-  defp run(:hold, _values, %{assigns: %{paused: false}} = socket), do: assign(socket, held: true)
+  defp run(:hold, _values, %{assigns: %{paused: false, list_open: true}} = socket),
+    do: assign(socket, held: true)
+
   defp run(:hold, _values, socket), do: socket
 
   # After a missed change the list is not complete, so it starts again, as after `resume`.
@@ -370,6 +380,18 @@ defmodule MqttLensWeb.TopicsLive do
     do: socket |> end_hold() |> reset_list()
 
   defp run(:release, _values, socket), do: end_hold(socket)
+
+  defp run(:collapse_list, _values, %{assigns: %{list_open: true}} = socket) do
+    socket
+    |> end_hold()
+    |> assign(list_open: false)
+    |> stream(:messages, [], reset: true)
+  end
+
+  defp run(:collapse_list, _values, socket), do: socket
+
+  # The stream is already empty, and a minimized page adds nothing to it.
+  defp run(:expand_list, _values, socket), do: assign(socket, list_open: true)
 
   # Each filter narrows the session scope again, so it replaces the old filter.
   defp view_scope(scope, ""), do: {:ok, scope}
@@ -503,7 +525,12 @@ defmodule MqttLensWeb.TopicsLive do
         <.tree tree={@tree} expanded={@expanded} />
         <.detail detail={@detail} view={@view} />
       </div>
-      <.message_list messages={@streams.messages} held={@held} paused={@paused} />
+      <.message_list
+        messages={@streams.messages}
+        open={@list_open}
+        held={@held}
+        paused={@paused}
+      />
     </div>
     """
   end
