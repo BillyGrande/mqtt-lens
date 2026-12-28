@@ -21,6 +21,8 @@ defmodule MqttLensWeb.LiveEventsTest do
         | `set_filter`   | `:set_filter`   | `"filter"` (`""` = no filter) |
         | `pause`        | `:pause`        | none       |
         | `resume`       | `:resume`       | none       |
+        | `collapse_list` | `:collapse_list` | none     |
+        | `expand_list`  | `:expand_list`  | none       |
         | `set_view`     | `:set_view`     | `"view"` (`"text"`, `"json"` or `"hex"`) |
 
     * `values` has exactly the keys of the event, with the string values of the input.
@@ -52,6 +54,8 @@ defmodule MqttLensWeb.LiveEventsTest do
     {"set_filter", %{"filter" => ""}, :set_filter},
     {"pause", %{}, :pause},
     {"resume", %{}, :resume},
+    {"collapse_list", %{}, :collapse_list},
+    {"expand_list", %{}, :expand_list},
     {"set_view", %{"view" => "text"}, :set_view},
     {"set_view", %{"view" => "json"}, :set_view},
     {"set_view", %{"view" => "hex"}, :set_view}
@@ -64,6 +68,9 @@ defmodule MqttLensWeb.LiveEventsTest do
     {"set_filter", "filter", "a/#"},
     {"set_view", "view", "json"}
   ]
+
+  # The events with no key.
+  @no_key ["pause", "resume", "collapse_list", "expand_list"]
 
   @hostile_topic "secret/<script>alert(1)</script>/HOSTILE-TOPIC-7f3a"
   @hostile_event "HOSTILE-EVENT-9c1e<img src=x onerror=alert(1)>"
@@ -134,6 +141,12 @@ defmodule MqttLensWeb.LiveEventsTest do
             {"pause", nil},
             {"pause", []},
             {"pause", "x"},
+            {"collapse_list", nil},
+            {"collapse_list", []},
+            {"collapse_list", "x"},
+            {"expand_list", nil},
+            {"expand_list", []},
+            {"expand_list", "x"},
             {"select_topic", [{"topic", "a"}]},
             {"select_topic", %{topic: "a"}}
           ] do
@@ -152,6 +165,9 @@ defmodule MqttLensWeb.LiveEventsTest do
             "Select_topic",
             "select_topic ",
             "select_topic\0",
+            "toggle_list",
+            "Collapse_list",
+            "expand_list ",
             "",
             "handle_event",
             "erlang",
@@ -173,9 +189,18 @@ defmodule MqttLensWeb.LiveEventsTest do
         assert_reason(LiveEvents.check(event, %{key => value, extra => "x"}))
       end
 
-      for event <- ["pause", "resume"] do
+      for event <- @no_key do
         assert_reason(LiveEvents.check(event, %{"topic" => "a/b"}))
         assert_reason(LiveEvents.check(event, %{"evil" => "x"}))
+        assert_reason(LiveEvents.check(event, %{"value" => "", "evil" => "x"}))
+      end
+    end
+
+    # LiveView adds `value` to a click on a button.
+    test "an event with no key drops the key value, and permits no other key" do
+      for event <- @no_key do
+        assert {:ok, _event_key, values} = LiveEvents.check(event, %{"value" => "x"})
+        assert values == %{}
       end
     end
 
@@ -268,6 +293,21 @@ defmodule MqttLensWeb.LiveEventsTest do
       refute dump =~ "evil"
     end
 
+    test "a rejected event with no key logs its label, the sub and the reason" do
+      for event <- @no_key do
+        params = %{"evil" => "HOSTILE-VALUE-55aa"}
+        reason = assert_reason(LiveEvents.check(event, params, @sub))
+
+        [log] = denied_events()
+        dump = event_dump(log)
+        assert dump =~ @sub
+        assert dump =~ "event=#{event}"
+        assert dump =~ Atom.to_string(reason)
+        refute dump =~ "HOSTILE"
+        refute dump =~ "evil"
+      end
+    end
+
     test "an unknown event logs the label unknown and not the event name" do
       params = %{"topic" => @hostile_topic}
       reason = assert_reason(LiveEvents.check(@hostile_event, params, @sub))
@@ -322,7 +362,10 @@ defmodule MqttLensWeb.LiveEventsTest do
   # --- criterion 5: no atoms from input -----------------------------------------
 
   test "criterion 5: 1 000 random events make no atoms" do
-    names = ["select_topic", "expand_node", "set_filter", "pause", "resume", "set_view"]
+    names =
+      ["select_topic", "expand_node", "set_filter", "pause", "resume", "set_view"] ++
+        ["collapse_list", "expand_list"]
+
     keys = ["topic", "node", "filter", "view", "value", "_target"]
 
     random = fn n -> Base.url_encode64(:crypto.strong_rand_bytes(n), padding: false) end
@@ -330,7 +373,7 @@ defmodule MqttLensWeb.LiveEventsTest do
     gen = fn i ->
       event =
         case rem(i, 3) do
-          0 -> Enum.at(names, rem(i, 6))
+          0 -> Enum.at(names, rem(i, 8))
           1 -> "ev_" <> random.(8)
           _ -> :crypto.strong_rand_bytes(6)
         end
