@@ -17,7 +17,7 @@ defmodule MqttLensWeb.LiveEvents do
 
   | Binding | Events | Dropped keys |
   |---|---|---|
-  | `phx-click` | `select_topic`, `expand_node`, `pause`, `resume`, `release`, `set_view` | `value` (the `.value` property of the clicked element, if it has one) |
+  | `phx-click` | `select_topic`, `expand_node`, `pause`, `resume`, `release`, `collapse_list`, `expand_list`, `set_view` | `value` (the `.value` property of the clicked element, if it has one) |
   | `JS.push` of the message list | `hold` | `value` (the list element has none) |
   | `phx-change` and `phx-submit` of the filter form | `set_filter` | `_target`, `_unused_filter` |
 
@@ -48,6 +48,8 @@ defmodule MqttLensWeb.LiveEvents do
     "resume" => {:resume, [], @click_keys},
     "hold" => {:hold, [], @click_keys},
     "release" => {:release, [], @click_keys},
+    "collapse_list" => {:collapse_list, [], @click_keys},
+    "expand_list" => {:expand_list, [], @click_keys},
     "set_view" => {:set_view, ["view"], @click_keys}
   }
 
@@ -59,6 +61,8 @@ defmodule MqttLensWeb.LiveEvents do
           | :resume
           | :hold
           | :release
+          | :collapse_list
+          | :expand_list
           | :set_view
   @type reason ::
           :unknown_event
