@@ -23,6 +23,8 @@ defmodule MqttLensWeb.LiveEventsTest do
         | `resume`       | `:resume`       | none       |
         | `collapse_list` | `:collapse_list` | none     |
         | `expand_list`  | `:expand_list`  | none       |
+        | `highlight_on` | `:highlight_on` | none       |
+        | `highlight_off` | `:highlight_off` | none     |
         | `set_view`     | `:set_view`     | `"view"` (`"text"`, `"json"` or `"hex"`) |
 
     * `values` has exactly the keys of the event, with the string values of the input.
@@ -56,6 +58,8 @@ defmodule MqttLensWeb.LiveEventsTest do
     {"resume", %{}, :resume},
     {"collapse_list", %{}, :collapse_list},
     {"expand_list", %{}, :expand_list},
+    {"highlight_on", %{}, :highlight_on},
+    {"highlight_off", %{}, :highlight_off},
     {"set_view", %{"view" => "text"}, :set_view},
     {"set_view", %{"view" => "json"}, :set_view},
     {"set_view", %{"view" => "hex"}, :set_view}
@@ -70,7 +74,7 @@ defmodule MqttLensWeb.LiveEventsTest do
   ]
 
   # The events with no key.
-  @no_key ["pause", "resume", "collapse_list", "expand_list"]
+  @no_key ["pause", "resume", "collapse_list", "expand_list", "highlight_on", "highlight_off"]
 
   @hostile_topic "secret/<script>alert(1)</script>/HOSTILE-TOPIC-7f3a"
   @hostile_event "HOSTILE-EVENT-9c1e<img src=x onerror=alert(1)>"
@@ -147,6 +151,12 @@ defmodule MqttLensWeb.LiveEventsTest do
             {"expand_list", nil},
             {"expand_list", []},
             {"expand_list", "x"},
+            {"highlight_on", nil},
+            {"highlight_on", []},
+            {"highlight_on", "x"},
+            {"highlight_off", nil},
+            {"highlight_off", []},
+            {"highlight_off", "x"},
             {"select_topic", [{"topic", "a"}]},
             {"select_topic", %{topic: "a"}}
           ] do
@@ -168,6 +178,10 @@ defmodule MqttLensWeb.LiveEventsTest do
             "toggle_list",
             "Collapse_list",
             "expand_list ",
+            "highlight",
+            "toggle_highlight",
+            "Highlight_on",
+            "highlight_off ",
             "",
             "handle_event",
             "erlang",
@@ -364,7 +378,7 @@ defmodule MqttLensWeb.LiveEventsTest do
   test "criterion 5: 1 000 random events make no atoms" do
     names =
       ["select_topic", "expand_node", "set_filter", "pause", "resume", "set_view"] ++
-        ["collapse_list", "expand_list"]
+        ["collapse_list", "expand_list", "highlight_on", "highlight_off"]
 
     keys = ["topic", "node", "filter", "view", "value", "_target"]
 
@@ -373,7 +387,7 @@ defmodule MqttLensWeb.LiveEventsTest do
     gen = fn i ->
       event =
         case rem(i, 3) do
-          0 -> Enum.at(names, rem(i, 8))
+          0 -> Enum.at(names, rem(i, 10))
           1 -> "ev_" <> random.(8)
           _ -> :crypto.strong_rand_bytes(6)
         end
