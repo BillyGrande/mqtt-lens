@@ -12,10 +12,13 @@ defmodule MqttLensWeb.TopicsLiveMinimizeTest do
     * The section of the list is the `<section>` around `#message-list-title`. It has one
       button for this function:
 
-        | State | `phx-click` | Text | `aria-expanded` | `aria-controls` |
-        |---|---|---|---|---|
-        | open | `collapse_list` | `Minimize` | `true` | `message-list` |
-        | minimized | `expand_list` | `Show` | `false` | not there |
+        | State | `phx-click` | Text |
+        |---|---|---|
+        | open | `collapse_list` | `Minimize` |
+        | minimized | `expand_list` | `Show` |
+
+      The text gives the state, so the button has no `aria-expanded` and no `aria-controls`
+      in each state.
 
     * While minimized, the section has only the title and the button: no `#message-list`, no
       `[data-message]` and no row of the hold (`role="status"`, `[data-list-hold]`,
@@ -173,8 +176,7 @@ defmodule MqttLensWeb.TopicsLiveMinimizeTest do
     assert count(html, @show) == 0
     assert count(html, "#{@section} #{@minimize}") == 1
     assert text(html, @minimize) == "Minimize"
-    assert attribute(html, @minimize, "aria-expanded") == ["true"]
-    assert attribute(html, @minimize, "aria-controls") == ["message-list"]
+    assert_no_state_attributes(html, @minimize)
     assert text(html, "#message-list-title") == "New messages"
   end
 
@@ -186,12 +188,16 @@ defmodule MqttLensWeb.TopicsLiveMinimizeTest do
 
     assert count(html, @minimize) == 0
     assert count(html, "#{@section} #{@show}") == 1
-    assert attribute(html, @show, "aria-expanded") == ["false"]
-    # The list is not on the page, so no attribute can name it.
-    assert attribute(html, @show, "aria-controls") == []
+    assert_no_state_attributes(html, @show)
     assert text(html, "#message-list-title") == "New messages"
     assert text(html, @show) == "Show"
     assert count(html, "#{@section} button") == 1
+  end
+
+  # The text of the button gives the state (criterion 2).
+  defp assert_no_state_attributes(html, button) do
+    assert attribute(html, button, "aria-expanded") == []
+    assert attribute(html, button, "aria-controls") == []
   end
 
   defp assert_held(html) do
