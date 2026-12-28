@@ -104,6 +104,38 @@ new MutationObserver(records => {
   }
 }).observe(document.body, {subtree: true, attributeFilter: ["data-state"], attributeOldValue: true})
 
+// The highlight of the tree rows that got messages (the event "highlight" of the
+// topics page). The duration is a little below the tree interval. A topic name is
+// never a part of a selector: the rows are found by a comparison of data-tree-node.
+const highlightMs = 900
+const highlightColor = "#fcd34d"
+// .tree-row element => the node that it showed when its animation started.
+const highlighted = new WeakMap()
+
+window.addEventListener("phx:highlight", ({detail: {nodes}}) => {
+  const wanted = new Set(nodes)
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  // With reduced motion: one steady color, with no fade.
+  const colors = [highlightColor, still ? highlightColor : "transparent"]
+  for (const item of document.querySelectorAll("#topic-tree [data-tree-node]")) {
+    const node = item.dataset.treeNode
+    if (!wanted.has(node)) continue
+    const row = item.querySelector(":scope > .tree-row")
+    highlighted.get(row)?.animation.cancel()
+    const animation = row.animate(colors.map(backgroundColor => ({backgroundColor})), highlightMs)
+    highlighted.set(row, {node, animation})
+  }
+})
+
+// LiveView can use a row again for an other node. Its highlight must stop then.
+new MutationObserver(records => {
+  for (const {target} of records) {
+    const row = target.querySelector(":scope > .tree-row")
+    const running = highlighted.get(row)
+    if (running && running.node !== target.dataset.treeNode) running.animation.cancel()
+  }
+}).observe(document.body, {subtree: true, attributeFilter: ["data-tree-node"]})
+
 // connect if there are any LiveViews on the page
 liveSocket.connect()
 

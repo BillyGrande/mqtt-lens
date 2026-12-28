@@ -57,6 +57,14 @@ defmodule MqttLensWeb.TopicsLive do
       and makes the list empty. `expand_list` shows an empty list, which gets only the
       messages that come after it. Both events have no effect when the list is already in
       that state. Pause and minimize are independent.
+    * The topics that get messages can be highlighted in the tree (`highlight_on`,
+      `highlight_off`, off by default). While on, each batch adds the row of each visible
+      topic (`TopicTree.row/2`) to a waiting set of at most 500 rows. Only topics that
+      passed `Authz.visible?/2` on `view_scope` count. The tree tick sends the set as one
+      `highlight` event, after the tree build, and empties it. `pause`, `set_filter`,
+      `highlight_off` and the open or close of a node empty it too, so that no hidden topic
+      and no wrong row lights up. A resync has no list of topics, so it adds no row. The
+      highlight reads nothing from the Store.
     * Server messages do not touch the session, so they do not stop the idle timeout.
 
   A second `expand_node` of an expanded node closes it, and the nodes below it. Expanded
@@ -82,6 +90,7 @@ defmodule MqttLensWeb.TopicsLive do
 
   @max_expanded 50
   @max_messages 200
+  @max_highlighted 500
   @tree_interval_ms 1_000
   @notice_interval_ms 2_000
   # architecture/resource-safety.md, "Process limits (T6, T8)".
@@ -107,6 +116,7 @@ defmodule MqttLensWeb.TopicsLive do
       |> assign(expanded: MapSet.new(), selected: nil, count: 0, detail: nil, view: "text")
       |> assign(paused: false, list_open: true, held: false, missed: false)
       |> assign(tree_timer: nil, tree_changed_at: nil)
+      |> assign(highlight: false, highlight_rows: MapSet.new())
       |> stream(:messages, [], limit: @max_messages)
       |> assign_notices()
 
@@ -144,7 +154,7 @@ defmodule MqttLensWeb.TopicsLive do
   # A tree that was built after the last change that this page got is new enough.
   def handle_info(:tree_tick, socket) do
     max_age = age_ms(socket.assigns.tree_changed_at)
-    {:noreply, socket |> assign(tree_timer: nil) |> build_tree(max_age)}
+    {:noreply, socket |> assign(tree_timer: nil) |> build_tree(max_age) |> send_highlight()}
   end
 
   def handle_info({:broker_status, _status}, socket), do: {:noreply, assign_notices(socket)}
@@ -222,7 +232,11 @@ defmodule MqttLensWeb.TopicsLive do
         socket
 
       visible ->
-        socket |> add_to_list(visible) |> update_detail(visible) |> mark_tree()
+        socket
+        |> add_to_list(visible)
+        |> update_detail(visible)
+        |> add_highlight(visible)
+        |> mark_tree()
     end
   end
 
@@ -326,6 +340,35 @@ defmodule MqttLensWeb.TopicsLive do
     |> Keyword.get(:tree_interval_ms, @tree_interval_ms)
   end
 
+  # --- highlight --------------------------------------------------------------
+
+  # `items` is visible. The set stops at its maximum size.
+  defp add_highlight(%{assigns: %{highlight: false}} = socket, _items), do: socket
+
+  defp add_highlight(socket, items) do
+    %{expanded: expanded, highlight_rows: rows} = socket.assigns
+
+    rows =
+      Enum.reduce_while(items, rows, fn {topic, _seq}, rows ->
+        if MapSet.size(rows) < @max_highlighted,
+          # A copy, so that a kept row does not keep the whole topic name in memory.
+          do: {:cont, MapSet.put(rows, :binary.copy(TopicTree.row(topic, expanded)))},
+          else: {:halt, rows}
+      end)
+
+    assign(socket, highlight_rows: rows)
+  end
+
+  # After the tree build, so that the row of a new topic is on the page.
+  defp send_highlight(socket) do
+    case Enum.map(socket.assigns.highlight_rows, &TopicTree.to_attribute/1) do
+      [] -> socket
+      nodes -> socket |> drop_highlight() |> push_event("highlight", %{nodes: nodes})
+    end
+  end
+
+  defp drop_highlight(socket), do: assign(socket, highlight_rows: MapSet.new())
+
   # --- events -----------------------------------------------------------------
 
   defp run(:expand_node, %{"node" => value}, socket) do
@@ -334,10 +377,13 @@ defmodule MqttLensWeb.TopicsLive do
 
     cond do
       MapSet.member?(expanded, node) ->
-        socket |> assign(expanded: close(expanded, node)) |> build_tree()
+        socket |> assign(expanded: close(expanded, node)) |> drop_highlight() |> build_tree()
 
       MapSet.size(expanded) < @max_expanded and can_expand?(tree, node) ->
-        socket |> assign(expanded: MapSet.put(expanded, node)) |> build_tree()
+        socket
+        |> assign(expanded: MapSet.put(expanded, node))
+        |> drop_highlight()
+        |> build_tree()
 
       true ->
         socket
@@ -356,6 +402,7 @@ defmodule MqttLensWeb.TopicsLive do
         socket
         |> assign(view_scope: view_scope, filter: filter, filter_error: false)
         |> end_hold()
+        |> drop_highlight()
         |> stream(:messages, [], reset: true)
         |> build_tree()
         |> check_selected()
@@ -365,7 +412,8 @@ defmodule MqttLensWeb.TopicsLive do
     end
   end
 
-  defp run(:pause, _values, socket), do: socket |> end_hold() |> assign(paused: true)
+  defp run(:pause, _values, socket),
+    do: socket |> end_hold() |> drop_highlight() |> assign(paused: true)
 
   defp run(:resume, _values, socket),
     do: socket |> assign(paused: false) |> end_hold() |> resync()
@@ -392,6 +440,12 @@ defmodule MqttLensWeb.TopicsLive do
 
   # The stream is already empty, and a minimized page adds nothing to it.
   defp run(:expand_list, _values, socket), do: assign(socket, list_open: true)
+
+  # A second `highlight_on` keeps the waiting rows.
+  defp run(:highlight_on, _values, socket), do: assign(socket, highlight: true)
+
+  defp run(:highlight_off, _values, socket),
+    do: socket |> assign(highlight: false) |> drop_highlight()
 
   # Each filter narrows the session scope again, so it replaces the old filter.
   defp view_scope(scope, ""), do: {:ok, scope}
@@ -520,7 +574,7 @@ defmodule MqttLensWeb.TopicsLive do
         <p :for={{name, text} <- @notices} data-notice={name}>{text}</p>
       </div>
       <.filter_form filter={@filter} error={@filter_error} />
-      <.pause_button paused={@paused} />
+      <.pause_button paused={@paused} highlight={@highlight} />
       <div class="topics-columns">
         <.tree tree={@tree} expanded={@expanded} />
         <.detail detail={@detail} view={@view} />

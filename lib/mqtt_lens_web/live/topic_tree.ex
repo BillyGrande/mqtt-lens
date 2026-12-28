@@ -39,6 +39,21 @@ defmodule MqttLensWeb.TopicTree do
     end)
   end
 
+  @doc """
+  The node of the row that shows `topic` when the nodes `expanded` are open: the first
+  prefix of the topic that is not an open node, or the topic itself. A prefix ends before
+  a "/", so an empty level counts. The function reads no topic list and checks no access.
+  """
+  @spec row(binary(), MapSet.t(binary())) :: binary()
+  def row(topic, expanded) do
+    topic
+    |> :binary.matches("/")
+    |> Enum.find_value(topic, fn {at, _length} ->
+      prefix = binary_part(topic, 0, at)
+      if not MapSet.member?(expanded, prefix), do: prefix
+    end)
+  end
+
   # A path in a button attribute has each CR as "+", because an HTML parser changes a CR
   # (and CRLF) in an attribute to LF. This is not ambiguous: a topic name has no "+"
   # (MQTT-3.3.2-2), so the ingest drops such a name and `Authz.visible?/2` is false for it.
