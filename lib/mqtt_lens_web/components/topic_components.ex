@@ -1,7 +1,7 @@
 defmodule MqttLensWeb.TopicComponents do
   @moduledoc """
-  The elements of `MqttLensWeb.TopicsLive`: the filter form, the pause button, the topic
-  tree, the topic detail and the message list. The button of the message list sends
+  The elements of `MqttLensWeb.TopicsLive`: the filter form, the pause button and the
+  highlight button, the topic tree, the topic detail and the message list. The button of the message list sends
   `collapse_list` or `expand_list`, which minimize it and show it again.
 
   Topic names and levels are shown through `MqttLens.Display.sanitize/1`, and HEEx
@@ -39,12 +39,23 @@ defmodule MqttLensWeb.TopicComponents do
   end
 
   attr :paused, :boolean, required: true
+  attr :highlight, :boolean, required: true
 
+  # The highlight button is one element in both states, so it keeps the focus. Its text
+  # gives the state.
   def pause_button(assigns) do
     ~H"""
     <div class="detail-views">
       <button :if={!@paused} type="button" class="topics-button" phx-click="pause">Pause</button>
       <button :if={@paused} type="button" class="topics-button" phx-click="resume">Resume</button>
+      <button
+        id="highlight-button"
+        type="button"
+        class="topics-button"
+        phx-click={if @highlight, do: "highlight_off", else: "highlight_on"}
+      >
+        {if @highlight, do: "Stop highlight", else: "Highlight updates"}
+      </button>
       <span :if={@paused} class="topics-muted">The message list and the detail are paused.</span>
     </div>
     """
