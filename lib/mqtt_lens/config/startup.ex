@@ -1,10 +1,11 @@
 defmodule MqttLens.Config.Startup do
   @moduledoc """
-  Runs the four config loaders for prod `config/runtime.exs` and reports their
+  Runs the five config loaders for prod `config/runtime.exs` and reports their
   errors together.
 
   The order is `MqttLens.Config`, `MqttLens.Config.Oidc`,
-  `MqttLens.Config.Broker` and `MqttLens.Config.Limits`. On any problem it
+  `MqttLens.Config.Broker`, `MqttLens.Config.Publish` and
+  `MqttLens.Config.Limits`. On any problem it
   raises one `MqttLens.Config.Error` with each error one time.
 
   Spec: architecture/deployment.md#configuration-and-secrets.
@@ -15,14 +16,15 @@ defmodule MqttLens.Config.Startup do
   alias MqttLens.Config.Error
   alias MqttLens.Config.Limits
   alias MqttLens.Config.Oidc
+  alias MqttLens.Config.Publish
 
   @header "invalid configuration:\n  - "
   @separator "\n  - "
   @no_host "redirect URI: the endpoint url has no host"
 
   @doc """
-  Load all parts. Return a map with `:app`, `:endpoint_url`, `:oidc`, `:broker`
-  and `:limits`.
+  Load all parts. Return a map with `:app`, `:endpoint_url`, `:oidc`, `:broker`,
+  `:publish` and `:limits`.
   """
   @spec load!(map(), Path.t()) :: map()
   def load!(settings, secrets_dir) do
@@ -33,6 +35,7 @@ defmodule MqttLens.Config.Startup do
       app: app,
       oidc: attempt(fn -> Oidc.load!(settings, endpoint_url) end),
       broker: attempt(fn -> Broker.load!(settings, secrets_dir) end),
+      publish: attempt(fn -> Publish.load!(settings, secrets_dir) end),
       limits: attempt(fn -> Limits.load!(settings) end)
     ]
 
