@@ -40,7 +40,7 @@ defmodule MqttLens.Broker do
   require Logger
 
   alias MqttLens.Authz.Topic
-  alias MqttLens.Config.Files
+  alias MqttLens.Broker.Connection
   alias MqttLens.CrashReason
 
   @dropped [:mqtt_lens, :ingest, :dropped]
@@ -171,11 +171,11 @@ defmodule MqttLens.Broker do
 
   def handle_info({:disconnected, reason_code, _properties}, %{client: client} = state)
       when is_pid(client) and is_integer(reason_code) do
-    {:noreply, lost(state, code_reason(reason_code), reason_code)}
+    {:noreply, lost(state, Connection.code_reason(reason_code), reason_code)}
   end
 
   def handle_info({:EXIT, pid, reason}, %{client: pid} = state) when is_pid(pid) do
-    {:noreply, lost(state, exit_reason(reason), nil)}
+    {:noreply, lost(state, Connection.exit_reason(reason), nil)}
   end
 
   def handle_info(:reconnect, %{client: nil} = state), do: {:noreply, connect(state)}
@@ -301,7 +301,7 @@ defmodule MqttLens.Broker do
          {:ok, client} <- mod.connect(opts) do
       subscribe(%{state | client: client})
     else
-      {:error, reason} -> failed(state, exit_reason(reason), nil)
+      {:error, reason} -> failed(state, Connection.exit_reason(reason), nil)
     end
   end
 
@@ -322,7 +322,7 @@ defmodule MqttLens.Broker do
 
       {:error, reason} ->
         mod.disconnect(client)
-        failed(%{state | client: nil}, exit_reason(reason), nil)
+        failed(%{state | client: nil}, Connection.exit_reason(reason), nil)
     end
   end
 
@@ -414,7 +414,7 @@ defmodule MqttLens.Broker do
       properties: %{"Maximum-Packet-Size": max_packet}
     ]
 
-    with {:ok, tls} <- tls_opts(broker) do
+    with {:ok, tls} <- Connection.tls_opts(broker) do
       {:ok, base ++ credentials(broker) ++ tls}
     end
   end
@@ -424,85 +424,4 @@ defmodule MqttLens.Broker do
 
   defp credentials(%{anonymous: true}), do: []
   defp credentials(%{username: user, password: pw}), do: [username: user, password: pw]
-
-  defp tls_opts(%{tls: true} = broker) do
-    with {:ok, cacerts} <- cacerts(broker.ca_file) do
-      {:ok,
-       [
-         ssl: true,
-         ssl_opts: [
-           versions: [:"tlsv1.3", :"tlsv1.2"],
-           verify: :verify_peer,
-           server_name_indication: String.to_charlist(broker.host),
-           customize_hostname_check: [
-             match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
-           ],
-           cacerts: cacerts,
-           ciphers: ciphers()
-         ]
-       ]}
-    end
-  end
-
-  defp tls_opts(_plain), do: {:ok, []}
-
-  # Without a :ciphers key emqtt offers ssl:cipher_suites(all, V), which for
-  # TLS 1.2 includes RC4, DES and 3DES. Give only the OTP default suites.
-  defp ciphers do
-    :ssl.cipher_suites(:default, :"tlsv1.3") ++ :ssl.cipher_suites(:default, :"tlsv1.2")
-  end
-
-  defp cacerts(nil) do
-    {:ok, :public_key.cacerts_get()}
-  rescue
-    _ -> {:error, :tls_error}
-  end
-
-  defp cacerts(path) do
-    with {:ok, pem} <- Files.read(path),
-         [_ | _] = ders <- pem_certs(pem) do
-      {:ok, ders}
-    else
-      _ -> {:error, :tls_error}
-    end
-  end
-
-  defp pem_certs(pem) do
-    for {:Certificate, der, :not_encrypted} <- :public_key.pem_decode(pem), do: der
-  end
-
-  # --- reduced reasons (T17) --------------------------------------------------------------
-
-  # MQTT reason code of a DISCONNECT to a fixed atom.
-  defp code_reason(0), do: :normal
-  defp code_reason(code) when code in [0x86, 0x87], do: :not_authorized
-  defp code_reason(0x95), do: :frame_too_large
-  defp code_reason(_code), do: :other
-
-  # The exit reason of a client or an error of connect/subscribe to a fixed atom. Only the
-  # shape is looked at; no part of the term is kept.
-  defp exit_reason(:normal), do: :normal
-  defp exit_reason(:closed), do: :closed
-  defp exit_reason(:tcp_closed), do: :closed
-  defp exit_reason(:timeout), do: :timeout
-  defp exit_reason(:econnrefused), do: :econnrefused
-  defp exit_reason(:nxdomain), do: :nxdomain
-  defp exit_reason(:tls_error), do: :tls_error
-  defp exit_reason(:frame_too_large), do: :frame_too_large
-  defp exit_reason(:frame_parse_error), do: :frame_parse_error
-  defp exit_reason({:frame_parse_error, :frame_too_large}), do: :frame_too_large
-  defp exit_reason(:not_authorized), do: :not_authorized
-  defp exit_reason(:unauthorized_client), do: :not_authorized
-  defp exit_reason(:bad_username_or_password), do: :not_authorized
-  defp exit_reason(:subscribe_denied), do: :subscribe_denied
-  defp exit_reason({:shutdown, inner}), do: exit_reason(inner)
-  defp exit_reason({:tls_alert, _}), do: :tls_error
-  defp exit_reason({:ssl_error, _}), do: :tls_error
-  defp exit_reason({:timeout, _}), do: :timeout
-  defp exit_reason({:frame_too_large, _}), do: :frame_too_large
-  defp exit_reason({:frame_parse_error, _}), do: :frame_parse_error
-  defp exit_reason({:disconnected, code, _props}) when is_integer(code), do: code_reason(code)
-  defp exit_reason({:unauthorized_client, _}), do: :not_authorized
-  defp exit_reason({:not_authorized, _}), do: :not_authorized
-  defp exit_reason(_other), do: :other
 end
