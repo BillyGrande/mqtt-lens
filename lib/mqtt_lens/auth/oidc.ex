@@ -216,7 +216,7 @@ defmodule MqttLens.Auth.Oidc do
   """
   @spec authorization_url(atom(), map(), map(), pos_integer() | nil) ::
           {:ok, String.t()} | {:error, :not_ready}
-  def authorization_url(name, flow, config, max_age \\ nil) do
+  def authorization_url(name, flow, config, max_age) do
     with {:ok, provider} <- lookup(name, :provider) do
       query =
         URI.encode_query(
