@@ -1,22 +1,24 @@
 ---
 type: feature
 title: Send payloads (publish)
-description: PLANNED, not in the code. Rules for sending a payload to an MQTT topic - opt-in, role permission, second connection, confirmation, limits, audit and loss of access.
+description: PLANNED, sending is not in the app; the role permission and the audit writer are built. Rules for sending a payload to an MQTT topic - opt-in, role permission, second connection, confirmation, limits, audit and loss of access.
 status: approved
 tags: [mqtt, publish, authz, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T08:03:17Z
+  at: 2026-12-29T09:44:22Z
 verified:
   - by: human:BillyGrande
     at: 2026-12-29T08:03:17Z
-x-mqttlens-beads: [ml-orl, ml-orl.1, ml-orl.14]
+x-mqttlens-beads: [ml-orl, ml-orl.1, ml-orl.14, ml-orl.2, ml-orl.4, ml-orl.15]
 ---
 
 # Send payloads (publish)
 
-**Status: planned. This feature is not in the code.** The app cannot send a message now. A
-`publish` key in a role and a `[publish]` table each stop the start. On 2026-12-29 the owner
+**Status: planned. The app cannot send a message now.** A `publish` key in a role and a
+`[publish]` table each stop the start. Two parts are built, and nothing in the app uses them:
+the role permission (section 1, ml-orl.2, PR #192) and the audit writer (section 6, ml-orl.4,
+PR #193). The notes "as built" in these sections describe them. On 2026-12-29 the owner
 approved this spec, [decision 0016](/decisions/0016-publish-opt-in.md), the "Publish" section of
 the [threat model](/architecture/threat-model.md) and the start of the build tasks. The text
 below uses the present tense for the planned behaviour.
@@ -72,6 +74,23 @@ publish = ["lab/test/+/set"]
 - P1.6 If a role in the list is invalid, no user gets a permission to send (fail closed).
 - P1.7 The permission is compiled at login and is in the server-side session. The view filter
   of the page has no effect on it.
+
+## Role permission (as built)
+
+ml-orl.2, PR #192. Details of the modules are in
+[authorization](/features/authorization.md), "Model and Scope (as built)".
+
+- `Role.new/1` and `Role.check/1` check the `publish` list with the rules of P1.2
+  (`Topic.validate_publish_filter/1`).
+- `MqttLens.Authz.PublishScope.compile(roles, user_groups)` always returns a `%PublishScope{}`.
+  `PublishScope.permits?(publish_scope, topic)` returns a boolean and does not raise (P1.3,
+  P1.5, P1.6).
+- No code of the app calls `compile/2` or `permits?/2`. Thus P1.7 is not built: the session has
+  no permission to send.
+- The configuration stops the start for each role that has the key `publish`, also with `[]`.
+  The error has the name and the number of the role and `bad_keys: publish is not available`,
+  and no filter. This stop is stricter than P1.2, P2.1 and P2.2, which need the `[publish]`
+  table. ml-orl.3 replaces it.
 
 # 2. Opt-in and startup checks
 
@@ -349,6 +368,56 @@ all.
   bits that the server makes at login and keeps in the session. It is not the session token, not
   the hash of the token and not the `live_socket_id`, and it gives no access. The
   `login_success` event gets the same field.
+
+## Audit writer (as built)
+
+ml-orl.4, PR #193, module `MqttLens.Audit` (`lib/mqtt_lens/audit.ex`). **Nothing calls the
+writer, and the application does not start it** (ml-orl.7 does both). Thus the app writes no
+audit line now. P6.11, P6.12 and the audit of checks 1 to 11 are not built.
+
+Interface:
+
+- `new_send_id/0` gives 16 random bytes.
+- `publish_start(fields)` and `publish_result(fields)` return `:ok` or
+  `{:error, :audit_failed}`. They do not raise or exit, also when the writer does not run.
+- The caller gives `send_id`, `sub`, `session_ref`, `roles`, `topic`, `payload`, `stage`,
+  `anonymous` and, for a result, `result` and `reason`. The writer sets `event`, `time`, `size`,
+  `qos` (0), `retain` (`false`) and `payload_mac`. `publish_start` ignores `result` and
+  `reason`.
+- The writer does not start without a `secret_key_base` of 64 bytes or more.
+
+Details that the code adds (as built):
+
+- P6.2: `send_id` is 32 and `payload_mac` 64 lower-case hexadecimal digits. `count` is only in
+  a `rate_limited` line. A `reason` that is not in the list of section 4 (`audit_failed` has no
+  line), a `refused` result with no reason, or a `sent` or `unknown` result with a reason gives
+  `{:error, :audit_failed}` and no line.
+- P6.3: the writer checks the topic with the rules of P4.1 itself. A topic that is not valid is
+  `null`.
+- P6.4: the key is HMAC-SHA-256(`secret_key_base`, label
+  `mqtt-lens publish audit payload_mac v1`). `payload_mac` is HMAC-SHA-256(key, the 16 bytes of
+  `send_id` and then the payload). With no payload, `size` and `payload_mac` are `null`.
+- P6.5: the line is ASCII only, with `\uXXXX` escapes (also for DEL), so it does not depend on
+  the locale of standard output. One line with its line feed is one write request.
+- P6.6 and P6.7: each line has a limit of 1 s. At most 10 write requests wait in standard
+  output, and at most 1 000 lines wait in the writer for a free place. More lines fail at once.
+  The writer does not block while it waits. A request that is in standard output keeps its
+  place after its time limit, until the device answers.
+- P6.8: a `rate_limited` refusal gives `:ok` at once. The window of 60 s for a `sub` starts at
+  its first refusal, and one line comes at the END of the window. The line has the values of the
+  first refusal (also its `send_id` and `time`) and `count`. A stop of the writer by its
+  supervisor writes the lines that wait. If this line cannot be written, the writer logs
+  `publish_audit_failed` with the `send_id` of the first refusal and `line=result`.
+- The log event `publish_audit_failed` is in
+  [observability](/architecture/observability.md), "Audit of sending".
+- P6.10: the parameter filter has the key `payload`. The crash report and the status of the
+  writer show no key and no value of an event (`format_status/1`).
+- Known limit, not tested: after a failure the caller logs with the `Logger`. If standard output
+  is blocked and many events come, the overload protection of the `Logger` can possibly make
+  this call wait longer than 1 s. No send occurs in this case.
+- Tests: `test/mqtt_lens/audit_test.exs`, `audit_failure_test.exs` and `audit_stdout_test.exs`.
+  The line coverage of the module with these tests was 96.26% at PR #193, and the module is not
+  in the gate of `scripts/ci/coverage.sh` (ml-orl.7 adds it).
 
 # 7. Loss of access
 

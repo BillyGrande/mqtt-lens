@@ -6,12 +6,12 @@ status: approved
 tags: [authz, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T07:42:00Z
+  at: 2026-12-29T09:44:22Z
 verified:
   - by: human:BillyGrande
     at: 2026-11-28T00:00:00Z
 x-mqttlens-source: docs/DESIGN.md §5
-x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1, ml-1qx.2.1.2, ml-1qx.2.1.2.1, ml-1qx.2.1.3, ml-1qx.2.1.5, ml-1qx.2.1.6, ml-1qx.2.1.7, ml-6rc.1, ml-dek.2, ml-dek.3, ml-dek.4, ml-y05.35.2.2, ml-40j.11, ml-40j.14, ml-40j.17, ml-wwz, ml-40j.19, ml-gz8, ml-40j.20, ml-40j.22, ml-40j.21, ml-orl, ml-orl.1, ml-v7e.1, ml-v7e.2]
+x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1, ml-1qx.2.1.2, ml-1qx.2.1.2.1, ml-1qx.2.1.3, ml-1qx.2.1.5, ml-1qx.2.1.6, ml-1qx.2.1.7, ml-6rc.1, ml-dek.2, ml-dek.3, ml-dek.4, ml-y05.35.2.2, ml-40j.11, ml-40j.14, ml-40j.17, ml-wwz, ml-40j.19, ml-gz8, ml-40j.20, ml-40j.22, ml-40j.21, ml-orl, ml-orl.1, ml-v7e.1, ml-v7e.2, ml-orl.2, ml-orl.4, ml-orl.15]
 ---
 
 # Authorization
@@ -49,28 +49,32 @@ deny   = []
 
 ## Role format and publish (publish-ready)
 
-**Sending is planned. It is not in the code.** The role format is ready for a publish permission
-with no breaking change to a role config file. The rules for sending are in
+**Sending is planned. It is not in the app.** The role permission is built (ml-orl.2, PR #192),
+but nothing uses it, and the configuration stops the start for each `publish` key. A role config
+file needs no breaking change. The rules for sending are in
 [publish](/features/publish.md) and [decision 0016](/decisions/0016-publish-opt-in.md).
 
 Rules for the format, now and later:
 
 1. `allow` and `deny` mean **read** (subscribe-side visibility). Their meaning never changes.
    No key is renamed.
-2. As built: `publish` is a reserved key. `Role.new/1` rejects it with `{:error, :bad_keys}`
-   (the exact-keys rule), so startup fails. Because of this, an operator cannot think that
-   publish works.
-3. Planned: `publish` becomes an optional key, a list of topic filters with default `[]`.
-   A role file without `publish` stays valid and keeps its meaning. This is the reason that
-   the change does not break. Without the `[publish]` opt-in table, a `publish` list that is not
-   empty still stops the start.
+2. As built: the configuration stops the start for each role that has the key `publish`, also
+   with an empty list (`bad_keys: publish is not available`). The line has the name and the
+   number of the role and no filter. It comes before the other checks of this role, so its other
+   faults show only after the key is removed. Because of this stop, an operator cannot think that
+   publish works. ml-orl.3 replaces it.
+3. As built: `Role.new/1` accepts `publish` as an optional key, a list of topic filters with
+   default `[]`. A role file without `publish` stays valid and keeps its meaning. This is the
+   reason that the change does not break. Planned: without the `[publish]` opt-in table, only a
+   `publish` list that is not empty stops the start.
 4. Every new key is optional and has a default that gives no new access. A file that was valid
    before gives the same access after the change.
-5. Planned: a user can send to a topic only when a `publish` filter of an applied role matches
-   the topic, no `deny` filter of the user matches it, and the deployment permits the topic.
-   `publish` gives no read access. `allow` gives no permission to send.
-6. Planned: publish uses its own compiled permission, not the read `Scope`. A publish filter can
-   never make `visible?/2` true.
+5. A user can send to a topic only when a `publish` filter of an applied role matches the
+   topic, no `deny` filter of the user matches it, and the deployment permits the topic.
+   `publish` gives no read access. `allow` gives no permission to send. As built: the role part
+   (`PublishScope`). Planned: the deployment list and the send function.
+6. As built: publish uses its own compiled permission, `PublishScope`, not the read `Scope`. A
+   publish filter can never make `visible?/2` true.
 
 The example of a role, the filter rules and the checks of each send are in
 [publish](/features/publish.md), sections 1 and 4.
@@ -83,6 +87,11 @@ Module `MqttLens.Authz.Topic` (`lib/mqtt_lens/authz/topic.ex`) is pure. It has n
 - A topic name or a filter has 1 to 65 535 bytes, is valid UTF-8, and has no U+0000. A topic name has no `+` and no `#`.
 - In a filter, `+` must be a whole level. `#` must be a whole level and the last level. Empty levels are allowed (`a//b`).
 - `reason` is one of 8 fixed atoms: `:not_a_binary`, `:empty`, `:too_long`, `:invalid_utf8`, `:null_char`, `:wildcard_in_topic`, `:misplaced_plus`, `:misplaced_hash`.
+- `validate_publish_filter/1` (as built, ml-orl.2) is for `publish` filters only. It applies
+  `validate_filter/1` and then the rules of [publish](/features/publish.md), P1.2: no `#`
+  (`:hash_wildcard`), no `+` as the first level (`:leading_plus`) and no `$` at the start of the
+  first level (`:leading_dollar`). `validate_filter/1` did not change, so `allow` and `deny`
+  still accept `#`, `+/a` and `$SYS/#`.
 - `matches?(filter, topic)` returns a boolean. The filter comes first. Use it only for values that passed validation. It raises `FunctionClauseError` on non-binary input.
   - `+` matches exactly one level, also an empty level.
   - `#` matches the rest of the topic and also the parent level (`a/#` matches `a`).
@@ -96,18 +105,23 @@ Module `MqttLens.Authz.Topic` (`lib/mqtt_lens/authz/topic.ex`) is pure. It has n
 
 PR #37 (ml-1qx.2). The modules are pure. They have no state and make no atoms from input. Reading roles from the config file is not part of this step (M3.3).
 
-- `MqttLens.Authz.Role` (`lib/mqtt_lens/authz/role.ex`): struct with `name` (string), `groups` (list of strings), `allow` and `deny` (lists of filters).
+- `MqttLens.Authz.Role` (`lib/mqtt_lens/authz/role.ex`): struct with `name` (string), `groups` (list of strings), `allow`, `deny` and `publish` (lists of filters).
   - `Role.new/1` returns `{:ok, role}` or `{:error, reason}`. It never raises.
-  - The input is a map with string keys only. The keys must be exactly `name`, `groups`, `allow` and `deny`. A missing or unknown key gives `{:error, :bad_keys}`. Atom keys also give `:bad_keys`.
-  - `reason` is `:not_a_map`, `:bad_keys`, `:bad_name`, `:bad_groups`, `:bad_allow`, `:bad_deny`, `{:bad_name | :bad_groups, fault}` or `{:bad_filter, :allow | :deny, topic_reason}`. A value that is not a string, or a list with a non-string item, gives the `:bad_*` reason.
+  - The input is a map with string keys only. The keys must be `name`, `groups`, `allow`, `deny` and, optionally, `publish` (default `[]`, ml-orl.2). A missing or unknown key gives `{:error, :bad_keys}`. Atom keys also give `:bad_keys`.
+  - `reason` is `:not_a_map`, `:bad_keys`, `:bad_name`, `:bad_groups`, `:bad_allow`, `:bad_deny`, `{:bad_name | :bad_groups, fault}`, `{:bad_filter, :allow | :deny, topic_reason}`, `:bad_publish`, `{:bad_filter, :publish, publish_reason}` or `{:too_many_filters, :publish}` (more than 32). A `publish` value of `nil` or `false` is `:bad_publish`, not the default. A value that is not a string, or a list with a non-string item, gives the `:bad_*` reason.
   - Names and groups (ml-wwz): a name and each group has at most 256 bytes, is valid UTF-8, is not empty or only white space, and has no control character (C0, DEL, C1) and no code point of the invisible set (Default_Ignorable_Code_Point). Together this is the escape set of the display for topic names ([web security](/features/web-security.md), "Escape rule and cut rule"), so it also has the variation selectors (for example U+FE0F in emoji) (ml-gz8, PR #182). `role.ex` has its own copy of the list, and a test compares the two sets over all code points (`test/mqtt_lens/authz/role_invisible_names_test.exs`). `fault` is `:too_long`, `:invalid_utf8`, `:blank`, `:control_character` or `:invisible_character`. It has no part of the input. The configuration does not start with such a role, and the error names the role and the reason. A group path that starts with `/`, spaces inside a name and letters that are not ASCII are accepted.
+  - `Role.applied(roles, user_groups)` (as built, ml-orl.2) returns the roles that apply, in the order of the list. It returns no role when a role in the list is invalid, or when `user_groups` is not a proper list of strings. `compile/2`, `roles_for_groups/2` and `PublishScope.compile/2` use it. It returns roles only, never a compiled permission.
   - `inspect/1` of a `Role` shows only `name` and `groups`, so a log or an error text has no filter.
-  - `Role.check/1` is the one validation of a role: name, groups, allow, deny, and every filter through `Topic.validate_filter/1`. An invalid deny filter matches nothing, so it would fail open. `Role.new/1` uses `Role.check/1` and rejects it. `compile/2` and `roles_for_groups/2` also use it (ml-1qx.2.1, ml-1qx.2.1.1). `Role.valid_filters?/1` does not exist any more. This check is needed because the `Role` struct is public: a role made with a struct literal or `struct/2` skips `Role.new/1`.
+  - `Role.check/1` is the one validation of a role: name, groups, allow, deny, publish, every read filter through `Topic.validate_filter/1` and every `publish` filter through `Topic.validate_publish_filter/1`. Thus a bad `publish` list in one role also makes each read scope empty. An invalid deny filter matches nothing, so it would fail open. `Role.new/1` uses `Role.check/1` and rejects it. `compile/2` and `roles_for_groups/2` also use it, through `Role.applied/2` (ml-1qx.2.1, ml-1qx.2.1.1). `Role.valid_filters?/1` does not exist any more. This check is needed because the `Role` struct is public: a role made with a struct literal or `struct/2` skips `Role.new/1`.
 - `MqttLens.Authz.Scope` (`lib/mqtt_lens/authz/scope.ex`): struct with `roles` (names), `allow`, `deny` and `view` (lists of filters) and `checked`. The lists default to `[]` and `checked` defaults to `nil`, so the default scope sees nothing. `checked` is a closure that only `compile/2` and `narrow/2` make (private `seal/3`). It holds the filters in a checked, pre-split form (lists of levels). `visible?/2` uses only `checked` and ignores the `allow`, `deny` and `view` fields, which are for display and for `narrow/2`. The parts of a closure are not open to code, so a changed field cannot make the scope wider. `inspect/1` shows only `roles` (`@derive {Inspect, only: [:roles]}`), so no filter and no closure goes into a log. Build a scope only with `compile/2` and `narrow/2`.
 - `MqttLens.Authz.compile(roles, user_groups)` returns a scope. A role applies when one of its groups equals one of the user's groups (exact string match). `allow` and `deny` are the joins of the filters of all applied roles. With no applied role, the scope sees nothing. Every role in the list is checked with `Role.check/1`, also a role that does not apply. If any role is invalid, or `roles` is not a proper list, the scope is empty (fail closed). It makes no atoms from input. A `user_groups` value that is not a proper list of strings (for example a string, `nil` or an improper list) also gives an empty scope. A bare `%{__struct__: Role}` map in `roles` is an invalid role. These inputs do not raise.
-- `MqttLens.Authz.roles_for_groups(roles, user_groups)` returns the names of the applied roles (for M4). It shares the private `checked_applied/2` with `compile/2`, so the two agree on every input. If any role is invalid, it returns `[]`, so the M4 gate "no role, no session" fails closed.
+- `MqttLens.Authz.roles_for_groups(roles, user_groups)` returns the names of the applied roles (for M4). It shares `Role.applied/2` with `compile/2`, so the two agree on every input. If any role is invalid, it returns `[]`, so the M4 gate "no role, no session" fails closed.
 - `MqttLens.Authz.visible?(scope, topic)` returns a boolean. It is `false` when the topic fails `Topic.validate_topic/1` (also for non-binary input). Otherwise it is `true` only when some allow filter matches, no deny filter matches and every view filter matches. Deny wins over allow. It reads only the `checked` closure: it calls the closure with the split topic, and the closure uses `Topic.matches_levels?/2` on the pre-split filters. It does not check a filter on each call (ml-1qx.2.1.2). It trusts `checked` only when it is a one-argument closure that is local to `MqttLens.Authz` (private `sealed?/1`, a few `Function.info/2` calls). A `%Scope{}` with no closure, with a closure from other code, or with another value in `checked` gives `false` for every topic (fail closed). Changed `allow`, `deny` or `view` fields do not change the result. The `$`-topic rule comes from `Topic.matches_levels?/2`.
 - `MqttLens.Authz.narrow(scope, filter)` validates the filter with `Topic.validate_filter/1`. It returns `{:ok, scope}` with the filter added at the end of `view` and a new closure that also holds the split filter, or `{:error, topic_reason}` and the scope is not changed. If the scope has no valid closure, the new scope also has none and sees nothing. A view filter can only hide more topics, so `narrow/2` never makes `visible?/2` true for a topic that was false before.
+- `MqttLens.Authz.PublishScope` (`lib/mqtt_lens/authz/publish_scope.ex`, as built, ml-orl.2) is the permission to send ([publish](/features/publish.md), section 1). It is a struct with `roles` (names of the applied roles) and `checked` (a closure, default `nil`, so the default value permits nothing). `inspect/1` shows only `roles`.
+  - `compile(roles, user_groups)` always returns a `%PublishScope{}`. The `publish` filters and the `deny` filters come from all applied roles, also the `deny` filters of roles with no `publish` list. `allow` has no effect.
+  - `permits?(publish_scope, topic)` returns a boolean and never raises. It is `true` only for a valid topic name that a `publish` filter matches and no `deny` filter matches. It trusts `checked` only when it is a one-argument closure that is local to `PublishScope`.
+  - No code of the app calls it: the app cannot send.
 - Validation closes the fail-open risk of an invalid deny filter: every role is checked in `Role.new/1`, `compile/2` and `roles_for_groups/2`, every filter in `narrow/2`, and the closure and the topic in `visible?/2`. A hand-built `Role` or `Scope` also fails closed. The per-call cost of the filter check is gone (ml-1qx.2.1.2, PR #48): the filters are checked and split one time, in `compile/2` and `narrow/2`.
 - Known nit (ml-1qx.2.1.2.1, open): `sealed?/1` checks only the module and the type of the closure. After a code reload that changes the closure code in `MqttLens.Authz`, a `Scope` that was stored before (for example in the session store) holds an old closure that passes this check. `visible?/2` then raises `BadFunctionError` and shows no topic. It does not return `false`. A new `Scope` works. The user sees nothing, so no data leaks, but the call raises instead of failing closed with `false`.
 - Tests: unit tests (`test/mqtt_lens/authz_test.exs`) and property tests (`test/mqtt_lens/authz/scope_property_test.exs`): narrow never widens, deny wins over allow, a scope from no roles sees nothing, and the `$`-topic rule. Further tests use struct-literal `Role` values and hand-built `Scope` values (changed fields, no closure, a foreign closure, invalid filters, atom name, improper lists), and check that `visible?/2` does not validate filters on each call, and properties for `roles_for_groups/2` (agrees with `compile/2`, names are strings). Coverage is 100% for `Authz`, `Authz.Scope`, `Authz.Role` and `Authz.Topic`; see [testing](/architecture/testing.md).
