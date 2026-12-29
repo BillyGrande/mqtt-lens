@@ -6,9 +6,9 @@ status: draft
 tags: [resource-safety, beam, dos]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-28T10:41:15Z
+  at: 2026-12-29T07:42:00Z
 x-mqttlens-source: docs/DESIGN.md §7.3-7.5
-x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10, ml-dek.5, ml-dek.4, ml-40j.9, ml-4by, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-40j.16, ml-y05.35.2.3, ml-40j.19, ml-y05.35.2.5, ml-40j.20, ml-v86, ml-40j.21]
+x-mqttlens-beads: [ml-mna.1, ml-mna.2, ml-mna.3, ml-mna.10, ml-dek.5, ml-dek.4, ml-40j.9, ml-4by, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-40j.16, ml-y05.35.2.3, ml-40j.19, ml-y05.35.2.5, ml-40j.20, ml-v86, ml-40j.21, ml-v7e.1, ml-v7e.2]
 ---
 
 # Store limits (T6)
@@ -256,6 +256,11 @@ log event and the metrics are built (ml-y05.35.3.2, PR #145;
 - A LiveView with more than 100 waiting messages stops at its next event (see "Limit of the
   waiting events").
 - `Broker`, `Store` and `Dispatcher` use `:message_queue_data, :off_heap`.
+- As built (ml-v7e.1, PR #189): the rows that wait for the highlight of updated topics are a set
+  of at most 500 rows for each page. At the maximum, more rows are dropped. A kept row is a copy
+  (`:binary.copy/1`). Thus one `highlight` event has at most 500 nodes. The page sends at most
+  one such event for each tree interval (`tree_interval_ms`). While the highlight is off, a
+  batch adds nothing to the set ([routes](/features/routes.md), "Highlight of updated topics").
 - The message list in the UI is a LiveView stream with `limit: 200`, so neither the server
   process nor the browser keeps all messages.
 - As built (ml-dek.4, PR #119, and ml-y05.35.2.5, PR #180): `TopicsLive` sets the heap limit

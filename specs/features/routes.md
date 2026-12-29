@@ -6,9 +6,9 @@ status: draft
 tags: [routes, liveview]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-28T10:41:15Z
+  at: 2026-12-29T07:42:00Z
 x-mqttlens-source: docs/DESIGN.md §4.4
-x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml-afc.11, ml-dek.3, ml-dek.4, ml-ljf, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.3, ml-40j.14, ml-40j.15, ml-40j.16, ml-y05.35.3.4, ml-40j.17, ml-bf6, ml-y05.35.2.3, ml-40j.19, ml-y05.35.2.5, ml-40j.20, ml-40j.22, ml-40j.21]
+x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml-afc.11, ml-dek.3, ml-dek.4, ml-ljf, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.3, ml-40j.14, ml-40j.15, ml-40j.16, ml-y05.35.3.4, ml-40j.17, ml-bf6, ml-y05.35.2.3, ml-40j.19, ml-y05.35.2.5, ml-40j.20, ml-40j.22, ml-40j.21, ml-v7e.1, ml-v7e.2]
 ---
 
 # Routes and LiveViews
@@ -35,8 +35,8 @@ valid session redirects to `/login`. This applies to `/` and to the LiveView soc
 
 ## As built (ml-dek.3, PR #117, and ml-dek.4, PR #119)
 
-`MqttLensWeb.TopicsLive` shows a view filter, a pause button, the topic tree, the topic detail
-and a list of new messages. The elements are in `MqttLensWeb.TopicComponents`. All access
+`MqttLensWeb.TopicsLive` shows a view filter, a pause button, a highlight button, the topic tree,
+the topic detail and a list of new messages. The elements are in `MqttLensWeb.TopicComponents`. All access
 checks are on the server ([authorization](/features/authorization.md)).
 
 Tree:
@@ -168,6 +168,32 @@ no host name, subscribe root, reason text of the broker or number of topics.
 - `collapse_list` on a minimized list and `expand_list` on an open list have no effect.
 - The server keeps the state only in the LiveView. The page does not remember it: after a
   reload or a new connection the list is open.
+- Both events are in the allow-list of `MqttLensWeb.LiveEvents` and have no parameter of their
+  own.
+
+## Highlight of updated topics (as built, ml-v7e.1, PR #189)
+
+- The row of the pause button has a second button: `Highlight updates` (`highlight_on`) or
+  `Stop highlight` (`highlight_off`). The highlight is off by default. The button is one element
+  in both states, so it keeps the focus, and it works with the keyboard. Its text gives the
+  state.
+- While it is on, the tree rows of the topics that get messages light up. The row of a topic is
+  the topic itself, or its first prefix that is not an open node (`TopicTree.row/2`).
+- Only visible topics count ([authorization](/features/authorization.md)). The page sends the
+  rows at the tree tick as one `highlight` event with the key `nodes`, never an empty list
+  ([supervision tree](/architecture/supervision-tree.md), "Data flow for one message"). The
+  limit is in [resource safety](/architecture/resource-safety.md), "Process limits".
+- `pause`, `set_filter` with a valid filter, `highlight_off` and the open or close of a node
+  drop the rows that wait. A second `highlight_on` keeps them. A paused page drops its batches,
+  so no row lights up. A resync adds no row. A minimized message list has no effect on the
+  highlight.
+- `assets/js/app.js` shows the highlight with a Web Animation of the background color for
+  900 ms. With reduced motion, the color is steady for the same time. The page compares
+  `data-tree-node` values and never puts a topic name into a selector. A node with no row on
+  the page is ignored. When LiveView uses a row for a different node, its animation stops (no
+  test covers this point).
+- The server keeps the state only in the LiveView. The page does not remember it: after a
+  reload or a new connection the highlight is off.
 - Both events are in the allow-list of `MqttLensWeb.LiveEvents` and have no parameter of their
   own.
 
