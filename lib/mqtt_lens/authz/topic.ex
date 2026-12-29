@@ -18,6 +18,8 @@ defmodule MqttLens.Authz.Topic do
           | :misplaced_plus
           | :misplaced_hash
 
+  @type publish_reason :: reason() | :hash_wildcard | :leading_plus | :leading_dollar
+
   @doc """
   Checks a topic name. Returns `:ok` or `{:error, reason}`.
 
@@ -39,6 +41,25 @@ defmodule MqttLens.Authz.Topic do
   def validate_filter(filter) do
     with :ok <- validate_common(filter) do
       filter |> String.split("/") |> check_levels()
+    end
+  end
+
+  @doc """
+  Checks a topic filter that gives a permission to send. It is stricter than
+  `validate_filter/1`: no `#`, no `+` as the first level, and the first level
+  does not start with `$`. Returns `:ok` or `{:error, reason}`.
+  """
+  @spec validate_publish_filter(term()) :: :ok | {:error, publish_reason()}
+  def validate_publish_filter(filter) do
+    with :ok <- validate_filter(filter) do
+      [first | _] = levels = split(filter)
+
+      cond do
+        "#" in levels -> {:error, :hash_wildcard}
+        first == "+" -> {:error, :leading_plus}
+        String.starts_with?(first, "$") -> {:error, :leading_dollar}
+        true -> :ok
+      end
     end
   end
 

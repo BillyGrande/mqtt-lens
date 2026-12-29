@@ -1,8 +1,13 @@
 defmodule MqttLens.Authz.Role do
   @moduledoc """
-  A role: a name, the groups it applies to, and allow and deny topic filters.
+  A role: a name, the groups it applies to, allow and deny topic filters for
+  reading, and publish topic filters.
 
-  `new/1` checks every filter with `MqttLens.Authz.Topic.validate_filter/1`.
+  `publish` is optional. It gives no read access, and `allow` gives no permission
+  to send. It has at most 32 filters with the rules of
+  `MqttLens.Authz.Topic.validate_publish_filter/1`. Sending is not in the app.
+
+  `new/1` checks every read filter with `MqttLens.Authz.Topic.validate_filter/1`.
   `MqttLens.Authz.Topic.matches?/2` does not validate, so an invalid deny
   filter would match nothing and the deny would fail open.
 
@@ -14,6 +19,8 @@ defmodule MqttLens.Authz.Role do
   alias MqttLens.Authz.Topic
 
   @keys ["allow", "deny", "groups", "name"]
+  @optional_keys ["publish"]
+  @max_publish_filters 32
   # For the name and for each group.
   @max_text_bytes 256
 
@@ -31,13 +38,14 @@ defmodule MqttLens.Authz.Role do
                    cp in 0x1D173..0x1D17A or cp in 0xE0000..0xE0FFF
 
   @derive {Inspect, only: [:name, :groups]}
-  defstruct name: nil, groups: [], allow: [], deny: []
+  defstruct name: nil, groups: [], allow: [], deny: [], publish: []
 
   @type t :: %__MODULE__{
           name: String.t(),
           groups: [String.t()],
           allow: [String.t()],
-          deny: [String.t()]
+          deny: [String.t()],
+          publish: [String.t()]
         }
 
   @typedoc "Why a name or a group is refused. It has no part of the input."
@@ -54,10 +62,14 @@ defmodule MqttLens.Authz.Role do
           | :bad_allow
           | :bad_deny
           | {:bad_filter, :allow | :deny, Topic.reason()}
+          | :bad_publish
+          | {:bad_filter, :publish, Topic.publish_reason()}
+          | {:too_many_filters, :publish}
 
   @doc """
-  Builds a role from a map with the string keys `name`, `groups`, `allow` and
-  `deny`. It never raises and never creates atoms from the input.
+  Builds a role from a map with the string keys `name`, `groups`, `allow`,
+  `deny` and the optional `publish` (default `[]`). It never raises and never
+  creates atoms from the input.
   """
   @spec new(term()) :: {:ok, t()} | {:error, reason()}
   def new(map) when is_map(map) do
@@ -66,7 +78,8 @@ defmodule MqttLens.Authz.Role do
         name: map["name"],
         groups: map["groups"],
         allow: map["allow"],
-        deny: map["deny"]
+        deny: map["deny"],
+        publish: Map.get(map, "publish", [])
       })
     end
   end
@@ -74,19 +87,51 @@ defmodule MqttLens.Authz.Role do
   def new(_other), do: {:error, :not_a_map}
 
   @doc """
-  Checks the content of a role struct. This is the one validation that `new/1`,
-  `MqttLens.Authz.compile/2` and `valid?/1` use. Returns `{:ok, role}` or an
+  Checks the content of a role struct. This is the one validation that `new/1`
+  and `applied/2` use. Returns `{:ok, role}` or an
   error. It never raises.
   """
   @spec check(term()) :: {:ok, t()} | {:error, reason()}
   def check(role),
     do: if(is_struct(role, __MODULE__), do: check_fields(role), else: {:error, :not_a_role})
 
-  defp check_fields(%{name: name, groups: groups, allow: allow, deny: deny} = role) do
+  @doc """
+  Returns the roles that apply to the user groups, in the order of the list. A
+  role applies when one of its groups equals one of the user groups.
+
+  It fails closed: if any role is invalid, or the user groups are not a list of
+  strings, no role applies. This is the one source for the read scope and for the
+  permission to send. It returns roles only, never a compiled permission.
+  """
+  @spec applied(term(), term()) :: [t()]
+  def applied(roles, user_groups) do
+    if binaries?(user_groups) and valid_roles?(roles) do
+      Enum.filter(roles, fn %__MODULE__{groups: groups} ->
+        Enum.any?(groups, &(&1 in user_groups))
+      end)
+    else
+      []
+    end
+  end
+
+  defp binaries?([]), do: true
+  defp binaries?([item | rest]) when is_binary(item), do: binaries?(rest)
+  defp binaries?(_other), do: false
+
+  defp valid_roles?(roles) do
+    roles == [] or
+      (match?([_ | _], roles) and match?({:ok, _}, check(hd(roles))) and
+         valid_roles?(tl(roles)))
+  end
+
+  defp check_fields(
+         %{name: name, groups: groups, allow: allow, deny: deny, publish: publish} = role
+       ) do
     with :ok <- name(name),
          :ok <- groups(groups),
          {:ok, _allow} <- filters(allow, :allow, :bad_allow),
-         {:ok, _deny} <- filters(deny, :deny, :bad_deny) do
+         {:ok, _deny} <- filters(deny, :deny, :bad_deny),
+         :ok <- publish_filters(publish) do
       {:ok, role}
     end
   end
@@ -94,7 +139,8 @@ defmodule MqttLens.Authz.Role do
   defp check_fields(_other), do: {:error, :not_a_role}
 
   defp check_keys(map) do
-    if map |> Map.keys() |> Enum.sort() == @keys, do: :ok, else: {:error, :bad_keys}
+    keys = Map.keys(map) -- @optional_keys
+    if Enum.sort(keys) == @keys, do: :ok, else: {:error, :bad_keys}
   end
 
   defp name(name) when is_binary(name), do: texts([name], :bad_name)
@@ -133,14 +179,30 @@ defmodule MqttLens.Authz.Role do
     end
   end
 
+  defp publish_filters(list) do
+    with {:ok, list} <- strings(list, :bad_publish),
+         :ok <- check_count(list) do
+      validate_all(list, :publish)
+    end
+  end
+
+  defp check_count(list) do
+    if length(list) > @max_publish_filters,
+      do: {:error, {:too_many_filters, :publish}},
+      else: :ok
+  end
+
   defp validate_all([], _kind), do: :ok
 
   defp validate_all([filter | rest], kind) do
-    case Topic.validate_filter(filter) do
+    case validate_one(filter, kind) do
       :ok -> validate_all(rest, kind)
       {:error, reason} -> {:error, {:bad_filter, kind, reason}}
     end
   end
+
+  defp validate_one(filter, :publish), do: Topic.validate_publish_filter(filter)
+  defp validate_one(filter, _kind), do: Topic.validate_filter(filter)
 
   defp strings(list, error), do: strings(list, error, [])
 
