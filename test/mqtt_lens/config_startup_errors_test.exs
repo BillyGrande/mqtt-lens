@@ -608,6 +608,9 @@ defmodule MqttLens.ConfigStartupErrorsTest do
 
       assert app_env[MqttLensWeb.OpsEndpoint] == [http: [ip: {0, 0, 0, 0, 0, 0, 0, 0}]]
 
+      # Sending is off when the file has no [publish] table (ml-orl.3).
+      assert %{enabled: false} = app_env[:publish]
+
       # No other key: runtime.exs puts no loader result in a new place.
       assert app_env |> Keyword.keys() |> Enum.sort() ==
                Enum.sort([
@@ -616,6 +619,7 @@ defmodule MqttLens.ConfigStartupErrorsTest do
                  :oidc,
                  :oidc_insecure_http_issuer,
                  :oidc_origin,
+                 :publish,
                  :roles,
                  :trusted_proxies,
                  MqttLensWeb.Endpoint,
