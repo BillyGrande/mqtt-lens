@@ -8,11 +8,12 @@ defmodule MqttLens.CoverageScriptTest do
   # The summary rows have the form `|    100.00% | MqttLens.Authz.Topic   |`.
   # Exit 0 only when each of MqttLens.Authz, MqttLens.Authz.Scope, MqttLens.Authz.Role,
   # MqttLens.Authz.Topic, MqttLens.Display (ml-dek.1), the Auth modules (ml-afc.10, the
-  # list @auth) and the LiveView modules (ml-dek.9, the list @live) has a row with 100.00%.
+  # list @auth), the LiveView modules (ml-dek.9, the list @live) and the modules of sending
+  # (ml-orl.7, the list @publish) has a row with 100.00%.
   # A module below 100% or without a row (missing from the report) fails (exit not 0), and
   # the output names it.
   # Spec: features/authorization.md, architecture/testing.md.
-  # Tasks: ml-1qx.2, ml-afc.10, ml-dek.9.
+  # Tasks: ml-1qx.2, ml-afc.10, ml-dek.9, ml-orl.7.
   use ExUnit.Case, async: true
 
   @script Path.expand("../../scripts/ci/coverage.sh", __DIR__)
@@ -37,7 +38,18 @@ defmodule MqttLens.CoverageScriptTest do
     "MqttLensWeb.TopicTreeCache",
     "MqttLensWeb.LiveLimits"
   ]
-  @modules @authz ++ ["MqttLens.Display"] ++ @auth ++ @live
+  # ml-orl.7: the gate also checks the modules on the way of a send.
+  @publish [
+    "MqttLens.Authz.PublishScope",
+    "MqttLens.Audit",
+    "MqttLens.Publish",
+    "MqttLens.Publish.Limits",
+    "MqttLens.Publisher",
+    "MqttLens.Publisher.Client",
+    "MqttLens.Publisher.Client.Emqtt",
+    "MqttLens.Broker.Connection"
+  ]
+  @modules @authz ++ ["MqttLens.Display"] ++ @auth ++ @live ++ @publish
 
   setup do
     dir = MqttLens.TestTmpDir.make!("coverage")
