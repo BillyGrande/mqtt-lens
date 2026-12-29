@@ -5,10 +5,10 @@ description: Log events, filtered parameters and Prometheus metrics.
 status: draft
 tags: [logging, metrics, audit]
 generated:
-  by: claude-opus-5-6
-  at: 2026-12-28T18:40:45Z
+  by: claude-sonnet-5-6
+  at: 2026-12-29T09:44:22Z
 x-mqttlens-source: docs/DESIGN.md §9
-x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6, ml-rs6, ml-e68, ml-y05.35.3.2, ml-40j.12, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-irg, ml-afc.5.7, ml-40j.19, ml-rre, ml-40j.20, ml-orl, ml-orl.1]
+x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6, ml-rs6, ml-e68, ml-y05.35.3.2, ml-40j.12, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-irg, ml-afc.5.7, ml-40j.19, ml-rre, ml-40j.20, ml-orl, ml-orl.1, ml-orl.2, ml-orl.4, ml-orl.15]
 ---
 
 # Logging, audit and metrics
@@ -29,7 +29,8 @@ x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5
   for example the time). The source is
   `MqttLens.Config.Broker.log_startup_warning/1` (built in ml-mna.2; `application.ex` calls it before the ingest supervisor starts since ml-mna.6; the console format does not print the `event` key yet, ml-mna.2.2). See [broker ingest](/features/broker-ingest.md),
   "Anonymous broker access (opt-in)", and [decision 0014](/decisions/0014-anonymous-broker-opt-in.md).
-- `filter_parameters`: `code`, `state`, `token`, `id_token`, `password`, `secret`, `_csrf_token`.
+- `filter_parameters`: `code`, `state`, `token`, `id_token`, `password`, `secret`, `_csrf_token`,
+  `nonce`, `access_token`, `refresh_token`, `client_secret` and `payload` (ml-orl.4).
 - Never logged: tokens, codes, cookies, session tokens, payloads, secrets. Topic names from
   the broker are not logged either ([broker ingest](/features/broker-ingest.md)).
 - `broker_disconnected` logs only a reduced reason: a fixed atom and, if the broker sent one,
@@ -91,10 +92,14 @@ once. The drops after the last line show with a later drop of the same reason.
   the OTP error report), and the metrics "logins by result" and "rate-limit hits". See
   "Concerns and open questions".
 
-## Audit of sending (planned, not in the code)
+## Audit of sending (planned; only the writer is built)
 
-The rules are in [publish](/features/publish.md), section 6. The code has none of these events
-and metrics now.
+The rules are in [publish](/features/publish.md), section 6. The app cannot send now. Built
+(ml-orl.4, PR #193): the writer `MqttLens.Audit` for `publish_start`, `publish_result` and
+`publish_audit_failed`, and the filter key `payload`. **Nothing calls the writer, and the
+application does not start it.** Thus the app writes none of these events now. The other events,
+`session_ref` and the metrics below are not built. The details of the writer are in
+[publish](/features/publish.md), "Audit writer (as built)".
 
 - `publish_start`: one audit line immediately before a send.
 - `publish_result`: one audit line for each send and each refusal, with `sub`, `session_ref`,
@@ -117,8 +122,11 @@ and metrics now.
   `broker_disconnected`, for the send connection, with only a reduced reason.
 - `publish_audit_failed`: level `:error`, when the app cannot write an audit line. It has the
   `send_id` and the field `line`. `line` = `start` means that the app did not send. It has no
-  topic, no `sub` and no payload.
-- `filter_parameters` gets the key `payload`.
+  topic, no `sub` and no payload. As built: log metadata `event: :publish_audit_failed` and the
+  exact text `publish_audit_failed send_id=<32 hex digits> line=start` (or `line=result`). The
+  value of `line` is only in the text, not in the metadata, because the `Logger` uses the key
+  `line` for the source line.
+- `filter_parameters` has the key `payload` (as built).
 - Metrics: `publish_requests_total` (counter, label `result` with the values `sent`, `refused`
   and `unknown`) and `publish_connected` (gauge). No metric has a topic or a `sub`.
 
