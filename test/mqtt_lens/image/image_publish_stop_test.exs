@@ -179,8 +179,8 @@ defmodule MqttLens.Image.PublishStopTest do
       {out, status} = run(tag, on, flag, ["start"])
       assert status not in [0, 124], "the image starts with #{inspect(flag)}: #{out}"
 
-      # A flag that sets the loaded config. It wins over the value of config/runtime.exs, so the
-      # start of the application must stop. Without the flag, the image runs with this config.
+      # A flag that sets the loaded config, with no loader. The start must stop for this reason
+      # and for no other. Without the flag, the image runs with this config.
       off = config!(&Map.drop(&1, ["publish", "roles"]))
       {out, status} = run(tag, off, [], ["start"], 20)
       assert status == 124, "the image does not run without [publish]: #{out}"
@@ -188,6 +188,7 @@ defmodule MqttLens.Image.PublishStopTest do
       flag = ["ERL_FLAGS=-mqtt_lens publish \#{enabled=>true,anonymous=>true}"]
       {out, status} = run(tag, off, flag, ["start"])
       assert status not in [0, 124], "the image starts with #{inspect(flag)}: #{out}"
+      assert out =~ @stop, "#{inspect(flag)}: #{out}"
     end
   end
 end
