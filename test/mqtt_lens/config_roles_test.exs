@@ -16,7 +16,9 @@ defmodule MqttLens.ConfigRolesTest do
       reason.
     * No `[[roles]]` gives `roles: []`. Startup works.
     * Prod `config/runtime.exs` puts the list in `:mqtt_lens, :roles`.
-    * `publish` is a reserved key. The beta rejects it (`{:error, :bad_keys}`).
+    * With no `[publish]` table, a `publish` list that is not empty stops the start with the
+      text `bad_keys`. An empty list starts (features/publish.md, P1.2 and P2.1; owner
+      decision 2026-12-29).
   """
   use ExUnit.Case, async: false
 
@@ -365,8 +367,10 @@ defmodule MqttLens.ConfigRolesTest do
       assert message =~ "bad_keys"
     end
 
-    test "an empty publish list is also rejected", %{tmp_dir: dir} do
-      assert startup_error(dir, role_toml(%{"publish" => "[]"})) =~ "bad_keys"
+    # Owner decision 2026-12-29 (ml-orl.3): the app starts. Before, this list stopped it.
+    test "an empty publish list starts and gives no permission to send", %{tmp_dir: dir} do
+      assert %{roles: [%Role{name: "r1", publish: []}]} =
+               load(dir, role_toml(%{"publish" => "[]"}))
     end
 
     test "the planned example from authorization.md is rejected", %{tmp_dir: dir} do

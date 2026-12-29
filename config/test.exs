@@ -35,3 +35,8 @@ config :phoenix,
 # The application starts the ingest supervisor with Store and Dispatcher, but no Broker
 # (no broker in the unit tests). The integration tests start the Broker with their own env.
 config :mqtt_lens, :start_broker, false
+
+# Only a test build can go past the stop of sending (features/publish.md, P2.7).
+# MqttLens.Config.Publish reads this value at compile time. No other config file sets it:
+# test/mqtt_lens/config_publish_stop_test.exs checks this.
+config :mqtt_lens, :publish_past_stop, true
