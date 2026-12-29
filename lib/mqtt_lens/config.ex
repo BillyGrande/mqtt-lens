@@ -236,14 +236,26 @@ defmodule MqttLens.Config do
   defp build_role(entry, index) when is_map(entry) do
     label = role_label(entry, index)
 
+    case publish_stop(entry) do
+      :ok -> new_role(entry, label)
+      {:error, message} -> {:error, "role #{label}: #{message}"}
+    end
+  end
+
+  defp build_role(_entry, index), do: {:error, "role ##{index}: must be a table"}
+
+  # Sending is not in the app, so each role key `publish` stops the start, also an
+  # empty list. The text does not show the value.
+  defp publish_stop(%{"publish" => _}), do: {:error, "bad_keys: publish is not available"}
+  defp publish_stop(_entry), do: :ok
+
+  defp new_role(entry, label) do
     case Role.new(Map.put_new(entry, "deny", [])) do
       {:ok, %{groups: []}} -> {:error, "role #{label}: groups must not be empty"}
       {:ok, role} -> {:ok, role}
       {:error, reason} -> {:error, "role #{label}: #{inspect(reason)}"}
     end
   end
-
-  defp build_role(_entry, index), do: {:error, "role ##{index}: must be a table"}
 
   # An empty or very long name is not useful in the text: the number is enough.
   defp role_label(%{"name" => name}, index) when is_binary(name) and byte_size(name) in 1..256,

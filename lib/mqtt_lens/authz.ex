@@ -18,7 +18,7 @@ defmodule MqttLens.Authz do
   """
   @spec compile([Role.t()], [String.t()]) :: Scope.t()
   def compile(roles, user_groups) do
-    applied = checked_applied(roles, user_groups)
+    applied = Role.applied(roles, user_groups)
 
     allow = Enum.flat_map(applied, & &1.allow)
     deny = Enum.flat_map(applied, & &1.deny)
@@ -34,7 +34,7 @@ defmodule MqttLens.Authz do
   @doc "Returns the names of the roles that apply to the user groups."
   @spec roles_for_groups([Role.t()], [String.t()]) :: [String.t()]
   def roles_for_groups(roles, user_groups) do
-    roles |> checked_applied(user_groups) |> Enum.map(& &1.name)
+    roles |> Role.applied(user_groups) |> Enum.map(& &1.name)
   end
 
   @doc """
@@ -85,10 +85,6 @@ defmodule MqttLens.Authz do
   defp proper_list?([_ | rest]), do: proper_list?(rest)
   defp proper_list?(_other), do: false
 
-  defp binaries?([]), do: true
-  defp binaries?([item | rest]) when is_binary(item), do: binaries?(rest)
-  defp binaries?(_other), do: false
-
   # The stored form is a closure. Its levels are in its environment, so code
   # cannot change one part of it. visible?/2 and narrow/2 trust only a closure
   # that is local to this module (the check is a few calls of fun_info).
@@ -110,23 +106,4 @@ defmodule MqttLens.Authz do
   end
 
   defp sealed?(_other), do: false
-
-  # One source of truth: if any role is invalid, no role applies (fail closed).
-  defp checked_applied(roles, user_groups) do
-    if binaries?(user_groups) and valid_roles?(roles),
-      do: applied(roles, user_groups),
-      else: []
-  end
-
-  defp valid_roles?(roles) do
-    roles == [] or
-      (match?([_ | _], roles) and match?({:ok, _}, Role.check(hd(roles))) and
-         valid_roles?(tl(roles)))
-  end
-
-  defp applied(roles, user_groups) do
-    Enum.filter(roles, fn %Role{groups: groups} ->
-      Enum.any?(groups, &(&1 in user_groups))
-    end)
-  end
 end
