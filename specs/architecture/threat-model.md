@@ -6,7 +6,7 @@ status: draft
 tags: [security, threat-model]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T12:54:01Z
+  at: 2026-12-29T13:13:20Z
 x-mqttlens-source: docs/DESIGN.md §2
 x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.8, ml-afc.2, ml-afc.5.1, ml-muf, ml-40j.8, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-e68, ml-40j.16, ml-y05.35.1.3, ml-40j.17, ml-bf6, ml-afc.5.7, ml-y05.35.4.9, ml-40j.19, ml-y05.35.2.5, ml-y05.35.2.4, ml-rre, ml-40j.20, ml-orl, ml-orl.1, ml-orl.2, ml-orl.4, ml-orl.15, ml-orl.3, ml-orl.16, ml-orl.6, ml-orl.5, ml-orl.17]
 ---
@@ -93,7 +93,7 @@ x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.
 - LiveView's client patches the DOM with HTML from the server. So we cannot use
   Trusted Types `'none'` as a second XSS barrier. Server-side escaping is the main control ([web security](/features/web-security.md)).
 
-## Publish (planned, not in the code)
+## Publish (planned; parts are in the code)
 
 The app cannot send messages now. The threats and the controls in this section are for the
 planned send function ([publish](/features/publish.md),
