@@ -12,7 +12,9 @@ defmodule MqttLensWeb.Auth do
     * `on_mount(:require_session, ...)` looks up the token. With no valid
       session the LiveView redirects to "/login". With a valid session it
       assigns `current_user` (sub, email, name, roles) and `scope`, never the
-      id_token. A connected LiveView then:
+      id_token. It also assigns `session_ref` and `send_access`, a 0-arity
+      function that reads the send values of the session again with
+      `Sessions.send_access/1`. A connected LiveView then:
         - checks its session every `session_check_interval_ms` (config
           `:mqtt_lens, MqttLensWeb.Auth`, default 60 000),
         - calls `Sessions.touch/1` on each user event (not on server
@@ -68,6 +70,8 @@ defmodule MqttLensWeb.Auth do
           socket
           |> Phoenix.Component.assign(:current_user, current_user(user_session))
           |> Phoenix.Component.assign(:scope, user_session.scope)
+          |> Phoenix.Component.assign(:session_ref, user_session.session_ref)
+          |> Phoenix.Component.assign(:send_access, send_access(token))
           |> watch(token, user_session)
 
         {:cont, socket}
@@ -76,6 +80,9 @@ defmodule MqttLensWeb.Auth do
         {:halt, LiveView.redirect(socket, to: @login_path)}
     end
   end
+
+  # The token stays in the closure, so no assign shows it.
+  defp send_access(token), do: fn -> Sessions.send_access(token) end
 
   defp current_user(user_session),
     do: Map.take(user_session, [:sub, :email, :name, :roles])

@@ -86,6 +86,9 @@ defmodule MqttLens.Auth.Oidc do
   @allowed_algs ["RS256", "PS256", "ES256"]
   @max_skew_s 60
 
+  # The limit of publish.send_window_minutes (features/publish.md, section 2).
+  @max_window_minutes 60
+
   @type config :: %{
           required(:issuer) => String.t(),
           required(:insecure_http_issuer) => boolean(),
@@ -208,22 +211,26 @@ defmodule MqttLens.Auth.Oidc do
   The URL of the `authorization_endpoint` of the checked discovery with the
   query of the login redirect (features/oidc-login.md "Login flow" step 1).
   `flow` is a flow of `MqttLens.Auth.Flows`, `config` the map of
-  `MqttLens.Config.Oidc.load!/2`.
+  `MqttLens.Config.Oidc.load!/2`. `max_age` (seconds) is a parameter of the
+  query only when it is not `nil` (features/publish.md, P7.8).
   """
-  @spec authorization_url(atom(), map(), map()) :: {:ok, String.t()} | {:error, :not_ready}
-  def authorization_url(name, flow, config) do
+  @spec authorization_url(atom(), map(), map(), pos_integer() | nil) ::
+          {:ok, String.t()} | {:error, :not_ready}
+  def authorization_url(name, flow, config, max_age \\ nil) do
     with {:ok, provider} <- lookup(name, :provider) do
       query =
-        URI.encode_query([
-          {"response_type", "code"},
-          {"client_id", config.client_id},
-          {"redirect_uri", config.redirect_uri},
-          {"scope", Enum.join(config.scopes, " ")},
-          {"state", flow.state},
-          {"nonce", flow.nonce},
-          {"code_challenge", pkce_challenge(flow.pkce_verifier)},
-          {"code_challenge_method", "S256"}
-        ])
+        URI.encode_query(
+          [
+            {"response_type", "code"},
+            {"client_id", config.client_id},
+            {"redirect_uri", config.redirect_uri},
+            {"scope", Enum.join(config.scopes, " ")},
+            {"state", flow.state},
+            {"nonce", flow.nonce},
+            {"code_challenge", pkce_challenge(flow.pkce_verifier)},
+            {"code_challenge_method", "S256"}
+          ] ++ max_age_params(max_age)
+        )
 
       uri = URI.parse(provider_config(provider.configuration, :authorization_endpoint))
       query = Enum.join(Enum.reject([uri.query, query], &is_nil/1), "&")
@@ -309,6 +316,17 @@ defmodule MqttLens.Auth.Oidc do
       _other -> []
     end
   end
+
+  defp max_age_params(nil), do: []
+  defp max_age_params(seconds), do: [{"max_age", Integer.to_string(seconds)}]
+
+  # auth_time is in seconds. A time that is too far in the future is not true.
+  defp fresh_window_ms(%{"auth_time" => auth_time}, window_ms, now_ms)
+       when is_integer(auth_time) and auth_time * 1_000 - now_ms <= @max_skew_s * 1_000 do
+    (auth_time * 1_000 + window_ms - now_ms) |> max(0) |> min(window_ms)
+  end
+
+  defp fresh_window_ms(_claims, _window_ms, _now_ms), do: 0
 
   defp pkce_challenge(verifier),
     do: :sha256 |> :crypto.hash(verifier) |> Base.url_encode64(padding: false)
@@ -489,6 +507,32 @@ defmodule MqttLens.Auth.Oidc do
       _other -> {:error, :userinfo_content_type}
     end
   end
+
+  # -- send window ------------------------------------------------------------
+
+  @doc """
+  The length of the send window of a session that starts now, in milliseconds
+  (features/publish.md, P7.1 and P7.8). `0` is a closed window.
+
+  `claims` are the checked claims of the ID token, `publish` is the app env value
+  `:publish`, `now_ms` is the Unix time. Only `enabled: true` gives a window.
+  Only `require_fresh_login: false` turns the check of `auth_time` off. With the
+  check, the window ends at `auth_time` plus the window at the latest.
+  """
+  @spec send_window_ms(map(), term(), integer()) :: non_neg_integer()
+  def send_window_ms(claims, publish, now_ms \\ System.system_time(:millisecond))
+
+  def send_window_ms(claims, %{enabled: true, send_window_minutes: minutes} = publish, now_ms)
+      when minutes in 1..@max_window_minutes do
+    window_ms = minutes * 60_000
+
+    case publish do
+      %{require_fresh_login: false} -> window_ms
+      _other -> fresh_window_ms(claims, window_ms, now_ms)
+    end
+  end
+
+  def send_window_ms(_claims, _publish, _now_ms), do: 0
 
   # -- worker -----------------------------------------------------------------
 

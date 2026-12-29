@@ -8,6 +8,8 @@ defmodule MqttLensWeb.AuthController do
     * `login/2` makes a flow in `MqttLens.Auth.Flows`, puts the flow ID in
       the `__Host-mlens-flow` cookie and redirects to the
       `authorization_endpoint` of the provider (Authorization Code + PKCE).
+      With sending on, `require_fresh_login` and the query `send=1`, the
+      request also has `max_age` (features/publish.md, P7.8).
     * `callback/2` gives 503 to a request with a flow cookie when the provider
       is not ready. This check comes first: the flow is not used and the cookie
       stays. Then it takes the flow of the cookie (one use), checks the state,
@@ -28,8 +30,12 @@ defmodule MqttLensWeb.AuthController do
       redirects to "/login" and makes no provider request.
     * `logged_out/2` shows the static page of local and RP-initiated logout.
 
+  With sending on, the session also gets the permission to send and the send
+  window (features/publish.md, P1.7 and P7).
+
   The config comes from the app env keys `:oidc` (the map of
-  `MqttLens.Config.Oidc.load!/2`) and `:roles`. The log events are
+  `MqttLens.Config.Oidc.load!/2`), `:roles` and `:publish` (the map of
+  `MqttLens.Config.Publish`, or no value). The log events are
   `login_success`, `login_denied`, `login_failed` and `logout` (metadata
   `:event`).
   A log line never has a token, a code, a state, a nonce, a verifier or a
@@ -43,6 +49,7 @@ defmodule MqttLensWeb.AuthController do
   alias MqttLens.Auth.Oidc
   alias MqttLens.Auth.Sessions
   alias MqttLens.Authz
+  alias MqttLens.Authz.PublishScope
   alias Plug.Conn.Status
 
   # The session key that MqttLensWeb.Auth.log_in/2 writes.
@@ -57,12 +64,12 @@ defmodule MqttLensWeb.AuthController do
   ]
 
   @doc "Starts the Authorization Code + PKCE flow."
-  def login(conn, _params) do
+  def login(conn, params) do
     config = oidc_config()
 
     with true <- Oidc.ready?() || {:error, :not_ready},
          {:ok, flow_id, flow} <- Flows.put(%{}),
-         {:ok, url} <- Oidc.authorization_url(Oidc, flow, config) do
+         {:ok, url} <- Oidc.authorization_url(Oidc, flow, config, max_age(params)) do
       conn
       |> put_resp_cookie(@flow_cookie, flow_id, @flow_cookie_opts)
       |> redirect(external: url)
@@ -70,6 +77,16 @@ defmodule MqttLensWeb.AuthController do
       {:error, _reason} -> send_status(conn, 503)
     end
   end
+
+  # Only for the login link of the send form: `send` with the exact value "1".
+  defp max_age(%{"send" => "1"}) do
+    case publish_config() do
+      %{enabled: true, require_fresh_login: true, send_window_minutes: minutes} -> minutes * 60
+      _other -> nil
+    end
+  end
+
+  defp max_age(_params), do: nil
 
   @doc "Checks the provider response and makes the session."
   def callback(conn, params) do
@@ -192,19 +209,30 @@ defmodule MqttLensWeb.AuthController do
           name: claims["name"],
           roles: roles,
           scope: Authz.compile(roles_config, groups),
-          id_token: id_token
+          id_token: id_token,
+          publish_scope: publish_scope(publish_config(), roles_config, groups)
         }
 
-        create_session(conn, attrs)
+        create_session(conn, attrs, claims)
     end
   end
 
-  defp create_session(conn, attrs) do
-    case Sessions.create(attrs) do
-      {:ok, token} ->
+  # With sending off the publish lists are not compiled.
+  defp publish_scope(%{enabled: true}, roles_config, groups),
+    do: PublishScope.compile(roles_config, groups)
+
+  defp publish_scope(_publish, _roles_config, _groups), do: %PublishScope{}
+
+  defp create_session(conn, attrs, claims) do
+    # The window starts with the session: calculate it immediately before create.
+    window_ms = Oidc.send_window_ms(claims, publish_config())
+
+    case Sessions.create_with_ref(Map.put(attrs, :send_window_ms, window_ms)) do
+      {:ok, token, session_ref} ->
         log_event(
           :login_success,
-          "sub=#{inspect(attrs.sub)} email=#{inspect(attrs.email)} roles=#{inspect(attrs.roles)}"
+          "sub=#{inspect(attrs.sub)} email=#{inspect(attrs.email)} " <>
+            "roles=#{inspect(attrs.roles)} session_ref=#{session_ref}"
         )
 
         conn
@@ -247,4 +275,6 @@ defmodule MqttLensWeb.AuthController do
   end
 
   defp oidc_config, do: Application.fetch_env!(:mqtt_lens, :oidc)
+
+  defp publish_config, do: Application.get_env(:mqtt_lens, :publish)
 end

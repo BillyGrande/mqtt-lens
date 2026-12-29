@@ -11,6 +11,11 @@ defmodule MqttLens.Auth.Sessions do
   session. A failed broadcast logs one fixed event and does not stop the
   process.
 
+  A session also has the permission to send (`publish_scope`), the end of the
+  send window and `session_ref`, the random name of the session in the logs
+  (features/publish.md, P1.7, P6.12 and P7). They are set at create. No event
+  and no activity changes them.
+
   Start options (a missing option has the spec value): `:clock` (0-arity
   function, milliseconds), `:idle_timeout_ms` (30 min), `:absolute_timeout_ms`
   (8 h), `:max_per_sub` (5), `:max_sessions` (10 000), `:sweep_interval_ms`
@@ -22,6 +27,7 @@ defmodule MqttLens.Auth.Sessions do
 
   alias MqttLens.Auth.SafeCall
   alias MqttLens.Auth.Sessions.Session
+  alias MqttLens.Authz.PublishScope
   alias Phoenix.Channel.Server, as: ChannelServer
 
   @pubsub MqttLens.PubSub
@@ -42,7 +48,11 @@ defmodule MqttLens.Auth.Sessions do
       :id_token,
       :created_at,
       :last_active_at,
-      :live_socket_id
+      :live_socket_id,
+      :publish_scope,
+      :session_ref,
+      # Clock value of Sessions. nil: the window is closed.
+      :send_window_ends_at
     ]
 
     @type t :: %__MODULE__{}
@@ -53,17 +63,51 @@ defmodule MqttLens.Auth.Sessions do
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
-  @doc "Creates a session. Returns the token, or `{:error, :full}`."
+  @type send_access :: %{
+          sub: term(),
+          roles: term(),
+          session_ref: String.t(),
+          publish_scope: PublishScope.t(),
+          send_window: {:open, pos_integer()} | :closed
+        }
+
+  @doc """
+  Creates a session. Returns the token, or `{:error, :full}`.
+
+  Two keys of `attrs` are optional: `:publish_scope` (with no
+  `MqttLens.Authz.PublishScope` the session permits nothing) and
+  `:send_window_ms`, the length of the send window from now (with no positive
+  integer the window is closed).
+  """
   @spec create(map()) :: {:ok, binary()} | {:error, :full}
-  def create(%{sub: _, email: _, name: _, roles: _, scope: _, id_token: id_token} = attrs) do
+  def create(attrs) do
+    with {:ok, token, _session_ref} <- create_with_ref(attrs), do: {:ok, token}
+  end
+
+  @doc "As `create/1`. It also returns the `session_ref` of the new session."
+  @spec create_with_ref(map()) :: {:ok, binary(), String.t()} | {:error, :full}
+  def create_with_ref(
+        %{sub: _, email: _, name: _, roles: _, scope: _, id_token: id_token} = attrs
+      ) do
     token = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
     # The id_token travels in a 0-arity function: inspect/1 and ~p do not show it.
     id_token_fun = fn -> id_token end
     attrs = Map.delete(attrs, :id_token)
 
-    with :ok <- call({:create, :crypto.hash(:sha256, token), attrs, id_token_fun}),
-         do: {:ok, token}
+    with {:ok, session_ref} <-
+           call({:create, :crypto.hash(:sha256, token), attrs, id_token_fun}),
+         do: {:ok, token, session_ref}
   end
+
+  @doc """
+  The values of the send checks, read from the session now. It is not an
+  activity. A session that is not valid gives `{:error, reason}`, as `lookup/1`.
+  """
+  @spec send_access(term()) :: {:ok, send_access()} | {:error, atom()}
+  def send_access(token) when is_binary(token),
+    do: call({:send_access, :crypto.hash(:sha256, token)})
+
+  def send_access(_), do: {:error, :invalid}
 
   @doc "Returns the session if it is valid. Does not change the last activity."
   @spec lookup(term()) :: {:ok, Session.t()} | {:error, atom()}
@@ -132,17 +176,30 @@ defmodule MqttLens.Auth.Sessions do
         id_token: id_token_fun.(),
         created_at: now,
         last_active_at: now,
-        live_socket_id: "sessions:" <> Base.encode16(hash, case: :lower)
+        live_socket_id: "sessions:" <> Base.encode16(hash, case: :lower),
+        publish_scope: publish_scope(attrs),
+        session_ref: Base.encode16(:crypto.strong_rand_bytes(8), case: :lower),
+        send_window_ends_at: window_end(attrs, now)
       }
 
       :ets.insert(state.sessions, {hash, session})
       :ets.insert(state.by_sub, {attrs.sub, now, hash})
-      {:reply, :ok, state}
+      {:reply, {:ok, session.session_ref}, state}
     end
   end
 
   def handle_call({:lookup, hash}, _from, state) when is_binary(hash) do
     {:reply, fetch_valid(state, hash), state}
+  end
+
+  def handle_call({:send_access, hash}, _from, state) when is_binary(hash) do
+    reply =
+      with {:ok, session} <- fetch_valid(state, hash) do
+        access = Map.take(session, [:sub, :roles, :session_ref, :publish_scope])
+        {:ok, Map.put(access, :send_window, send_window(session, state.clock.()))}
+      end
+
+    {:reply, reply, state}
   end
 
   def handle_call({:touch, hash}, _from, state) when is_binary(hash) do
@@ -222,6 +279,20 @@ defmodule MqttLens.Auth.Sessions do
   def now, do: System.monotonic_time(:millisecond)
 
   defp schedule(state), do: Process.send_after(self(), :sweep, state.sweep_interval_ms)
+
+  # Fail closed: only a PublishScope can permit a topic.
+  defp publish_scope(%{publish_scope: %PublishScope{} = scope}), do: scope
+  defp publish_scope(_attrs), do: %PublishScope{}
+
+  # The clock can be negative, so a closed window is nil and not a number.
+  defp window_end(%{send_window_ms: ms}, now) when is_integer(ms) and ms > 0, do: now + ms
+  defp window_end(_attrs, _now), do: nil
+
+  defp send_window(%{send_window_ends_at: ends_at}, now)
+       when is_integer(ends_at) and ends_at > now,
+       do: {:open, ends_at - now}
+
+  defp send_window(_session, _now), do: :closed
 
   defp fetch_valid(state, hash) do
     case :ets.lookup(state.sessions, hash) do
