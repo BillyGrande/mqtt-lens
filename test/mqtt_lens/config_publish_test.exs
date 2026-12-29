@@ -281,6 +281,72 @@ defmodule MqttLens.ConfigPublishTest do
       assert %{enabled: false} = Publish.load!(table(dir, %{}), dir)
     end
 
+    # The start with a publish list needs an EXPLICIT `enabled = false`.
+    test "no enabled key and a role with a publish list stop the start with one clear line",
+         %{tmp_dir: dir} do
+      write_secrets!(dir, :option_a)
+      a = settings(:option_a, dir)
+      [role] = a["roles"]
+
+      for table <- [%{}, %{"anonymous" => true}, Map.delete(a["publish"], "enabled")] do
+        config = Map.put(a, "publish", table)
+        assert [line] = errors(fn -> Startup.load!(config, dir) end), inspect(table)
+        assert line =~ "lab-tester"
+        assert line =~ ~r/\bpublish\.enabled\b/
+        refute line =~ "lab/test"
+
+        # The list of the role is the reason, not the table.
+        for role <- [Map.delete(role, "publish"), Map.put(role, "publish", [])] do
+          assert %{publish: %{enabled: false}} =
+                   Startup.load!(Map.put(config, "roles", [role]), dir)
+        end
+      end
+    end
+
+    # "Empty" and "not valid for the mode" are a combination of P2.3, thus only for
+    # `enabled = true`.
+    test "an empty allowed_topics or one that is not valid for the mode starts",
+         %{tmp_dir: dir} do
+      write_secrets!(dir, :option_a)
+      a = settings(:option_a, dir)
+      [role] = a["roles"]
+      no_list = Map.put(a, "roles", [Map.delete(role, "publish")])
+
+      for topics <- [[], ["lab/+/set"], for(i <- 1..17, do: "lab/#{i}/set")],
+          anonymous <- [true, false],
+          {name, config} <- [
+            {"enabled = false", off(a)},
+            {"no enabled key", drop(no_list, "publish", "enabled")}
+          ] do
+        config =
+          config
+          |> put("publish", "allowed_topics", topics)
+          |> put("publish", "anonymous", anonymous)
+
+        text = "#{name}, anonymous = #{anonymous}, #{length(topics)} topics"
+
+        assert %{publish: %{enabled: false} = publish, app: %{roles: roles}} =
+                 Startup.load!(config, dir)
+
+        assert publish.allowed_topics == topics, text
+        scope = PublishScope.compile(roles, ["/lab-testers"])
+        assert PublishScope.permits?(scope, "lab/test/a/set") == false, text
+      end
+    end
+
+    # The rules of P1.2 and the limit of 32 are not a rule of a mode. The test of the bad
+    # values has the case `enabled = false`.
+    test "with no enabled key a filter that is not valid, or 33 filters, stop the start",
+         %{tmp_dir: dir} do
+      write_secrets!(dir, :option_a)
+
+      for topics <- [["lab/#"], ["+/set"], ["$SYS/a"], for(i <- 1..33, do: "lab/#{i}")] do
+        config = :option_a |> settings(dir) |> Map.put("publish", %{"allowed_topics" => topics})
+        assert [line] = errors(fn -> Publish.load!(config, dir) end), inspect(topics)
+        assert line =~ ~r/\bpublish\.allowed_topics\b/
+      end
+    end
+
     test "a role with a filter that breaks P1.2 stops the start", %{tmp_dir: dir} do
       write_secrets!(dir, :option_b)
       config = off(settings(:option_b, dir))
@@ -453,13 +519,10 @@ defmodule MqttLens.ConfigPublishTest do
         end)
       end
 
-      # P2.2: turning sending off is one change. A wrong list of topics (7) can also be a
-      # value out of range, so only a missing list is in this test.
+      # P2.2: turning sending off is one change.
       test "#{number} starts with enabled = false: #{title}", %{tmp_dir: dir} do
         each_case(@number, dir, fn name, settings, secrets_dir ->
-          if @number != 7 or name =~ "missing" do
-            assert %{enabled: false} = Publish.load!(off(settings), secrets_dir), name
-          end
+          assert %{enabled: false} = Publish.load!(off(settings), secrets_dir), name
         end)
       end
     end

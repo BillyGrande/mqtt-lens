@@ -14,13 +14,15 @@ defmodule MqttLens.ConfigPublishStopTest do
     * `MqttLens.Config.Publish.load_past_stop!/2` is the one way past the stop. The module has
       it only when `:publish_past_stop` of `:mqtt_lens` is `true` at compile time.
       `config/test.exs` sets this value, and no other config file does.
-    * The start of the application is a second check. In a build that is not a test build,
-      `MqttLens.Application.start/2` raises the same error when the app env has a `:publish`
-      map with `enabled: true`. Reason: a flag of the VM (`-mqtt_lens publish ...` in the
-      environment variable `ERL_FLAGS`) replaces the value of `config/runtime.exs`, with no
-      loader.
+    * `MqttLens.Config.Publish.check_start!/1` is the second check, for the `:publish` value of
+      the app env. A flag of the VM (`-mqtt_lens publish ...` in the environment variable
+      `ERL_FLAGS`) sets this value with no loader. In a build that is not a test build, the
+      check accepts only `nil` and a map with `enabled: false`. Each other value raises the
+      same error, with no other line. It has two callers: `config/runtime.exs`, before it sets
+      the value, and `MqttLens.Application.start/2`.
 
   A new VM compiles the config modules again with the config of `:prod`, `:dev` and `:test`.
+  It loads the new beams in place of the beams of this test build, and the tests check this.
   Thus the tests see the code of a release, not the code of this test build.
   `MqttLens.Image.PublishStopTest` has the same check for the real image.
   """
@@ -130,8 +132,8 @@ defmodule MqttLens.ConfigPublishStopTest do
     end
   end
 
-  # Compiles the config modules and the application module again, with the config of one env.
-  # It writes a map with the results.
+  # Compiles the config modules and the application module again, with the config of one env,
+  # and loads the new beams. It writes a map with the results.
   @script ~S"""
   [root, dir, env] = System.argv()
   env = String.to_atom(env)
@@ -148,7 +150,15 @@ defmodule MqttLens.ConfigPublishStopTest do
   beams = Path.join(dir, "beams")
   File.mkdir_p!(beams)
 
-  {:ok, _, _} = Kernel.ParallelCompiler.compile_to_path(files, beams, return_diagnostics: true)
+  {:ok, modules, _} =
+    Kernel.ParallelCompiler.compile_to_path(files, beams, return_diagnostics: true)
+
+  # compile_to_path/3 does not load the new code. Without this step, the VM runs the beams of
+  # the usual test build (`-pa`).
+  for module <- modules do
+    :code.purge(module)
+    {:module, ^module} = :code.load_abs(~c"#{beams}/#{module}")
+  end
 
   publish = Path.join(beams, "Elixir.MqttLens.Config.Publish.beam")
   {:ok, {_, [imports: imports]}} = :beam_lib.chunks(String.to_charlist(publish), [:imports])
@@ -178,22 +188,97 @@ defmodule MqttLens.ConfigPublishStopTest do
   Application.put_env(:mqtt_lens, :publish_past_stop, true)
   second = load.()
 
-  start =
-    if env != :test do
-      Process.flag(:trap_exit, true)
-      Application.put_env(:mqtt_lens, :publish, %{enabled: true, anonymous: true})
-      outcome.(fn -> MqttLens.Application.start(:normal, []) end)
+  {bad, good} = dir |> Path.join("values") |> File.read!() |> :erlang.binary_to_term()
+
+  # config/runtime.exs of a release, with a config that has sending off.
+  toml = Path.join(dir, "mqtt-lens.toml")
+  File.write!(toml, MqttLens.PublishSettings.to_toml(Map.drop(settings, ["publish", "roles"])))
+  System.put_env(%{"MQTT_LENS_CONFIG" => toml, "MQTT_LENS_SECRETS_DIR" => dir})
+
+  runtime = fn ->
+    root
+    |> Path.join("config/runtime.exs")
+    |> Config.Reader.read!(env: :prod, target: :host)
+    |> get_in([:mqtt_lens, :publish, :enabled])
+  end
+
+  check = fn value, fun ->
+    Application.put_env(:mqtt_lens, :publish, value)
+    outcome.(fun)
+  end
+
+  Process.flag(:trap_exit, true)
+
+  # The start of the application comes only with a bad value: a good value starts the app.
+  bad =
+    if env == :test do
+      []
+    else
+      for value <- bad do
+        %{
+          value: value,
+          check: outcome.(fn -> MqttLens.Config.Publish.check_start!(value) end),
+          runtime: check.(value, runtime),
+          start: check.(value, fn -> MqttLens.Application.start(:normal, []) end)
+        }
+      end
+    end
+
+  good =
+    for value <- good do
+      %{
+        value: value,
+        check: outcome.(fn -> MqttLens.Config.Publish.check_start!(value) end),
+        runtime: check.(value, runtime)
+      }
+    end
+
+  # At the end, thus it is true for all results above.
+  loaded =
+    for module <- modules, into: %{} do
+      beam = Path.join(beams, "#{module}.beam")
+      {:ok, {_, md5}} = :beam_lib.md5(String.to_charlist(beam))
+      {module, {to_string(:code.which(module)) == beam, module.module_info(:md5) == md5}}
     end
 
   result = %{
     exported: function_exported?(MqttLens.Config.Publish, :load_past_stop!, 2),
     imports: imports,
+    loaded: loaded,
     loads: first ++ second,
-    start: start
+    bad: bad,
+    good: good
   }
 
   File.write!(Path.join(dir, "result"), :erlang.term_to_binary(result))
   """
+
+  # Values of `:publish` in the app env that a release does not accept. Only the atom key
+  # `enabled` of a map with the value `false` says that sending is off.
+  @bad_values [
+    %{enabled: true},
+    %{enabled: true, anonymous: true, username: "marker-publish-password"},
+    %{enabled: "false"},
+    %{enabled: "true"},
+    %{enabled: nil},
+    %{enabled: 0},
+    %{enabled: [false]},
+    %{},
+    %{anonymous: true},
+    %{"enabled" => false},
+    [],
+    [enabled: false],
+    [enabled: true],
+    [{:enabled, false}, {:enabled, true}],
+    {:enabled, false},
+    true,
+    false,
+    :off,
+    "false",
+    ~c"false",
+    0
+  ]
+  @good_values [nil, %{enabled: false}, %{enabled: false, anonymous: true, client_id: "a-pub"}]
 
   defp build(dir, env) do
     path = Path.join(dir, "#{env}")
@@ -201,6 +286,7 @@ defmodule MqttLens.ConfigPublishStopTest do
     write_secrets!(path, :option_a)
     script = Path.join(path, "script.exs")
     File.write!(script, @script)
+    File.write!(Path.join(path, "values"), :erlang.term_to_binary({@bad_values, @good_values}))
     ebin = Path.join([Mix.Project.build_path(), "lib", "*", "ebin"])
 
     {out, status} =
@@ -213,7 +299,19 @@ defmodule MqttLens.ConfigPublishStopTest do
       )
 
     assert status == 0, "the #{env} build failed:\n" <> String.slice(out, 0, 3_000)
-    path |> Path.join("result") |> File.read!() |> :erlang.binary_to_term()
+    result = path |> Path.join("result") |> File.read!() |> :erlang.binary_to_term()
+
+    # The code that ran is the code of the new folder, not the code of this test build.
+    for module <- [Publish, Startup, Config, MqttLens.Application],
+        do: assert(is_map_key(result.loaded, module), "#{env}: #{inspect(module)}")
+
+    for {module, proof} <- result.loaded do
+      assert proof == {true, true},
+             "#{env}: #{inspect(module)} did not run from the new folder (path, md5): " <>
+               inspect(proof)
+    end
+
+    result
   end
 
   describe "a build that is not a test build" do
@@ -231,9 +329,6 @@ defmodule MqttLens.ConfigPublishStopTest do
           assert {:raised, Config.Error, message} = load
           only_the_stop(message)
         end
-
-        assert {:raised, Config.Error, message} = result.start
-        assert message =~ @stop
 
         # The loader reads no value of the environment or of the app env at run time.
         for {module, function, arity} <- result.imports do
@@ -254,6 +349,30 @@ defmodule MqttLens.ConfigPublishStopTest do
                    {:init, :get_plain_arguments}
                  ],
                  "Config.Publish calls #{inspect(module)}.#{function}/#{arity}"
+        end
+      end
+    end
+
+    test "accepts only no value or enabled: false in the app env", %{tmp_dir: dir} do
+      for env <- [:prod, :dev] do
+        result = build(dir, env)
+        assert Enum.map(result.bad, & &1.value) == @bad_values
+        assert Enum.map(result.good, & &1.value) == @good_values
+
+        for %{value: value} = outcomes <- result.bad, caller <- [:check, :runtime, :start] do
+          text = "#{env}, #{caller}, #{inspect(value)}"
+          outcome = outcomes[caller]
+          assert match?({:raised, Config.Error, _}, outcome), "#{text}: #{inspect(outcome)}"
+          {:raised, _, message} = outcome
+          only_the_stop(message)
+          refute message =~ "marker-publish-password", text
+        end
+
+        # Thus the stop above comes from the value of the app env, not from the settings.
+        for %{value: value} = outcomes <- result.good do
+          text = "#{env}, #{inspect(value)}"
+          assert outcomes.check == {:returned, ":ok"}, text
+          assert outcomes.runtime == {:returned, "false"}, text
         end
       end
     end
