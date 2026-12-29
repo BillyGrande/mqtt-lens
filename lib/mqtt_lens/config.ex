@@ -24,7 +24,7 @@ defmodule MqttLens.Config do
     def exception(message) when is_binary(message), do: %__MODULE__{message: message}
   end
 
-  @top_keys ~w(public_host check_origin trusted_proxies oidc roles broker limits)
+  @top_keys ~w(public_host check_origin trusted_proxies oidc roles broker limits publish)
   @oidc_keys ~w(issuer insecure_http_issuer client_id client_secret_file scopes groups_claim
                 groups_source logout)
   @secret_names ~w(secret_key_base signing_salt encryption_salt)
@@ -43,12 +43,17 @@ defmodule MqttLens.Config do
   `{network_address, prefix_length}`, default `[]`), `:issuer`, `:issuer_origin`
   and `:insecure_http_issuer` (boolean, default `false`). An `http://` issuer is
   valid only when `oidc.insecure_http_issuer` is `true`.
+
+  The `publish` list of a role (features/publish.md, P2.1 and P2.2) stays in
+  `:roles` only with `publish.enabled = true`. A list that is not empty stops the
+  start with no `[publish]` table, or with a table that has no `enabled` key.
+  `MqttLens.Config.Publish` checks the table.
   """
   @spec load!(map(), Path.t()) :: map()
   def load!(settings, secrets_dir) when is_map(settings) do
     {secrets, secret_errors} = read_secrets(secrets_dir)
 
-    {roles, role_errors} = build_roles(settings["roles"])
+    {roles, role_errors} = build_roles(settings["roles"], publish_state(settings))
 
     {trusted_proxies, proxy_errors} = build_trusted_proxies(settings)
 
@@ -59,6 +64,7 @@ defmodule MqttLens.Config do
         proxy_errors ++
         issuer_errors(settings) ++
         secret_errors ++
+        publish_table_errors(settings) ++
         role_errors
 
     case errors do
@@ -73,7 +79,7 @@ defmodule MqttLens.Config do
           issuer: issuer,
           issuer_origin: origin(issuer),
           insecure_http_issuer: settings["oidc"]["insecure_http_issuer"] == true,
-          roles: roles
+          roles: without_publish(roles, publish_state(settings))
         })
 
       errors ->
@@ -218,36 +224,61 @@ defmodule MqttLens.Config do
       else: put_in(settings, [section, key], value)
   end
 
-  defp build_roles(nil), do: {[], []}
+  # The same text as MqttLens.Config.Publish, so Startup reports it one time.
+  defp publish_table_errors(%{"publish" => table}) when not is_map(table),
+    do: ["publish must be a table"]
 
-  defp build_roles(list) when is_list(list) do
+  defp publish_table_errors(_settings), do: []
+
+  # `:on` and `:off` are an explicit `enabled` value, or a value that is an error
+  # of MqttLens.Config.Publish or of publish_table_errors/1.
+  defp publish_state(%{"publish" => %{"enabled" => true}}), do: :on
+  defp publish_state(%{"publish" => %{"enabled" => _}}), do: :off
+  defp publish_state(%{"publish" => %{}}), do: :no_enabled_key
+  defp publish_state(%{"publish" => _}), do: :off
+  defp publish_state(_settings), do: :no_table
+
+  # Without `enabled = true`, no role gives a permission to send.
+  defp without_publish(roles, :on), do: roles
+  defp without_publish(roles, _state), do: Enum.map(roles, &%{&1 | publish: []})
+
+  defp build_roles(nil, _state), do: {[], []}
+
+  defp build_roles(list, state) when is_list(list) do
     results =
       list
       |> Enum.with_index(1)
-      |> Enum.map(fn {entry, index} -> build_role(entry, index) end)
+      |> Enum.map(fn {entry, index} -> build_role(entry, index, state) end)
 
     roles = for {:ok, role} <- results, do: role
     errors = for {:error, message} <- results, do: message
     {roles, errors ++ duplicate_name_errors(roles)}
   end
 
-  defp build_roles(_), do: {[], ["roles must be a list of [[roles]] tables"]}
+  defp build_roles(_, _state), do: {[], ["roles must be a list of [[roles]] tables"]}
 
-  defp build_role(entry, index) when is_map(entry) do
+  defp build_role(entry, index, state) when is_map(entry) do
     label = role_label(entry, index)
 
-    case publish_stop(entry) do
+    case publish_stop(entry, state) do
       :ok -> new_role(entry, label)
       {:error, message} -> {:error, "role #{label}: #{message}"}
     end
   end
 
-  defp build_role(_entry, index), do: {:error, "role ##{index}: must be a table"}
+  defp build_role(_entry, index, _state), do: {:error, "role ##{index}: must be a table"}
 
-  # Sending is not in the app, so each role key `publish` stops the start, also an
-  # empty list. The text does not show the value.
-  defp publish_stop(%{"publish" => _}), do: {:error, "bad_keys: publish is not available"}
-  defp publish_stop(_entry), do: :ok
+  # A publish list that is not empty needs an explicit `publish.enabled`, so an
+  # operator cannot think that sending works. The text does not show the value.
+  defp publish_stop(%{"publish" => []}, _state), do: :ok
+
+  defp publish_stop(%{"publish" => _}, :no_table),
+    do: {:error, "bad_keys: publish is not available with no [publish] table"}
+
+  defp publish_stop(%{"publish" => _}, :no_enabled_key),
+    do: {:error, "bad_keys: publish needs an explicit publish.enabled in the [publish] table"}
+
+  defp publish_stop(_entry, _state), do: :ok
 
   defp new_role(entry, label) do
     case Role.new(Map.put_new(entry, "deny", [])) do

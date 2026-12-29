@@ -50,9 +50,19 @@ if config_env() == :prod do
 
   secrets_dir = System.get_env("MQTT_LENS_SECRETS_DIR", "/run/secrets/mqtt-lens")
 
-  # One error reports the problems of all four loaders.
-  %{app: app_config, endpoint_url: endpoint_url, oidc: oidc, broker: broker, limits: limits} =
-    MqttLens.Config.Startup.load!(settings, secrets_dir)
+  # A flag of the VM can set :publish before this file runs. The value below would
+  # replace it. A release stops instead (features/publish.md, P2.7).
+  MqttLens.Config.Publish.check_start!(Application.get_env(:mqtt_lens, :publish))
+
+  # One error reports the problems of all five loaders.
+  %{
+    app: app_config,
+    endpoint_url: endpoint_url,
+    oidc: oidc,
+    broker: broker,
+    publish: publish,
+    limits: limits
+  } = MqttLens.Config.Startup.load!(settings, secrets_dir)
 
   config :mqtt_lens, :oidc, oidc
   config :mqtt_lens, :oidc_origin, app_config.issuer_origin
@@ -60,6 +70,7 @@ if config_env() == :prod do
   config :mqtt_lens, :roles, app_config.roles
   config :mqtt_lens, :trusted_proxies, app_config.trusted_proxies
   config :mqtt_lens, :broker, broker
+  config :mqtt_lens, :publish, publish
   config :mqtt_lens, :limits, limits
 
   config :mqtt_lens, MqttLensWeb.Endpoint,

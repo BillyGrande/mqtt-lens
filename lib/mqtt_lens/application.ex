@@ -6,6 +6,7 @@ defmodule MqttLens.Application do
   use Application
 
   alias MqttLens.Config.Limits
+  alias MqttLens.Config.Publish
 
   @store_keys [
     :byte_budget,
@@ -17,6 +18,10 @@ defmodule MqttLens.Application do
 
   @impl true
   def start(_type, _args) do
+    # The stop of sending (features/publish.md, P2.7). It comes first.
+    publish = Application.get_env(:mqtt_lens, :publish)
+    :ok = Publish.check_start!(publish)
+
     # The log filter runs before the logger translator (T17). It is added only one time.
     :ok = MqttLens.LogFilter.install()
 
@@ -25,6 +30,7 @@ defmodule MqttLens.Application do
 
     # The anonymous broker warning (T19) goes out before the ingest supervisor starts.
     MqttLens.Config.Broker.log_startup_warning(broker || %{})
+    Publish.log_startup_warning(publish || %{}, broker || %{})
 
     children =
       [
