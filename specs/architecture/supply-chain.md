@@ -6,9 +6,9 @@ status: draft
 tags: [supply-chain, ci]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-26T12:00:00Z
+  at: 2026-12-29T11:18:11Z
 x-mqttlens-source: docs/DESIGN.md §10
-x-mqttlens-beads: [ml-dek, ml-dek.8, ml-40j.3, ml-40j.2, ml-40j.7, ml-40j.8, ml-40j.10, ml-y05.35.3.1, ml-40j.16, ml-40j.5, ml-40j.17, ml-y05.35.4.9, ml-40j.19]
+x-mqttlens-beads: [ml-dek, ml-dek.8, ml-40j.3, ml-40j.2, ml-40j.7, ml-40j.8, ml-40j.10, ml-y05.35.3.1, ml-40j.16, ml-40j.5, ml-40j.17, ml-y05.35.4.9, ml-40j.19, ml-orl.3, ml-orl.16]
 ---
 
 # Supply chain
@@ -95,6 +95,20 @@ Rules:
   its push, a new run of that job refuses the version. The header of `publish.yml` then permits
   two ways: delete that version in GHCR, or use a new version. Prefer a new version.
 - `image.yml` does not change. It builds on each pull request and pushes nothing.
+
+## Check of the release image (as built, ml-orl.3, PR #195)
+
+`scripts/ci/image-check.sh` also checks that sending is off. **A release does not start with
+`publish.enabled = true`** ([publish](/features/publish.md), P2.7). `image.yml` and
+`publish.yml` call the script, so neither workflow changed.
+
+- The check runs when the image has `/app/lib/mqtt_lens-*`.
+- It starts the image with its usual entrypoint and command, a complete config with
+  `publish.enabled = true`, fake secrets and no network. The limit is 60 s.
+- It passes only if the container stops with a status that is not 0 and the output has the
+  text `publish.enabled = true is not available`. Another reason, status 0 or the time limit
+  makes the script fail.
+- The test is `test/mqtt_lens/image/image_publish_stop_test.exs` (tag `docker`).
 
 ## Patch of emqtt (as built, ml-y05.35.3.1, PR #148)
 

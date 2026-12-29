@@ -6,12 +6,12 @@ status: approved
 tags: [authz, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T09:44:22Z
+  at: 2026-12-29T11:18:11Z
 verified:
   - by: human:BillyGrande
     at: 2026-11-28T00:00:00Z
 x-mqttlens-source: docs/DESIGN.md §5
-x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1, ml-1qx.2.1.2, ml-1qx.2.1.2.1, ml-1qx.2.1.3, ml-1qx.2.1.5, ml-1qx.2.1.6, ml-1qx.2.1.7, ml-6rc.1, ml-dek.2, ml-dek.3, ml-dek.4, ml-y05.35.2.2, ml-40j.11, ml-40j.14, ml-40j.17, ml-wwz, ml-40j.19, ml-gz8, ml-40j.20, ml-40j.22, ml-40j.21, ml-orl, ml-orl.1, ml-v7e.1, ml-v7e.2, ml-orl.2, ml-orl.4, ml-orl.15]
+x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1, ml-1qx.2.1.2, ml-1qx.2.1.2.1, ml-1qx.2.1.3, ml-1qx.2.1.5, ml-1qx.2.1.6, ml-1qx.2.1.7, ml-6rc.1, ml-dek.2, ml-dek.3, ml-dek.4, ml-y05.35.2.2, ml-40j.11, ml-40j.14, ml-40j.17, ml-wwz, ml-40j.19, ml-gz8, ml-40j.20, ml-40j.22, ml-40j.21, ml-orl, ml-orl.1, ml-v7e.1, ml-v7e.2, ml-orl.2, ml-orl.4, ml-orl.15, ml-orl.3, ml-orl.16]
 ---
 
 # Authorization
@@ -49,24 +49,25 @@ deny   = []
 
 ## Role format and publish (publish-ready)
 
-**Sending is planned. It is not in the app.** The role permission is built (ml-orl.2, PR #192),
-but nothing uses it, and the configuration stops the start for each `publish` key. A role config
-file needs no breaking change. The rules for sending are in
+**Sending is planned. It is not in the app.** The role permission (ml-orl.2, PR #192) and the
+`[publish]` table with its startup checks (ml-orl.3, PR #195) are built, but nothing in the app
+sends. A release does not start with `publish.enabled = true`. A role config file needs no
+breaking change. The rules for sending are in
 [publish](/features/publish.md) and [decision 0016](/decisions/0016-publish-opt-in.md).
 
 Rules for the format, now and later:
 
 1. `allow` and `deny` mean **read** (subscribe-side visibility). Their meaning never changes.
    No key is renamed.
-2. As built: the configuration stops the start for each role that has the key `publish`, also
-   with an empty list (`bad_keys: publish is not available`). The line has the name and the
-   number of the role and no filter. It comes before the other checks of this role, so its other
-   faults show only after the key is removed. Because of this stop, an operator cannot think that
-   publish works. ml-orl.3 replaces it.
+2. As built (ml-orl.3): a role with `publish = []` starts. A `publish` list that is not empty
+   stops the start with no `[publish]` table, or with a table that has no `enabled` key. The line
+   has the name and the number of the role, `bad_keys` and no filter. It comes before the other
+   checks of this role. Thus an operator cannot think that publish works. Without
+   `publish.enabled = true`, the loaded roles have no `publish` list
+   ([publish](/features/publish.md), "Opt-in and startup checks (as built)").
 3. As built: `Role.new/1` accepts `publish` as an optional key, a list of topic filters with
    default `[]`. A role file without `publish` stays valid and keeps its meaning. This is the
-   reason that the change does not break. Planned: without the `[publish]` opt-in table, only a
-   `publish` list that is not empty stops the start.
+   reason that the change does not break.
 4. Every new key is optional and has a default that gives no new access. A file that was valid
    before gives the same access after the change.
 5. A user can send to a topic only when a `publish` filter of an applied role matches the

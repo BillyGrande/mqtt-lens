@@ -6,9 +6,9 @@ status: draft
 tags: [deployment, kubernetes, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-28T10:41:15Z
+  at: 2026-12-29T11:18:11Z
 x-mqttlens-source: docs/DESIGN.md §8
-x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12, ml-muf, ml-afc.11, ml-40j.3, ml-40j.2, ml-627.2, ml-627.3, ml-40j.7, ml-4by, ml-40j.8, ml-40j.9, ml-40j.10, ml-40j.11, ml-wwz, ml-bf6, ml-40j.19, ml-gz8, ml-40j.21]
+x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12, ml-muf, ml-afc.11, ml-40j.3, ml-40j.2, ml-627.2, ml-627.3, ml-40j.7, ml-4by, ml-40j.8, ml-40j.9, ml-40j.10, ml-40j.11, ml-wwz, ml-bf6, ml-40j.19, ml-gz8, ml-40j.21, ml-orl.3, ml-orl.16]
 ---
 
 # Kubernetes
@@ -100,13 +100,20 @@ public route of the first deployment exists before this check.
   `[broker]` table is required, and there is no prod default or skip for it. The `:broker` value holds the password as a 0-arity function;
   the release reboot concern is open (ml-mna.2.1). The fixture `test/support/image/mqtt-lens.toml` has a `[broker]` table with
   `anonymous` not set, and `test/support/image/secrets/mqtt_password` has an example value.
-- As built (ml-mna.10): `config/runtime.exs` calls `MqttLens.Config.Startup.load!/2`. It runs
-  the four loaders (`Config`, `Config.Oidc`, `Config.Broker`, `Config.Limits`) and raises one
+- As built (ml-mna.10, ml-orl.3): `config/runtime.exs` calls `MqttLens.Config.Startup.load!/2`. It
+  runs the five loaders (`Config`, `Config.Oidc`, `Config.Broker`, `Config.Publish`,
+  `Config.Limits`) and raises one
   `MqttLens.Config.Error` with all their errors, each one time.
 - As built (ml-mna.10): the settings file, the secret files and `oidc.client_secret_file` must
   be a regular file, or a symlink to one, of at most 1 MiB. Another file stops startup. The CA
   file `broker.ca_file` has the same limit, but the app reads it only at connect time: a bad
   CA file is a connect error (`tls_error`), not a startup error (open, ml-mna.10.1).
+- As built (ml-orl.3, PR #195): the `[publish]` table of `mqtt-lens.toml` and the secret file
+  `mqtt_publish_password` are optional. **A release does not start with `enabled = true`**,
+  because sending is not built. Do not set it, and do not add the secret: the app reads it only
+  with `enabled = true`. A table with `enabled = false` starts, and it turns the `publish` lists
+  of the roles off. The keys and the checks are in [publish](/features/publish.md), section 2.
+  The result is in the app env key `:publish`.
 - Settings file syntax (ml-wwz): a `#` outside a string after a value starts a comment to the
   end of the line, as in TOML. Thus `deny = ["secret/"]#"]` gives the one filter `secret/`.
   A key `roles` before the first `[[roles]]` header, also with an empty list, is refused.
@@ -268,6 +275,7 @@ the correct cluster.
    | `secret_key_base`, `signing_salt`, `encryption_salt` | Random values, different for each deployment. |
    | `oidc_client_secret` | The name must agree with `client_secret_file` in `mqtt-lens.toml`. |
    | `mqtt_password` | Do not add it if `anonymous = true` ([configuration and secrets](#configuration-and-secrets)). |
+   | `mqtt_publish_password` | Optional. Do not add it now: a release does not start with `publish.enabled = true`. |
 
    ```
    kubectl --kubeconfig <file> --namespace mqtt-lens create secret generic mqtt-lens --from-file=<directory>
