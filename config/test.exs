@@ -36,6 +36,11 @@ config :phoenix,
 # (no broker in the unit tests). The integration tests start the Broker with their own env.
 config :mqtt_lens, :start_broker, false
 
+# The same for the send connection (MqttLens.Publisher). Some tests start the application with
+# publish.enabled = true and the host of an example: this value keeps them off the network. The
+# tests of the send connection set it to true and use a server on 127.0.0.1.
+config :mqtt_lens, :start_publisher, false
+
 # Only a test build can go past the stop of sending (features/publish.md, P2.7).
 # MqttLens.Config.Publish reads this value at compile time. No other config file sets it:
 # test/mqtt_lens/config_publish_stop_test.exs checks this.
