@@ -6,9 +6,9 @@ status: draft
 tags: [code-layout]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T09:44:22Z
+  at: 2026-12-29T11:18:11Z
 x-mqttlens-source: docs/DESIGN.md §12
-x-mqttlens-beads: [ml-mna.2, ml-afc.11, ml-dek.2, ml-dek.3, ml-dek.6, ml-40j.4, ml-40j.7, ml-y05.35.2.2, ml-627.3, ml-40j.11, ml-y05.35.3.1, ml-y05.35.3.2, ml-40j.15, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-mna.10, ml-afc.5.7, ml-226, ml-40j.19, ml-orl.2, ml-orl.4, ml-orl.15]
+x-mqttlens-beads: [ml-mna.2, ml-afc.11, ml-dek.2, ml-dek.3, ml-dek.6, ml-40j.4, ml-40j.7, ml-y05.35.2.2, ml-627.3, ml-40j.11, ml-y05.35.3.1, ml-y05.35.3.2, ml-40j.15, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-mna.10, ml-afc.5.7, ml-226, ml-40j.19, ml-orl.2, ml-orl.4, ml-orl.15, ml-orl.3, ml-orl.16]
 ---
 
 # Code layout
@@ -22,7 +22,8 @@ lib/
       broker.ex          [broker] table, mqtt_password, startup warning (built, ml-mna.2)
       limits.ex          [limits] table, startup checks (built, ml-mna.2)
       files.ex           file reads: regular file, at most 1 MiB
-      startup.ex         runs the four loaders, one error for all (built, ml-mna.10)
+      publish.ex         [publish] table, mqtt_publish_password, stop of sending (built, ml-orl.3)
+      startup.ex         runs the five loaders, one error for all (built, ml-mna.10)
     auth/
       oidc.ex            oidcc provider, login, callback, logout
       flows.ex           login flow state (ETS, TTL)

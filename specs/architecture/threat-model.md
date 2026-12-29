@@ -6,9 +6,9 @@ status: draft
 tags: [security, threat-model]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T09:44:22Z
+  at: 2026-12-29T11:18:11Z
 x-mqttlens-source: docs/DESIGN.md §2
-x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.8, ml-afc.2, ml-afc.5.1, ml-muf, ml-40j.8, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-e68, ml-40j.16, ml-y05.35.1.3, ml-40j.17, ml-bf6, ml-afc.5.7, ml-y05.35.4.9, ml-40j.19, ml-y05.35.2.5, ml-y05.35.2.4, ml-rre, ml-40j.20, ml-orl, ml-orl.1, ml-orl.2, ml-orl.4, ml-orl.15]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.8, ml-afc.2, ml-afc.5.1, ml-muf, ml-40j.8, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-e68, ml-40j.16, ml-y05.35.1.3, ml-40j.17, ml-bf6, ml-afc.5.7, ml-y05.35.4.9, ml-40j.19, ml-y05.35.2.5, ml-y05.35.2.4, ml-rre, ml-40j.20, ml-orl, ml-orl.1, ml-orl.2, ml-orl.4, ml-orl.15, ml-orl.3, ml-orl.16]
 ---
 
 # Threat model
@@ -98,8 +98,9 @@ x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.
 The app cannot send messages now. The threats and the controls in this section are for the
 planned send function ([publish](/features/publish.md),
 [decision 0016](/decisions/0016-publish-opt-in.md)). Only the controls with the mark "as built"
-are in the code, and nothing uses them: the separate permission type `PublishScope` (ml-orl.2)
-and the audit writer with the parameter filter key `payload` (ml-orl.4). This
+are in the code: the separate permission type `PublishScope` (ml-orl.2), the audit writer with
+the parameter filter key `payload` (ml-orl.4), and the `[publish]` startup checks with the stop
+(ml-orl.3). Nothing in the app sends. A release does not start with `publish.enabled = true`. This
 is the threat pass that decision 0013 asks for. The owner approved this section on 2026-12-29.
 The approval is for this section only, not for the other sections of the threat model.
 
@@ -216,7 +217,7 @@ the case says something different.
 There are two gates.
 
 - **Gate 1, in the code.** A stop keeps sending off in each release
-  ([publish](/features/publish.md), P2.7). It goes away only when points 1 to 3, 11 and 12 pass
+  ([publish](/features/publish.md), P2.7; as built, ml-orl.3). It goes away only when points 1 to 3, 11 and 12 pass
   and the security review of the code and the M8 security review (ml-627) have no open important
   finding.
 - **Gate 2, for each deployment.** Sending stays off in a public deployment until points 4 to 10
@@ -242,7 +243,9 @@ The points:
     Option B: the broker refuses a send to a topic outside the ACL, and a subscribe, for the
     second user, and the connection uses TLS.
 11. The release image does not start with `publish.enabled = true` while the stop is in the code,
-    and it has no way past the stop. The way past the stop is only in a test build.
+    and it has no way past the stop. The way past the stop is only in a test build. (As built,
+    ml-orl.3: `scripts/ci/image-check.sh` checks the image. The stop is no control against a
+    person who can set flags of the Erlang VM.)
 12. The operator text is complete: the risk of option A, the missing TLS, the late delivery and
     the steps to turn sending off.
 

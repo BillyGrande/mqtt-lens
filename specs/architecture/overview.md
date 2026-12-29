@@ -5,10 +5,10 @@ description: Goals, non-goals, request path and technology stack of mqtt-lens.
 status: draft
 tags: [architecture, overview]
 generated:
-  by: claude-opus-5-6
-  at: 2026-12-28T18:40:00Z
+  by: claude-sonnet-5-6
+  at: 2026-12-29T11:18:11Z
 x-mqttlens-source: docs/DESIGN.md §1, §3
-x-mqttlens-beads: [ml-6rc.1, ml-gc6, ml-afc.12, ml-hp6, ml-muf, ml-afc.4, ml-afc.11, ml-627.2, ml-40j.10, ml-y05.35.3.1, ml-y05.35.3.2, ml-40j.16, ml-bf6, ml-40j.19, ml-orl, ml-orl.1]
+x-mqttlens-beads: [ml-6rc.1, ml-gc6, ml-afc.12, ml-hp6, ml-muf, ml-afc.4, ml-afc.11, ml-627.2, ml-40j.10, ml-y05.35.3.1, ml-y05.35.3.2, ml-40j.16, ml-bf6, ml-40j.19, ml-orl, ml-orl.1, ml-orl.3, ml-orl.16]
 ---
 
 # Overview
@@ -42,7 +42,7 @@ The MVP scope is frozen (owner decision 2026-12-09, [MVP plan](/architecture/mvp
 4. Live updates of new messages for the selected subtree.
 5. Payload view as text, pretty JSON, or hex.
 6. One broker for each deployment. Any MQTT 3.1.1 or 5.0 broker that meets the broker requirements.
-7. **Read-only.** The MVP and the v0.1 beta have no publish feature. There is no publish code in the release.
+7. **Read-only.** The MVP and the v0.1 beta have no publish feature. The release cannot send.
    The role format is ready for publish later ([authorization](/features/authorization.md)).
    After the MVP, sending payloads is planned as an opt-in with default off (owner decision
    2026-12-28, [decision 0016](/decisions/0016-publish-opt-in.md)). It is not in the code.
@@ -52,8 +52,9 @@ The MVP scope is frozen (owner decision 2026-12-09, [MVP plan](/architecture/mvp
 
 - Publish (stage 2, M12, planned): an opt-in setting, a `publish` role key, a second MQTT
   connection (with a second broker user, or anonymous with its own opt-in) and an audit log
-  ([publish](/features/publish.md), [decision 0016](/decisions/0016-publish-opt-in.md)). It is
-  not in the code.
+  ([publish](/features/publish.md), [decision 0016](/decisions/0016-publish-opt-in.md)).
+  Sending is not in the code. The `[publish]` table with its startup checks, the role key and
+  the audit writer are built.
 - Short history per topic (view). The `Store` keeps `history_per_topic` as specified, but the UI does not show it in the MVP.
 - Docker Compose beta (M7-lite, ml-6rc.3).
 - More than one broker (stage 3).

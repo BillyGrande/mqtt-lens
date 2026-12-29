@@ -1,24 +1,25 @@
 ---
 type: feature
 title: Send payloads (publish)
-description: PLANNED, sending is not in the app; the role permission and the audit writer are built. Rules for sending a payload to an MQTT topic - opt-in, role permission, second connection, confirmation, limits, audit and loss of access.
+description: PLANNED, sending is not in the app; the role permission, the audit writer and the [publish] table with its startup checks are built. Rules for sending a payload to an MQTT topic - opt-in, role permission, second connection, confirmation, limits, audit and loss of access.
 status: approved
 tags: [mqtt, publish, authz, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T09:44:22Z
+  at: 2026-12-29T11:18:11Z
 verified:
   - by: human:BillyGrande
     at: 2026-12-29T08:03:17Z
-x-mqttlens-beads: [ml-orl, ml-orl.1, ml-orl.14, ml-orl.2, ml-orl.4, ml-orl.15]
+x-mqttlens-beads: [ml-orl, ml-orl.1, ml-orl.14, ml-orl.2, ml-orl.4, ml-orl.15, ml-orl.3, ml-orl.16]
 ---
 
 # Send payloads (publish)
 
-**Status: planned. The app cannot send a message now.** A `publish` key in a role and a
-`[publish]` table each stop the start. Two parts are built, and nothing in the app uses them:
-the role permission (section 1, ml-orl.2, PR #192) and the audit writer (section 6, ml-orl.4,
-PR #193). The notes "as built" in these sections describe them. On 2026-12-29 the owner
+**Status: planned. The app cannot send a message now.** A release does not start with
+`publish.enabled = true` (P2.7). Three parts are built, and nothing in the app sends with them:
+the role permission (section 1, ml-orl.2, PR #192), the audit writer (section 6, ml-orl.4,
+PR #193) and the `[publish]` table with its startup checks and the stop (section 2, ml-orl.3,
+PR #195). The notes "as built" in these sections describe them. On 2026-12-29 the owner
 approved this spec, [decision 0016](/decisions/0016-publish-opt-in.md), the "Publish" section of
 the [threat model](/architecture/threat-model.md) and the start of the build tasks. The text
 below uses the present tense for the planned behaviour.
@@ -87,10 +88,8 @@ ml-orl.2, PR #192. Details of the modules are in
   P1.5, P1.6).
 - No code of the app calls `compile/2` or `permits?/2`. Thus P1.7 is not built: the session has
   no permission to send.
-- The configuration stops the start for each role that has the key `publish`, also with `[]`.
-  The error has the name and the number of the role and `bad_keys: publish is not available`,
-  and no filter. This stop is stricter than P1.2, P2.1 and P2.2, which need the `[publish]`
-  table. ml-orl.3 replaces it.
+- The configuration checks the `publish` lists with the rules of P2.1 and P2.2: "Opt-in and
+  startup checks (as built)" (ml-orl.3).
 
 # 2. Opt-in and startup checks
 
@@ -146,6 +145,47 @@ rules of the `mqtt_password` entry ([broker ingest](/features/broker-ingest.md))
   image does not start with `publish.enabled = true`. The stop goes away only after the security
   review of the code and the M8 security review pass
   ([threat model](/architecture/threat-model.md), "Checks before sending is on").
+
+## Opt-in and startup checks (as built)
+
+ml-orl.3, PR #195. The `[publish]` table, the checks of P2.1 to P2.3 and the stop of P2.7 are in
+the code. Sending is not: there is no send connection and no send event.
+
+- `MqttLens.Config.Publish` (`lib/mqtt_lens/config/publish.ex`) checks the table and the secret
+  `mqtt_publish_password`. `MqttLens.Config.Startup` runs it with the other loaders, and
+  `config/runtime.exs` puts the result in the app env key `:publish`, also with no table. The
+  password is a function, or `nil` when sending is off or the send connection is anonymous.
+- The app reads the secret `mqtt_publish_password` only with `enabled = true`.
+- The errors have no value of a setting or of a secret.
+- A `publish` list that is not empty, with no `[publish]` table, stops the start (P2.1):
+  `bad_keys: publish is not available with no [publish] table`. An empty list starts.
+- A `[publish]` table with no `enabled` key, and a role with a `publish` list that is not empty,
+  stops the start:
+  `bad_keys: publish needs an explicit publish.enabled in the [publish] table`. P2.2 permits this
+  start only with an explicit `enabled = false`. With no such list the table starts, and sending
+  is off.
+- Without `enabled = true`, the loaded roles have no `publish` list. Thus they give no
+  permission to send (P2.2). The `publish` filters are still checked (P1.2).
+- With sending off, an empty `allowed_topics`, or a list that is not valid for the mode (a
+  wildcard or more than 16 topics with `anonymous = true`), does not stop the start. These rules
+  are for `enabled = true` (P2.3, 7). A filter that breaks P1.2, or more than 32 filters, always
+  stops the start.
+- The default client ID of the read connection comes from `MqttLens.Config.Broker`. When the
+  `[broker]` table is not valid and has no `client_id`, check 6 of P2.3 does not run. The start
+  stops for the errors of the broker.
+- The stop: `publish.enabled = true` stops each start of a release, with the line
+  `publish.enabled = true is not available` and the other errors of the configuration.
+- The app env `:publish` has two checks (`Config.Publish.check_start!/1`): in
+  `config/runtime.exs`, on the value from before this file sets it, and at the start of the
+  application. A release accepts only no value or a value with `enabled: false`. The stop is no
+  control against a person who can set flags of the Erlang VM, because this person can run code
+  in it.
+- Only a test build can go past the stop. The value `:publish_past_stop` is read at compile
+  time, and only `config/test.exs` sets it.
+- `scripts/ci/image-check.sh` checks that the release image does not start with
+  `enabled = true` ([supply chain](/architecture/supply-chain.md), "Check of the release image").
+- P2.5: the warning `publish_anonymous` is in the code. A release cannot log it, because it does
+  not start with `enabled = true`.
 
 # 3. The send connection
 
