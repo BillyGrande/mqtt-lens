@@ -182,7 +182,7 @@ defmodule MqttLensWeb.AuthPublishTest do
   end
 
   # GET /auth/login. `query` is the text after the "?".
-  defp start_login(query \\ "", conn \\ build_conn()) do
+  defp start_login(query, conn \\ build_conn()) do
     conn = get(conn, "/auth/login" <> if(query == "", do: "", else: "?" <> query))
     uri = URI.parse(location(conn))
     %{conn: conn, pairs: Enum.to_list(URI.query_decoder(uri.query))}
