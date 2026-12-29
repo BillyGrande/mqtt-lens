@@ -6,7 +6,7 @@ status: approved
 tags: [mqtt, publish, authz, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T12:54:01Z
+  at: 2026-12-29T13:13:20Z
 verified:
   - by: human:BillyGrande
     at: 2026-12-29T08:03:17Z
@@ -162,7 +162,8 @@ rules of the `mqtt_password` entry ([broker ingest](/features/broker-ingest.md))
 ## Opt-in and startup checks (as built)
 
 ml-orl.3, PR #195. The `[publish]` table, the checks of P2.1 to P2.3 and the stop of P2.7 are in
-the code. Sending is not: there is no send connection and no send event.
+the code. The send connection is built too (ml-orl.5), but no code of the app calls it, and there
+is no send event.
 
 - `MqttLens.Config.Publish` (`lib/mqtt_lens/config/publish.ex`) checks the table and the secret
   `mqtt_publish_password`. `MqttLens.Config.Startup` runs it with the other loaders, and
