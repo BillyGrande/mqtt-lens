@@ -49,6 +49,7 @@ defmodule MqttLens.Application do
           {MqttLens.RateLimit, key_older_than: :timer.minutes(5)},
           ingest_spec(broker, limits)
         ] ++
+        sending_children() ++
         publisher_children(broker) ++
         [
           # Start to serve requests, typically the last entry
@@ -65,6 +66,42 @@ defmodule MqttLens.Application do
     # for other strategies and supported options
     opts = [strategy: :one_for_one, name: MqttLens.Supervisor]
     Supervisor.start_link(children, opts)
+  end
+
+  # The limits and the audit writer of sending (features/publish.md, P5.6 and P6.6), only with
+  # enabled = true and before the send connection and the endpoint. They have their own
+  # temporary supervisor: when it gives up after many failures, the app stays up, and each send
+  # is then refused.
+  defp sending_children do
+    case Application.get_env(:mqtt_lens, :publish) do
+      %{enabled: true} = publish ->
+        rates = Map.take(publish, [:user_events_per_minute, :total_sends_per_minute])
+
+        children = [
+          {MqttLens.Publish.Limits, Map.to_list(rates)},
+          %{id: MqttLens.Audit, start: {__MODULE__, :start_audit, []}}
+        ]
+
+        [
+          %{
+            id: MqttLens.SendingSupervisor,
+            type: :supervisor,
+            restart: :temporary,
+            start: {Supervisor, :start_link, [children, [strategy: :one_for_one]]}
+          }
+        ]
+
+      _ ->
+        []
+    end
+  end
+
+  # The key is read here: the arguments of a child are in the reports of its supervisor. The
+  # endpoint does not run yet, thus the value comes from the app env.
+  @doc false
+  def start_audit do
+    endpoint = Application.fetch_env!(:mqtt_lens, MqttLensWeb.Endpoint)
+    MqttLens.Audit.start_link(secret_key_base: Keyword.fetch!(endpoint, :secret_key_base))
   end
 
   # The send connection (features/publish.md, P3.1 and P3.2), only with enabled = true. It has
