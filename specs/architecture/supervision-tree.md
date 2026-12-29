@@ -6,9 +6,9 @@ status: draft
 tags: [architecture, otp]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-26T01:13:45Z
+  at: 2026-12-29T07:42:00Z
 x-mqttlens-source: docs/DESIGN.md §3
-x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1, ml-mna.6, ml-mna.1.12, ml-dek, ml-dek.5, ml-afc.11, ml-dek.6, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-y05.35.3.3, ml-e68, ml-40j.16, ml-40j.18, ml-226, ml-afc.5.7, ml-40j.19, ml-rre, ml-40j.20]
+x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1, ml-mna.6, ml-mna.1.12, ml-dek, ml-dek.5, ml-afc.11, ml-dek.6, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-y05.35.3.3, ml-e68, ml-40j.16, ml-40j.18, ml-226, ml-afc.5.7, ml-40j.19, ml-rre, ml-40j.20, ml-v7e.1, ml-v7e.2]
 ---
 
 # Supervision tree
@@ -49,6 +49,11 @@ The request path above the supervisor is in [architecture overview](/architectur
    (max 500 messages; if more, it sends `:resync` instead).
 4. Each LiveView filters the batch with its compiled role matcher and its view filter.
    It updates the page with a LiveView stream (`phx-update="stream"`, with a `limit`).
+5. While the highlight of updated topics is on (ml-v7e.1, PR #189), the LiveView keeps the tree
+   row of each visible topic of the batch. At the next tree tick, after the tree build, it
+   sends the rows as one `highlight` event to the browser. This reads nothing from the `Store`.
+   A resync has no list of topics, so it adds no row and lights up nothing. Rows that wait
+   from earlier batches stay ([routes](/features/routes.md), "Highlight of updated topics").
 
 # Store and Dispatcher interface
 

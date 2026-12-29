@@ -5,13 +5,13 @@ description: Role model, server-side checks and the LiveView event rule.
 status: approved
 tags: [authz, security]
 generated:
-  by: claude-opus-5-6
-  at: 2026-12-28T18:40:00Z
+  by: claude-sonnet-5-6
+  at: 2026-12-29T07:42:00Z
 verified:
   - by: human:BillyGrande
     at: 2026-11-28T00:00:00Z
 x-mqttlens-source: docs/DESIGN.md §5
-x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1, ml-1qx.2.1.2, ml-1qx.2.1.2.1, ml-1qx.2.1.3, ml-1qx.2.1.5, ml-1qx.2.1.6, ml-1qx.2.1.7, ml-6rc.1, ml-dek.2, ml-dek.3, ml-dek.4, ml-y05.35.2.2, ml-40j.11, ml-40j.14, ml-40j.17, ml-wwz, ml-40j.19, ml-gz8, ml-40j.20, ml-40j.22, ml-40j.21, ml-orl, ml-orl.1]
+x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1, ml-1qx.2.1.2, ml-1qx.2.1.2.1, ml-1qx.2.1.3, ml-1qx.2.1.5, ml-1qx.2.1.6, ml-1qx.2.1.7, ml-6rc.1, ml-dek.2, ml-dek.3, ml-dek.4, ml-y05.35.2.2, ml-40j.11, ml-40j.14, ml-40j.17, ml-wwz, ml-40j.19, ml-gz8, ml-40j.20, ml-40j.22, ml-40j.21, ml-orl, ml-orl.1, ml-v7e.1, ml-v7e.2]
 ---
 
 # Authorization
@@ -140,7 +140,8 @@ LiveView events are client input. The router does not protect them.
 - Event parameters are validated: only expected keys, strings only, max 1 024 bytes.
   An unknown event or a bad parameter is logged (`authz_denied`) and ignored.
 - The MVP has only read events: `select_topic`, `expand_node`, `set_filter`, `pause`,
-  `resume`, `hold`, `release`, `collapse_list`, `expand_list`, `set_view`. No event changes broker state. The
+  `resume`, `hold`, `release`, `collapse_list`, `expand_list`, `highlight_on`, `highlight_off`, `set_view`.
+  No event changes broker state. The
   planned send events have their own rules ([publish](/features/publish.md), section 4).
 - Tests send each event with a forbidden topic and check that no data is in the render.
 
@@ -148,16 +149,20 @@ LiveView events are client input. The router does not protect them.
 
 PR #112 (ml-dek.2), PR #117 (ml-dek.3) and PR #119 (ml-dek.4).
 
-- `MqttLensWeb.LiveEvents.check/3` is the allow-list of the ten events. `hold` and `release`
+- `MqttLensWeb.LiveEvents.check/3` is the allow-list of the twelve events. `hold` and `release`
   (PR #149, [routes](/features/routes.md), "Message list and detail"), and `collapse_list` and
   `expand_list` (PR #185, "Minimized message list"), have no parameter and take no topic and no
-  filter. Each event has a fixed set of keys. It drops only the keys that
+  filter. The same is true for `highlight_on` and `highlight_off` (PR #189,
+  [routes](/features/routes.md), "Highlight of updated topics"). Each event has a fixed set of keys. It drops only the keys that
   LiveView adds for the binding of that event. Each value is valid UTF-8 of at most 1 024 bytes, and `view` is `text`, `json` or `hex`.
 - A rejected event logs `authz_denied` with `sub`, the event name (or `unknown`) and a fixed
   reason atom. It logs no parameter, no key and no unknown event name. A forbidden topic in
   `select_topic` and a bad view filter write no `authz_denied` line.
 - `TopicsLive` calls `Authz.visible?/2` with the view scope before each `Store` read of a
   topic, also for each item of a `Dispatcher` batch.
+- The highlight of updated topics (PR #189) uses only the topics of a batch that passed
+  `Authz.visible?/2` on the view scope. A hidden topic lights up no row, also not the row of a
+  closed parent node.
 
 # Citations
 

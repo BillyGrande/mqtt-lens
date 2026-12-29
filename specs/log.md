@@ -1,5 +1,9 @@
 # Log
 
+## 2026-12-29
+
+- As-built update after PR #189 (ml-v7e.2; code and spec agreement). Code did not change. Option that highlights the topics that get messages in the tree (ml-v7e.1): [routes](/features/routes.md) (button, off by default, not remembered), [authorization](/features/authorization.md) (twelve events, visible topics only), [resource safety](/architecture/resource-safety.md) (at most 500 rows), [supervision tree](/architecture/supervision-tree.md) (event at the tree tick) and [tests](/architecture/testing.md). The rules for sending did not change. `status` did not change.
+
 ## 2026-12-28
 
 - Draft specs for sending payloads (ml-orl.1; owner decision 2026-12-28). Planned only: the code has no send function. New: [decision 0016](/decisions/0016-publish-opt-in.md) and [publish](/features/publish.md). [Threat model](/architecture/threat-model.md): section "Publish" with the changed threats, T21 to T28, the residual risks (option A, late delivery, send window), abuse cases and the checks before sending is on. The text has the corrections of the first security review of the design. [Observability](/architecture/observability.md): planned audit lines. [Authorization](/features/authorization.md), [broker ingest](/features/broker-ingest.md), [overview](/architecture/overview.md), decisions [0013](/decisions/0013-broker-and-provider-agnostic.md) and [0014](/decisions/0014-anonymous-broker-opt-in.md): links and what changes. The owner approves these texts.
