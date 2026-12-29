@@ -6,16 +6,16 @@ status: draft
 tags: [logging, metrics, audit]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T11:18:11Z
+  at: 2026-12-29T12:54:01Z
 x-mqttlens-source: docs/DESIGN.md §9
-x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6, ml-rs6, ml-e68, ml-y05.35.3.2, ml-40j.12, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-irg, ml-afc.5.7, ml-40j.19, ml-rre, ml-40j.20, ml-orl, ml-orl.1, ml-orl.2, ml-orl.4, ml-orl.15, ml-orl.3, ml-orl.16]
+x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6, ml-rs6, ml-e68, ml-y05.35.3.2, ml-40j.12, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-irg, ml-afc.5.7, ml-40j.19, ml-rre, ml-40j.20, ml-orl, ml-orl.1, ml-orl.2, ml-orl.4, ml-orl.15, ml-orl.3, ml-orl.16, ml-orl.6, ml-orl.5, ml-orl.17]
 ---
 
 # Logging, audit and metrics
 
 - JSON logs to stdout (`logger_json`), with request IDs. The app uses a request ID of a client
   only when it has only safe characters ([web security](/features/web-security.md), "Errors").
-- Events: `login_success` (sub, email, roles), `login_denied` (sub, groups, reason),
+- Events: `login_success` (sub, email, roles, `session_ref`), `login_denied` (sub, groups, reason),
   `login_failed` (reason), `logout`, `session_expired`, `authz_denied` (sub, event, reason),
   `rate_limited` (ip or sub), `broker_connected`, `broker_disconnected`,
   `broker_subscribe_denied` (root; a config value, see [broker ingest](/features/broker-ingest.md)), `broker_anonymous`, `store_limit`,
@@ -92,15 +92,17 @@ once. The drops after the last line show with a later drop of the same reason.
   the OTP error report), and the metrics "logins by result" and "rate-limit hits". See
   "Concerns and open questions".
 
-## Audit of sending (planned; only the writer is built)
+## Audit of sending (planned; parts are built)
 
 The rules are in [publish](/features/publish.md), section 6. The app cannot send now. Built
 (ml-orl.4, PR #193): the writer `MqttLens.Audit` for `publish_start`, `publish_result` and
 `publish_audit_failed`, and the filter key `payload`. Built (ml-orl.3, PR #195): the startup
-warning `publish_anonymous`. A release cannot log it, because it does not start with
-`publish.enabled = true` ([publish](/features/publish.md), P2.7). **Nothing calls the writer, and the
-application does not start it.** Thus a release writes none of these events now. The other events,
-`session_ref` and the metrics below are not built. The details of the writer are in
+warning `publish_anonymous`. Built (ml-orl.5, PR #198): the log events `publish_connected` and
+`publish_disconnected` of the send connection. Built (ml-orl.6, PR #197): `session_ref` and its
+field in `login_success`. **No code of the app calls the send connection or the writer yet, and
+the application does not start the writer.** A release does not start with
+`publish.enabled = true` ([publish](/features/publish.md), P2.7), so it writes none of the
+events with the name `publish_`. The metrics below are not built. The details of the writer are in
 [publish](/features/publish.md), "Audit writer (as built)".
 
 - `publish_start`: one audit line immediately before a send.
@@ -108,8 +110,8 @@ application does not start it.** Thus a release writes none of these events now.
   topic, size, QoS, retain, result, reason and time. P6.1 names the exceptions. The payload is
   never in the line. The line has a keyed hash over the `send_id` and the payload
   (`payload_mac`).
-- `session_ref`: a random value for each session that gives no access. `login_success` gets the
-  same field.
+- `session_ref` (built, ml-orl.6): a random value for each session that gives no access, 16
+  lower-case hexadecimal digits. The text of `login_success` ends with ` session_ref=<ref>`.
 - The audit lines are JSON objects on standard output. They do not go through the `Logger`,
   because its overload protection can drop lines. If the app cannot write `publish_start`, it
   does not send.
@@ -120,8 +122,11 @@ application does not start it.** Thus a release writes none of these events now.
   `broker_anonymous`: a fixed text that starts with `INSECURE:`, and no config value. The text
   says that the checks of the app are the only control for sent messages. With
   `broker.tls = false`, a second fixed text says that the connection is not encrypted.
-- `publish_connected` and `publish_disconnected`: as `broker_connected` and
-  `broker_disconnected`, for the send connection, with only a reduced reason.
+- `publish_connected` (`:info`) and `publish_disconnected` (`:warning`), built (ml-orl.5): as
+  `broker_connected` and `broker_disconnected`, for the send connection. The log metadata has
+  `event` and, for `publish_disconnected`, `reason`, one atom of the fixed list of
+  `MqttLens.Broker.Connection` (the text is `publish_disconnected reason=<atom>`). No topic,
+  payload, user or password.
 - `publish_audit_failed`: level `:error`, when the app cannot write an audit line. It has the
   `send_id` and the field `line`. `line` = `start` means that the app did not send. It has no
   topic, no `sub` and no payload. As built: log metadata `event: :publish_audit_failed` and the

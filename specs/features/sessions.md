@@ -6,9 +6,9 @@ status: draft
 tags: [auth, sessions, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-23T20:05:10Z
+  at: 2026-12-29T12:54:01Z
 x-mqttlens-source: docs/DESIGN.md §4.3, §4.5
-x-mqttlens-beads: [ml-6rc.2, ml-afc.2, ml-afc.12.1, ml-afc.5, ml-afc.5.1, ml-40j.9, ml-40j.10]
+x-mqttlens-beads: [ml-6rc.2, ml-afc.2, ml-afc.12.1, ml-afc.5, ml-afc.5.1, ml-40j.9, ml-40j.10, ml-orl.6, ml-orl.5, ml-orl.17]
 ---
 
 # Sessions
@@ -31,6 +31,29 @@ x-mqttlens-beads: [ml-6rc.2, ml-afc.2, ml-afc.12.1, ml-afc.5, ml-afc.5.1, ml-40j
 - Max 10 000 sessions in total. When full, new logins get 503 (no eviction of active users).
 - A sweeper process deletes expired sessions and flows every minute.
 - `secret_key_base` and the salts come from secret files ([deployment](/architecture/deployment.md)), not from source code.
+
+## Session values for sending (as built)
+
+ml-orl.6, PR #197. Sending is planned ([publish](/features/publish.md)); no code of the app
+calls the send connection yet. Each session has three more values, set at create. No event and
+no activity changes them.
+
+| Value | Content |
+|---|---|
+| `publish_scope` | The permission to send (`PublishScope`). It permits nothing with sending off or with no valid value. |
+| `session_ref` | 16 lower-case hexadecimal digits, random. It names the session in logs and gives no access. |
+| `send_window_ends_at` | The end of the send window on the clock of `Auth.Sessions`. `nil` is a closed window. |
+
+- `Sessions.create/1` takes the optional keys `publish_scope` and `send_window_ms` (the length
+  from now). A missing or bad value gives a permission that permits nothing, or a closed window.
+  `create_with_ref/1` also returns the `session_ref`.
+- `Sessions.send_access(token)` returns `sub`, `roles`, `session_ref`, `publish_scope` and
+  `send_window` (`{:open, left_ms}` or `:closed`). A session that is not valid gives an error,
+  as `lookup/1`. The call does not change the last activity.
+- `MqttLensWeb.Auth` `on_mount` assigns `session_ref` and `send_access`, a 0-arity function
+  that holds the token and calls `send_access/1`. No page calls it yet.
+- The window can end up to 5 s later than `auth_time` plus the window
+  ([publish](/features/publish.md), "Send window (as built)").
 
 # Socket lifetime (T12)
 

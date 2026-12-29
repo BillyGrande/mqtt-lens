@@ -6,9 +6,9 @@ status: draft
 tags: [security, threat-model]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T11:18:11Z
+  at: 2026-12-29T12:54:01Z
 x-mqttlens-source: docs/DESIGN.md §2
-x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.8, ml-afc.2, ml-afc.5.1, ml-muf, ml-40j.8, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-e68, ml-40j.16, ml-y05.35.1.3, ml-40j.17, ml-bf6, ml-afc.5.7, ml-y05.35.4.9, ml-40j.19, ml-y05.35.2.5, ml-y05.35.2.4, ml-rre, ml-40j.20, ml-orl, ml-orl.1, ml-orl.2, ml-orl.4, ml-orl.15, ml-orl.3, ml-orl.16]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.8, ml-afc.2, ml-afc.5.1, ml-muf, ml-40j.8, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-e68, ml-40j.16, ml-y05.35.1.3, ml-40j.17, ml-bf6, ml-afc.5.7, ml-y05.35.4.9, ml-40j.19, ml-y05.35.2.5, ml-y05.35.2.4, ml-rre, ml-40j.20, ml-orl, ml-orl.1, ml-orl.2, ml-orl.4, ml-orl.15, ml-orl.3, ml-orl.16, ml-orl.6, ml-orl.5, ml-orl.17]
 ---
 
 # Threat model
@@ -99,8 +99,10 @@ The app cannot send messages now. The threats and the controls in this section a
 planned send function ([publish](/features/publish.md),
 [decision 0016](/decisions/0016-publish-opt-in.md)). Only the controls with the mark "as built"
 are in the code: the separate permission type `PublishScope` (ml-orl.2), the audit writer with
-the parameter filter key `payload` (ml-orl.4), and the `[publish]` startup checks with the stop
-(ml-orl.3). Nothing in the app sends. A release does not start with `publish.enabled = true`. This
+the parameter filter key `payload` (ml-orl.4), the `[publish]` startup checks with the stop
+(ml-orl.3), the send connection (ml-orl.5), and the permission, `session_ref` and send window in
+the session (ml-orl.6). No code of the app calls the send connection yet. A release does not
+start with `publish.enabled = true`. This
 is the threat pass that decision 0013 asks for. The owner approved this section on 2026-12-29.
 The approval is for this section only, not for the other sections of the threat model.
 
@@ -120,25 +122,25 @@ app. With **option B** the send connection has its own broker user with a narrow
 | T8 | A page keeps a draft, and an event can have 16 KiB. | One draft for each page, 60 s, at most 16 KiB. The limits of T8 also apply. |
 | T9 | The control "read-only events" is not true with sending. A cross-site failure can send a message. | The session cookie, the CSRF token in the socket connect and the exact `check_origin` list are now the main controls. Each one has a test for the send events. Query parameters never fill the form. |
 | T10 | Clickjacking could give a click on `Send`. | `frame-ancestors 'none'` does not change. The confirmation needs two clicks and a random draft ID. |
-| T11, T12 | A stolen session can send. | A logout or a deleted session stops sending at once. The send window (15 minutes after the login) helps only when the thief has the session cookie of the app and not the session at the provider. `session_ref` in the audit line shows which session sent. |
+| T11, T12 | A stolen session can send. | A logout or a deleted session stops sending at once. The send window (15 minutes after the login) helps only when the thief has the session cookie of the app and not the session at the provider. `session_ref` in the audit line shows which session sent. (As built: `session_ref` and the window in the session.) |
 | T13 | A false group claim gives a permission to send. | The start stops with sending on and `insecure_http_issuer = true`. The deployment requirement for `groups_claim` does not change. |
 | T16 | With option B, the pod has a credential that can send. | The credential is a secret file, and the connection must use TLS (T28). The broker ACL limits it to the allowed topics. |
 | T17 | A payload can have a secret, and the audit line needs data about it. | No payload in a log. A keyed hash over the `send_id` and the payload in place of a plain hash, so that two equal payloads have different values. The `payload` key is in the parameter filter. (As built: the hash in the audit writer and the filter key.) |
-| T19 | A fault in the authorization of the app can now send a message. | Option B: the broker ACL is the second control. Option A: **no control outside the app**. In the app: a separate permission type with its own seal check (as built), the `allowed_topics` list in a second process, and no send function in the read code. |
+| T19 | A fault in the authorization of the app can now send a message. | Option B: the broker ACL is the second control. Option A: **no control outside the app**. In the app: a separate permission type with its own seal check (as built), the `allowed_topics` list in a second process (as built), and no send function in the read code (as built). |
 | T20 | A user can confirm a topic or a payload that looks like a different one. | The confirmation shows the values of the server with the escape rule for topic names, also for the payload. Line feeds, tabs and spaces at the start or the end are visible. A topic with a control or invisible character is refused. The topic must be in the two lists. |
 
 ### New threats
 
 | # | Threat | Control |
 |---|---|---|
-| T21 | A2 sends to a topic outside the permission. | A `publish` filter of a role, no `deny` match and the `allowed_topics` list of the deployment must all permit it. No `#` in a filter. If one role is not valid, no user can send. (As built: the role part, in `PublishScope`.) |
-| T22 | A user denies a send, or a send has no record. | Each line has the `sub` and the `session_ref`. `publish_start` before the send and `publish_result` after it. No audit line, no send. The lines do not use the `Logger`. A user cannot make a false line, because the line is JSON with escapes. (As built: the writer. Nothing calls it, and `session_ref` is not made.) |
-| T23 | A message goes out two times or late (double click, reconnect, waiting request, error of the MQTT client, data in the socket, message that the broker keeps). | One draft for one send, removed before the checks. A new page has no draft. QoS 0. No send queue, a deadline of 2 s, no reconnect function of the MQTT library. After the call of the client, each result that is not `ok` is `unknown`, so the page does not tell the user to send again. Short socket timeouts, and with MQTT 5 an expiry of 5 s. A part of the risk of late delivery stays (see below). |
-| T24 | A user who lost the role continues to send. | The send window after the login, and a new login that reads the groups again. This works also with an active session at the provider, if the provider reads the current groups at each login. It is a control for old groups only. Option: `require_fresh_login`, with `max_age` in the request and a check of `auth_time` on the server. The operator can turn sending off and restart. |
+| T21 | A2 sends to a topic outside the permission. | A `publish` filter of a role, no `deny` match and the `allowed_topics` list of the deployment must all permit it. No `#` in a filter. If one role is not valid, no user can send. (As built: the role part, in `PublishScope`, kept in the session; and `allowed_topics` with a check of the topic name in the send process. The one function that does all checks is not built.) |
+| T22 | A user denies a send, or a send has no record. | Each line has the `sub` and the `session_ref`. `publish_start` before the send and `publish_result` after it. No audit line, no send. The lines do not use the `Logger`. A user cannot make a false line, because the line is JSON with escapes. (As built: the writer, and `session_ref` in the session and in `login_success`. Nothing calls the writer.) |
+| T23 | A message goes out two times or late (double click, reconnect, waiting request, error of the MQTT client, data in the socket, message that the broker keeps). | One draft for one send, removed before the checks. A new page has no draft. QoS 0. No send queue, a deadline of 2 s, no reconnect function of the MQTT library. After the call of the client, each result that is not `ok` is `unknown`, so the page does not tell the user to send again. Short socket timeouts, and with MQTT 5 an expiry of 5 s. A part of the risk of late delivery stays (see below). (As built: the part of the send connection. The draft is not built. A guard process also kills the client when the send process is killed.) |
+| T24 | A user who lost the role continues to send. | The send window after the login, and a new login that reads the groups again. This works also with an active session at the provider, if the provider reads the current groups at each login. It is a control for old groups only. Option: `require_fresh_login`, with `max_age` in the request and a check of `auth_time` on the server. The operator can turn sending off and restart. (As built: the window, `max_age` and the `auth_time` check. The check of the window at the send events is not built. The window can end up to 5 s later.) |
 | T25 | A2 floods a device or the broker with messages. | A limit for each user, a limit for the full app and a payload limit. If the limit process does not run, the app does not send. |
-| T26 | A message has a permanent effect in the broker (retained message, Will message). | Retain is always `false`, and the connection has no Will message. |
+| T26 | A message has a permanent effect in the broker (retained message, Will message). | Retain is always `false`, and the connection has no Will message. (As built: the send connection.) |
 | T27 | Sending is on by mistake, or the operator thinks that a limit exists that does not. | Default off. Separate settings for sending and for sending on an anonymous connection. Each wrong combination stops the start. An `INSECURE:` warning at each start with option A. During the implementation, a stop in the code keeps sending off in each release. |
-| T28 | A person on the network path between the app and the broker reads the password of the second broker user, or reads or changes a message. With the password, the person sends with no login, no limit and no audit line. | Option B: `broker.tls = false` stops the start. Option A has no password. Without TLS it starts, and the `INSECURE:` warning names the missing encryption. |
+| T28 | A person on the network path between the app and the broker reads the password of the second broker user, or reads or changes a message. With the password, the person sends with no login, no limit and no audit line. | Option B: `broker.tls = false` stops the start. Option A has no password. Without TLS it starts, and the `INSECURE:` warning names the missing encryption. (As built: the startup check, and one source of the TLS options for the two connections.) |
 
 ### Residual risks of publish
 
