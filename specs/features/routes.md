@@ -6,9 +6,9 @@ status: draft
 tags: [routes, liveview]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T07:42:00Z
+  at: 2026-12-29T12:54:01Z
 x-mqttlens-source: docs/DESIGN.md §4.4
-x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml-afc.11, ml-dek.3, ml-dek.4, ml-ljf, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.3, ml-40j.14, ml-40j.15, ml-40j.16, ml-y05.35.3.4, ml-40j.17, ml-bf6, ml-y05.35.2.3, ml-40j.19, ml-y05.35.2.5, ml-40j.20, ml-40j.22, ml-40j.21, ml-v7e.1, ml-v7e.2]
+x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml-afc.11, ml-dek.3, ml-dek.4, ml-ljf, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.3, ml-40j.14, ml-40j.15, ml-40j.16, ml-y05.35.3.4, ml-40j.17, ml-bf6, ml-y05.35.2.3, ml-40j.19, ml-y05.35.2.5, ml-40j.20, ml-40j.22, ml-40j.21, ml-v7e.1, ml-v7e.2, ml-orl.6, ml-orl.5, ml-orl.17]
 ---
 
 # Routes and LiveViews
@@ -16,7 +16,7 @@ x-mqttlens-beads: [ml-6rc.2, ml-afc.12, ml-dek, ml-dek.5, ml-dek.6, ml-afc.9, ml
 | Route | Auth | Notes |
 |---|---|---|
 | `/login` (login page) | none | GET only. Static page. See "Login page". |
-| `/auth/login`, `/auth/callback` | none | Rate-limited per client ([web security](/features/web-security.md), "Request limits"). |
+| `/auth/login`, `/auth/callback` | none | Rate-limited per client ([web security](/features/web-security.md), "Request limits"). `/auth/login` has the optional query parameter `send`: with the exact value `1`, sending on and `require_fresh_login = true`, the login request has `max_age` (as built, ml-orl.6; [OIDC login](/features/oidc-login.md)). Else it has no effect. |
 | `/auth/logout` | session | DELETE with CSRF token. Rate-limited per client. With no valid session: 303 to `/login`. |
 | `/auth/logged-out` (local logout page) | none | GET only. Static page. Rate-limited per client. See "Local logout page". |
 | `/` (LiveView `TopicsLive`) | session | Tree, topic detail (with the message count), live updates. See "TopicsLive". |

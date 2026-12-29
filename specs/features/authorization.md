@@ -6,12 +6,12 @@ status: approved
 tags: [authz, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T11:18:11Z
+  at: 2026-12-29T12:54:01Z
 verified:
   - by: human:BillyGrande
     at: 2026-11-28T00:00:00Z
 x-mqttlens-source: docs/DESIGN.md §5
-x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1, ml-1qx.2.1.2, ml-1qx.2.1.2.1, ml-1qx.2.1.3, ml-1qx.2.1.5, ml-1qx.2.1.6, ml-1qx.2.1.7, ml-6rc.1, ml-dek.2, ml-dek.3, ml-dek.4, ml-y05.35.2.2, ml-40j.11, ml-40j.14, ml-40j.17, ml-wwz, ml-40j.19, ml-gz8, ml-40j.20, ml-40j.22, ml-40j.21, ml-orl, ml-orl.1, ml-v7e.1, ml-v7e.2, ml-orl.2, ml-orl.4, ml-orl.15, ml-orl.3, ml-orl.16]
+x-mqttlens-beads: [ml-1qx.1, ml-1qx.2, ml-1qx.2.1, ml-1qx.2.1.1, ml-1qx.2.1.2, ml-1qx.2.1.2.1, ml-1qx.2.1.3, ml-1qx.2.1.5, ml-1qx.2.1.6, ml-1qx.2.1.7, ml-6rc.1, ml-dek.2, ml-dek.3, ml-dek.4, ml-y05.35.2.2, ml-40j.11, ml-40j.14, ml-40j.17, ml-wwz, ml-40j.19, ml-gz8, ml-40j.20, ml-40j.22, ml-40j.21, ml-orl, ml-orl.1, ml-v7e.1, ml-v7e.2, ml-orl.2, ml-orl.4, ml-orl.15, ml-orl.3, ml-orl.16, ml-orl.6, ml-orl.5, ml-orl.17]
 ---
 
 # Authorization
@@ -50,8 +50,8 @@ deny   = []
 ## Role format and publish (publish-ready)
 
 **Sending is planned. It is not in the app.** The role permission (ml-orl.2, PR #192) and the
-`[publish]` table with its startup checks (ml-orl.3, PR #195) are built, but nothing in the app
-sends. A release does not start with `publish.enabled = true`. A role config file needs no
+`[publish]` table with its startup checks (ml-orl.3, PR #195) are built, and the permission is in
+the session (ml-orl.6, PR #197), but no code of the app sends. A release does not start with `publish.enabled = true`. A role config file needs no
 breaking change. The rules for sending are in
 [publish](/features/publish.md) and [decision 0016](/decisions/0016-publish-opt-in.md).
 

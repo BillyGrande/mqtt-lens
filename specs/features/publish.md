@@ -1,28 +1,35 @@
 ---
 type: feature
 title: Send payloads (publish)
-description: PLANNED, sending is not in the app; the role permission, the audit writer and the [publish] table with its startup checks are built. Rules for sending a payload to an MQTT topic - opt-in, role permission, second connection, confirmation, limits, audit and loss of access.
+description: PLANNED, sending is not in the app; the role permission, the session values, the send connection, the audit writer and the [publish] table with its startup checks are built. Rules for sending a payload to an MQTT topic - opt-in, role permission, second connection, confirmation, limits, audit and loss of access.
 status: approved
 tags: [mqtt, publish, authz, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T11:18:11Z
+  at: 2026-12-29T12:54:01Z
 verified:
   - by: human:BillyGrande
     at: 2026-12-29T08:03:17Z
-x-mqttlens-beads: [ml-orl, ml-orl.1, ml-orl.14, ml-orl.2, ml-orl.4, ml-orl.15, ml-orl.3, ml-orl.16]
+x-mqttlens-beads: [ml-orl, ml-orl.1, ml-orl.14, ml-orl.2, ml-orl.4, ml-orl.15, ml-orl.3, ml-orl.16, ml-orl.6, ml-orl.5, ml-orl.17]
 ---
 
 # Send payloads (publish)
 
 **Status: planned. The app cannot send a message now.** A release does not start with
-`publish.enabled = true` (P2.7). Three parts are built, and nothing in the app sends with them:
-the role permission (section 1, ml-orl.2, PR #192), the audit writer (section 6, ml-orl.4,
-PR #193) and the `[publish]` table with its startup checks and the stop (section 2, ml-orl.3,
-PR #195). The notes "as built" in these sections describe them. On 2026-12-29 the owner
-approved this spec, [decision 0016](/decisions/0016-publish-opt-in.md), the "Publish" section of
-the [threat model](/architecture/threat-model.md) and the start of the build tasks. The text
-below uses the present tense for the planned behaviour.
+`publish.enabled = true` (P2.7). Some parts are built, and **no code of the app calls the send
+connection yet**:
+
+- the role permission (section 1, ml-orl.2, PR #192),
+- the `[publish]` table with its startup checks and the stop (section 2, ml-orl.3, PR #195),
+- the send connection (section 3, ml-orl.5, PR #198),
+- the audit writer (section 6, ml-orl.4, PR #193),
+- the permission to send, `session_ref` and the send window of a session (sections 1, 6 and 7,
+  ml-orl.6, PR #197).
+
+The notes "as built" in these sections describe them. On 2026-12-29 the owner approved this
+spec, [decision 0016](/decisions/0016-publish-opt-in.md), the "Publish" section of the
+[threat model](/architecture/threat-model.md) and the start of the build tasks. The text below
+uses the present tense for the planned behaviour.
 
 ## Summary
 
@@ -86,8 +93,14 @@ ml-orl.2, PR #192. Details of the modules are in
 - `MqttLens.Authz.PublishScope.compile(roles, user_groups)` always returns a `%PublishScope{}`.
   `PublishScope.permits?(publish_scope, topic)` returns a boolean and does not raise (P1.3,
   P1.5, P1.6).
-- No code of the app calls `compile/2` or `permits?/2`. Thus P1.7 is not built: the session has
-  no permission to send.
+- P1.7 (as built, ml-orl.6, PR #197): with `enabled = true`, `AuthController` calls
+  `PublishScope.compile/2` at login with the groups that give the roles (with
+  `groups_source = "userinfo"` the groups of the userinfo response), and `Auth.Sessions` keeps
+  the result in the session. With sending off the lists are not compiled, and the session has a
+  `PublishScope` that permits nothing. The same is true for a session that gets a value of a
+  different type. No code of the app calls `permits?/2` yet (ml-orl.7).
+- No function tells if a `PublishScope` permits any topic. The form of P4.14 needs this
+  (ml-orl.8).
 - The configuration checks the `publish` lists with the rules of P2.1 and P2.2: "Opt-in and
   startup checks (as built)" (ml-orl.3).
 
@@ -239,6 +252,78 @@ the code. Sending is not: there is no send connection and no send event.
     time limit from the app.
   - The connection of the browser is slow. The confirmation can come to the server up to 60 s
     after the draft was made (P4.9). The 2 s start only then.
+
+## Send connection (as built)
+
+ml-orl.5, PR #198. **No code of the app calls the send connection yet** (ml-orl.7), and a
+release does not start with `enabled = true` (P2.7). Thus no release starts this process.
+
+Modules: `MqttLens.Publisher` (`lib/mqtt_lens/publisher.ex`), the behaviour
+`MqttLens.Publisher.Client` and its `emqtt` adapter `MqttLens.Publisher.Client.Emqtt`
+(`lib/mqtt_lens/publisher/client.ex`), and `MqttLens.Broker.Connection`
+(`lib/mqtt_lens/broker/connection.ex`), the one source of the TLS options and of the fixed
+reason atoms for the two connections.
+
+Interface:
+
+- `Publisher.publish(topic, payload, deadline, opts \\ [])` returns `:sent`, `:unknown` or
+  `{:refused, reason}` with `:not_connected`, `:expired`, `:topic_not_allowed` or
+  `:check_failed`. It does not raise or exit. The option `timeout` (default 6 s) is the time
+  that the caller waits.
+- `Publisher.new_deadline()` is a monotonic time 2 s from now.
+- `Publisher.status()` returns `:connected` or `:not_connected`. It reads an ETS table and never
+  waits for the process.
+- The behaviour has only `connect/1` and `publish/4`. It has no subscribe and no disconnect: the
+  app never sends a stop call to a client, it kills the client.
+
+Start and supervision (P3.1, P3.2):
+
+- The application starts the process after the ingest supervisor and before the endpoints, only
+  when the app env `:publish` has `enabled: true`. The app env `:start_publisher` with the value
+  `false` switches it off. Only `config/test.exs` sets it, and no value of it can switch the
+  process on.
+- It has its own `one_for_one` supervisor (id `MqttLens.PublisherSupervisor`) with the restart
+  type `:temporary`, with the default restart limit of `Supervisor`. After many failures of the
+  process this supervisor stops, and the app continues. Sends are then refused with
+  `not_connected` until a restart of the app.
+
+Connection (P3.3 to P3.7, P3.11):
+
+- `host`, `port`, `protocol_version` and the TLS options come from `[broker]`
+  (`Broker.Connection.tls_opts/1`), the client ID and the credentials from `[publish]`. The
+  session is clean, there is no Will message, the process never subscribes and it drops each
+  message that it receives. The connect timeout is 10 s.
+- The TCP options are those of P3.11.
+- The connect properties have `Maximum-Packet-Size` 65 536 bytes. Thus the broker cannot send a
+  large packet to this connection.
+- The backoff is `MqttLens.Broker.backoff/1`. The retry count goes back to 0 after the
+  connection stayed up for 60 s. A connection that is not up is refused at once
+  (`not_connected`), also during a connect.
+- A guard process kills the client when the send process ends, also when the send process is
+  killed. Thus a client that hangs cannot send later for a process that is gone.
+
+Send (P3.9, P3.10, P3.12, P4.4, P4.5, P4.12):
+
+- The process checks in this sequence: a client exists (`not_connected`); the topic and the
+  payload are binaries and the deadline is an integer (`check_failed`); the topic is a valid
+  topic name and `allowed_topics` of its own copy permits it (`topic_not_allowed`); the deadline
+  is not over (`expired`).
+- The call of the client runs in a helper process with a limit of 3 s. The adapter sets QoS 0
+  and retain `false`. With MQTT 5 the message has the expiry of 5 s.
+- Each result that is not `ok` (an error, an exit or no answer) is `unknown`. It also ends the
+  client, and a new connection starts after the backoff. Thus the next send does not go to a
+  client that stops. Nothing is sent again.
+- A missing process is `not_connected`. After the caller gave the request to the process, each
+  exit and the time limit of the caller are `unknown`.
+
+Log events `publish_connected` and `publish_disconnected`:
+[observability](/architecture/observability.md), "Audit of sending". No log line, crash report
+or status of the process has a topic, a payload, a user or a password.
+
+Not built: the send state in the send form (P3.8). `/readyz` does not change. Tests:
+`test/mqtt_lens/publisher*_test.exs`. `MqttLens.Publisher`, the two client modules and
+`MqttLens.Broker.Connection` are not in the gate of `scripts/ci/coverage.sh`. At PR #198,
+`Publisher`, `Publisher.Client.Emqtt` and `Broker.Connection` were below 100%.
 
 # 4. The send events
 
@@ -413,7 +498,13 @@ all.
 
 ml-orl.4, PR #193, module `MqttLens.Audit` (`lib/mqtt_lens/audit.ex`). **Nothing calls the
 writer, and the application does not start it** (ml-orl.7 does both). Thus the app writes no
-audit line now. P6.11, P6.12 and the audit of checks 1 to 11 are not built.
+audit line now. P6.11 and the audit of checks 1 to 11 are not built.
+
+P6.12 (as built, ml-orl.6, PR #197): `session_ref` is 16 lower-case hexadecimal digits from
+`:crypto.strong_rand_bytes(8)`. `Auth.Sessions` makes it for each new session, also with sending
+off, and ignores a value from its caller. The line of `login_success` keeps its text and ends
+with ` session_ref=<ref>`. The page has it in the assign `session_ref`. No audit line has it
+yet, because nothing calls the writer.
 
 Interface:
 
@@ -501,6 +592,38 @@ again. P7.8 is the optional control for this.
   user can remove it from the URL. For the same reason `prompt=login` is not sufficient. The
   provider must set `auth_time` to the time of the real login. The setting does not stop a script
   that sends while the window is open.
+
+## Send window (as built)
+
+ml-orl.6, PR #197. The session has the send window. The send events and the send form are not
+built.
+
+- `MqttLens.Auth.Oidc.send_window_ms(claims, publish, now_ms)` gives the length of the window of
+  a new session in milliseconds. `0` is a closed window. Only `enabled: true` with
+  `send_window_minutes` from 1 to 60 gives a window. Only `require_fresh_login: false` turns the
+  check of `auth_time` off.
+- P7.1: `AuthController` calculates the length immediately before it makes the session.
+  `Auth.Sessions` sets the end of the window from its own monotonic clock at create. No event
+  and no activity changes it.
+- Known limit: the window can end up to 5 s later than `auth_time` plus the window (and than
+  the login plus the window), because the call that makes the session can take that long.
+- P7.3, **only the session part**: `Auth.Sessions.send_access(token)` reads the values again
+  and returns `{:ok, %{sub, roles, session_ref, publish_scope, send_window}}`, where
+  `send_window` is `{:open, left_ms}` or `:closed`. The call is not an activity. A LiveView has
+  the 0-arity function `send_access` in its assigns. The checks at `prepare_publish` and
+  `confirm_publish` are not built (ml-orl.7, ml-orl.8).
+- P7.4: the app keeps no access token and no refresh token. This did not change.
+- P7.5: for a session that is deleted, expired or unknown, `send_access/1` returns an error.
+  Check 4, which uses it, is not built (ml-orl.7).
+- P7.8, with sending on and `require_fresh_login = true`:
+  - `GET /auth/login?send=1`, with the exact value `1`, adds `max_age` (the send window in
+    seconds) to the login request. Each other login request does not change. With sending off
+    or with `require_fresh_login = false` there is no `max_age`.
+  - At each login the window ends at the earlier of the login plus the window and `auth_time`
+    of the ID token plus the window. A missing or non-integer `auth_time`, or one that is more
+    than 60 s in the future, gives a closed window.
+- Not built: P7.2 (the text on the page and its link). Thus no page has the link to
+  `/auth/login?send=1`.
 
 # 8. Feedback to the user
 

@@ -6,9 +6,9 @@ status: draft
 tags: [architecture, otp]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T07:42:00Z
+  at: 2026-12-29T12:54:01Z
 x-mqttlens-source: docs/DESIGN.md §3
-x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1, ml-mna.6, ml-mna.1.12, ml-dek, ml-dek.5, ml-afc.11, ml-dek.6, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-y05.35.3.3, ml-e68, ml-40j.16, ml-40j.18, ml-226, ml-afc.5.7, ml-40j.19, ml-rre, ml-40j.20, ml-v7e.1, ml-v7e.2]
+x-mqttlens-beads: [ml-mna.1, ml-mna.3, ml-afc.5, ml-afc.5.1, ml-mna.6, ml-mna.1.12, ml-dek, ml-dek.5, ml-afc.11, ml-dek.6, ml-y05.35.2.2, ml-40j.11, ml-y05.35.3.2, ml-y05.35.3.3, ml-e68, ml-40j.16, ml-40j.18, ml-226, ml-afc.5.7, ml-40j.19, ml-rre, ml-40j.20, ml-v7e.1, ml-v7e.2, ml-orl.6, ml-orl.5, ml-orl.17]
 ---
 
 # Supervision tree
@@ -30,6 +30,8 @@ The request path above the supervisor is in [architecture overview](/architectur
         │    ├─ MqttLens.Dispatcher   batches new messages every 250 ms → PubSub
         │    └─ MqttLens.Broker       emqtt client, subscribe-only, reconnect with backoff
         │                          (not started when :start_broker is false)
+        ├─ MqttLens.PublisherSupervisor  (one_for_one, temporary, only with publish.enabled = true)
+        │    └─ MqttLens.Publisher   send connection; no code of the app calls it yet
         ├─ MqttLensWeb.Endpoint       :4000
         └─ MqttLensWeb.OpsEndpoint    :9090
                  │
@@ -321,6 +323,27 @@ These parts add no child to the application supervisor:
   on `MqttLens.PubSub`. Only a change sends a message. A failed broadcast does not stop the
   `Broker`.
 
+## Send connection (as built, ml-orl.5, PR #198)
+
+No code of the app calls the send connection yet, and a release does not start with
+`publish.enabled = true`, so no release has these processes
+([publish](/features/publish.md), "Send connection (as built)").
+
+- `MqttLens.PublisherSupervisor` is a plain `Supervisor` child spec in `MqttLens.Application`,
+  with no module of its own and with the restart type `:temporary`. Its one child is
+  `MqttLens.Publisher`, restarted by the default limit of `Supervisor`. Failures of the
+  connection to the broker do not end the process: it reconnects itself.
+- When the process ends too often, its supervisor stops, and `MqttLens.Supervisor` does not
+  start it again. The app continues. Sends are refused with `not_connected` until a restart of
+  the app.
+- The `Publisher` owns a `:protected` ETS table with `:connected` or `:not_connected`.
+  `Publisher.status/0` reads it and never waits.
+- Each send runs the client call in a short helper process. A guard process for each client
+  kills the client when the `Publisher` ends.
+- The `Publisher` implements `format_status/1`: the state shows only the connection and the
+  attempt, the message is `:redacted`, the reason goes through `MqttLens.CrashReason` and the
+  log is `[]`.
+
 ## Start order
 
 The application supervisor (one_for_one, name `MqttLens.Supervisor`) starts its children in
@@ -328,7 +351,8 @@ this order (owner decision 2026-12-11, ml-afc.5; as built in ml-mna.6, PR #102):
 `MqttLensWeb.Telemetry`, `Phoenix.PubSub`, `Auth.Sessions`, `Auth.Flows`, the
 `MqttLensWeb.LiveLimits.Registry` (ml-dek.6), `MqttLensWeb.TopicTreeCache` (ml-y05.35.2.2,
 before the endpoints), the `Auth.Oidc` children, `MqttLens.RateLimit`
-(ml-afc.11), the ingest supervisor `MqttLens.IngestSupervisor`, then the endpoints
+(ml-afc.11), the ingest supervisor `MqttLens.IngestSupervisor`, the supervisor of the send
+connection (only with `publish.enabled = true`; ml-orl.5), then the endpoints
 (`MqttLensWeb.Endpoint`, `MqttLensWeb.OpsEndpoint`). `Auth.Oidc` is a child only when the
 `:oidc` app env is set (production; tests start it with `start_supervised`). This is the
 dependency order:

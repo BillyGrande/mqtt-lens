@@ -5,10 +5,10 @@ description: Broker-neutral MQTT connection, the subscribe-only broker user, and
 status: draft
 tags: [mqtt, broker]
 generated:
-  by: claude-opus-5-6
-  at: 2026-12-28T18:40:45Z
+  by: claude-sonnet-5-6
+  at: 2026-12-29T12:54:01Z
 x-mqttlens-source: docs/DESIGN.md §7.1-7.2
-x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-mna.10, ml-mna.6, ml-mna.5.2, ml-y05.33, ml-40j.8, ml-40j.10, ml-40j.13, ml-y05.35.3.3, ml-40j.16, ml-y05.35.3.4, ml-40j.17, ml-40j.19, ml-orl, ml-orl.1]
+x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-mna.10, ml-mna.6, ml-mna.5.2, ml-y05.33, ml-40j.8, ml-40j.10, ml-40j.13, ml-y05.35.3.3, ml-40j.16, ml-y05.35.3.4, ml-40j.17, ml-40j.19, ml-orl, ml-orl.1, ml-orl.6, ml-orl.5, ml-orl.17]
 ---
 
 # Broker requirements
@@ -99,8 +99,9 @@ Examples (not requirements):
   `write` or `readwrite` entry.
 
 The planned send function does not change this rule. The read connection stays subscribe-only,
-and its client gets no send function. Sending is not in the code. It will use a second connection
-([publish](/features/publish.md), section 3):
+and its client gets no send function. Sending uses a second connection
+([publish](/features/publish.md), section 3). This connection is built (ml-orl.5), but no code of
+the app calls it yet, and a release does not start with `publish.enabled = true`:
 
 - Recommended (option B): a second broker user with a narrow publish ACL. It needs `tls = true`.
 - Option A: a second anonymous connection, only for a broker with `anonymous = true` and only
@@ -115,7 +116,7 @@ out of range stops startup (fail closed).
 |---|---|---|---|
 | `host` | string | (required) | A host name or an IPv4 address (same pattern as `public_host`). |
 | `port` | integer | `1883`, or `8883` if `tls = true` | 1 to 65535. |
-| `tls` | boolean | `false` | `true`: TLS 1.2 or 1.3, `verify: :verify_peer`, SNI and hostname check against `host`. Ciphers are explicit (as built, ml-mna.5.2, PR #94): the OTP default suites for TLS 1.3 and TLS 1.2 (`:ssl.cipher_suites(:default, version)`). No RC4, DES or 3DES suite is offered. |
+| `tls` | boolean | `false` | `true`: TLS 1.2 or 1.3, `verify: :verify_peer`, SNI and hostname check against `host`. Ciphers are explicit (as built, ml-mna.5.2, PR #94): the OTP default suites for TLS 1.3 and TLS 1.2 (`:ssl.cipher_suites(:default, version)`). No RC4, DES or 3DES suite is offered. These TLS options are in `MqttLens.Broker.Connection`, one source for the read connection and the send connection (as built, ml-orl.5). |
 | `ca_file` | string | (none) | Only with `tls = true`. A PEM file with the CA certificates. If it is not set, the app uses the system CA store (`:public_key.cacerts_get/0`). `ca_file` with `tls = false` stops startup. |
 | `anonymous` | boolean | `false` | `true`: the app connects with no username and no password. With `true`, `username` must not be set, and an entry with the name `mqtt_password` (a file, a directory or a symlink, also a broken symlink) must not exist in the secrets directory; either one stops startup (see "The `mqtt_password` entry"). A value that is not a boolean stops startup. See "Anonymous broker access (opt-in)". |
 | `username` | string | (required if `anonymous = false`) | 1 to 256 bytes, valid UTF-8, no control characters. Must not be set if `anonymous = true`. |

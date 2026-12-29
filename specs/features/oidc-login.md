@@ -6,9 +6,9 @@ status: draft
 tags: [auth, oidc, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-26T12:00:00Z
+  at: 2026-12-29T12:54:01Z
 x-mqttlens-source: docs/DESIGN.md §4.1-4.2
-x-mqttlens-beads: [ml-6rc.1, ml-afc.2, ml-afc.12, ml-afc.1, ml-afc.4, ml-afc.7, ml-afc.8, ml-afc.9, ml-afc.10, ml-y05.35.1.3, ml-y05.35.1.6, ml-40j.17, ml-40j.18, ml-s9y, ml-40j.19]
+x-mqttlens-beads: [ml-6rc.1, ml-afc.2, ml-afc.12, ml-afc.1, ml-afc.4, ml-afc.7, ml-afc.8, ml-afc.9, ml-afc.10, ml-y05.35.1.3, ml-y05.35.1.6, ml-40j.17, ml-40j.18, ml-s9y, ml-40j.19, ml-orl.6, ml-orl.5, ml-orl.17]
 ---
 
 # OIDC login
@@ -300,6 +300,8 @@ page"). `/` without a session redirects to `/login`.
    - Set cookie `__Host-mlens-flow` = flow ID (HttpOnly, Secure, SameSite=Lax, Max-Age=300).
    - Redirect to the `authorization_endpoint` from discovery with `response_type=code`,
      `scope` = the configured `scopes`, and `code_challenge_method=S256`.
+   - With `publish.enabled = true`, `require_fresh_login = true` and the query `send=1`, the
+     request also has `max_age` ("As built (ml-orl.6, PR #197: sending)").
 2. `GET /auth/callback?code&state`
    - Get the flow by cookie, then delete it (one use only).
    - Compare `state` with `Plug.Crypto.secure_compare/2`. If it does not match, return 400 and log `login_failed`.
@@ -422,6 +424,21 @@ access token does not leave this module.
 - `GET /auth/logged-out` uses the router pipeline `:static_page`: the standard security
   headers, and no session, flash or CSRF token. It reads and writes no cookie.
 - The `TopicsLive` page has the logout form. It is a normal HTTP form, not a LiveView event.
+
+## As built (ml-orl.6, PR #197: sending)
+
+Sending is planned ([publish](/features/publish.md)), and a release does not start with
+`publish.enabled = true`. With sending off, the login works as before; the only change is
+`session_ref` at the end of the `login_success` line.
+
+- `GET /auth/login?send=1` (the exact value `1`), with sending on and
+  `require_fresh_login = true`, adds `max_age` = `send_window_minutes` in seconds to the
+  authorization request (`Oidc.authorization_url/4`). Each other request has no `max_age`.
+- With sending on, the callback puts the permission to send and the send window into the new
+  session. With `require_fresh_login = true` it reads `auth_time` from the checked ID token at
+  each login ([publish](/features/publish.md), P7.8 and "Send window (as built)"). A missing or
+  bad `auth_time` closes the send window; it does not stop the login.
+- Known limit: the window can end up to 5 s later than `auth_time` plus the window.
 
 # Reference setup: Keycloak
 
