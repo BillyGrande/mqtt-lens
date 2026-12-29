@@ -109,6 +109,8 @@ defmodule MqttLens.Audit do
   defp log_failure(send_id, line) do
     hex = Base.encode16(send_id, case: :lower)
 
+    # The project form for an event key: the console format does not print it.
+    # credo:disable-for-next-line Credo.Check.Warning.MissedMetadataKeyInLoggerConfig
     Logger.error("publish_audit_failed send_id=#{hex} line=#{line}",
       event: :publish_audit_failed
     )
