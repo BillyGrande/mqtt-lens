@@ -2,21 +2,24 @@
 type: feature
 title: Send payloads (publish)
 description: PLANNED, not in the code. Rules for sending a payload to an MQTT topic - opt-in, role permission, second connection, confirmation, limits, audit and loss of access.
-status: draft
+status: approved
 tags: [mqtt, publish, authz, security]
 generated:
-  by: claude-opus-5-6
-  at: 2026-12-28T18:40:45Z
-x-mqttlens-beads: [ml-orl, ml-orl.1]
+  by: claude-sonnet-5-6
+  at: 2026-12-29T08:03:17Z
+verified:
+  - by: human:BillyGrande
+    at: 2026-12-29T08:03:17Z
+x-mqttlens-beads: [ml-orl, ml-orl.1, ml-orl.14]
 ---
 
 # Send payloads (publish)
 
 **Status: planned. This feature is not in the code.** The app cannot send a message now. A
-`publish` key in a role and a `[publish]` table each stop the start. No code comes before the
-owner approves this spec, [decision 0016](/decisions/0016-publish-opt-in.md) and the "Publish"
-section of the [threat model](/architecture/threat-model.md). The text below uses the present
-tense for the planned behaviour.
+`publish` key in a role and a `[publish]` table each stop the start. On 2026-12-29 the owner
+approved this spec, [decision 0016](/decisions/0016-publish-opt-in.md), the "Publish" section of
+the [threat model](/architecture/threat-model.md) and the start of the build tasks. The text
+below uses the present tense for the planned behaviour.
 
 ## Summary
 
@@ -426,25 +429,23 @@ One integration test stops the network between the app and the broker, sends a m
 the network again after 15 s (the timeout of P3.11 is 5 s). The broker gets no message. The page does
 not show `Not sent.` for it.
 
-# Open questions for the owner
+# Owner decisions (2026-12-29)
 
-This is the only list of open questions about publish. Each one has a recommendation, and the
-text above uses it.
+This is the only list of the owner decisions about the questions of the draft. Each answer is
+equal to the recommendation of the draft, and the text above uses it.
 
-1. **Send window.** Is 15 minutes after the login correct, and must the user do a real new login
-   to send? The default is a login that can have no question for the user, when the session at the
-   provider is active. The window then limits only old groups. Recommendation: 15 minutes, and
-   `require_fresh_login = false` for test topics. Set it to `true` before a real device acts on
+1. **Send window.** The window is 15 minutes after the login. `require_fresh_login = false` for
+   test topics: the login can have no question for the user, when the session at the provider is
+   active. The window then limits only old groups. Set it to `true` before a real device acts on
    a message (P7.8).
-2. **Retained messages.** Must a user be able to send one? Recommendation: no. If it becomes
-   necessary, it gets its own role key and its own setting, default off.
-3. **Payload in the audit log.** Is `payload_mac` sufficient, or must the log have the payload?
-   Recommendation: `payload_mac` only (T17).
-4. **Storage of the audit log.** Who keeps it, and for how long? Recommendation: the deployment
-   keeps it for 90 days or more, apart from the pod, and this works before sending is on.
-5. **Limit of option A.** Can `publish.anonymous = true` be used for a topic on which a real
-   device acts? Recommendation: no. Use option A only for test topics on which no device acts,
-   and option B for all others. The app cannot check this.
+2. **Retained messages.** A user cannot send one. If it becomes necessary, it gets its own role
+   key and its own setting, default off.
+3. **Payload in the audit log.** The log has `payload_mac` only, not the payload (T17).
+4. **Storage of the audit log.** The deployment keeps it for 90 days or more, apart from the
+   pod, and this works before sending is on.
+5. **Limit of option A.** `publish.anonymous = true` is not for a topic on which a real device
+   acts. Use option A only for test topics on which no device acts, and option B for all others.
+   The app cannot check this.
 
 # Citations
 

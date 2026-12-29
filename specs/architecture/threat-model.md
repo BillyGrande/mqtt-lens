@@ -5,8 +5,8 @@ description: Assets, attackers, threats T1-T20, planned publish threats T21-T28,
 status: draft
 tags: [security, threat-model]
 generated:
-  by: claude-opus-5-6
-  at: 2026-12-28T18:40:45Z
+  by: claude-sonnet-5-6
+  at: 2026-12-29T08:03:17Z
 x-mqttlens-source: docs/DESIGN.md §2
 x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.8, ml-afc.2, ml-afc.5.1, ml-muf, ml-40j.8, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-40j.11, ml-e68, ml-40j.16, ml-y05.35.1.3, ml-40j.17, ml-bf6, ml-afc.5.7, ml-y05.35.4.9, ml-40j.19, ml-y05.35.2.5, ml-y05.35.2.4, ml-rre, ml-40j.20, ml-orl, ml-orl.1]
 ---
@@ -98,7 +98,8 @@ x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.3, ml-mna.7.5, ml-mna.
 The app cannot send messages now. The threats and the controls in this section are for the
 planned send function ([publish](/features/publish.md),
 [decision 0016](/decisions/0016-publish-opt-in.md)). No control in this section is built. This
-is the threat pass that decision 0013 asks for. The owner approves it before any publish code.
+is the threat pass that decision 0013 asks for. The owner approved this section on 2026-12-29.
+The approval is for this section only, not for the other sections of the threat model.
 
 New asset: the devices and systems that act on a message from the broker. A wrong message can
 change a physical state. This is more serious than the read of a message.
