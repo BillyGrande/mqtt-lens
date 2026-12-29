@@ -5,8 +5,8 @@ description: The app needs only standard MQTT and standard OIDC. EMQX and Keyclo
 status: draft
 tags: [mqtt, oidc, authz, publish]
 generated:
-  by: claude-opus-5-6
-  at: 2026-12-28T18:40:00Z
+  by: claude-sonnet-5-6
+  at: 2026-12-29T08:03:23Z
 x-mqttlens-beads: [ml-6rc, ml-6rc.1, ml-mna.7, ml-orl, ml-orl.1]
 ---
 
@@ -78,8 +78,8 @@ break of the role config files.
    redirect"), the `features/index.md` description of OIDC login, and the layout list in
    [OKF specs](/process/okf-specs.md) (no 0013). Follow-up task ml-6rc.2 changes them.
 2. **Config for the second broker user.** Answered in [publish](/features/publish.md),
-   section 2 (draft).
-3. **Deny and publish.** Answered in [publish](/features/publish.md), P1.3 (draft): a `deny`
+   section 2.
+3. **Deny and publish.** Answered in [publish](/features/publish.md), P1.3: a `deny`
    filter also blocks publish, and there is no `deny_publish` key.
 
 # Citations

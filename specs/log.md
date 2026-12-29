@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+- Owner approval of the sending specs (ml-orl.14; owner decision 2026-12-29). [Decision 0016](/decisions/0016-publish-opt-in.md) and [publish](/features/publish.md): `status: approved` with a `verified` entry. [Threat model](/architecture/threat-model.md): the owner approved the section "Publish" only; the `status` of the document stays `draft`. The five questions of publish are now "Owner decisions (2026-12-29)", each equal to its recommendation. The owner also approved the start of the build tasks. The code has no send function, and no rule P1.1 to P8.5 changed. [Decision 0013](/decisions/0013-broker-and-provider-agnostic.md): two links to publish no longer call it a draft; its `status` did not change.
 - As-built update after PR #189 (ml-v7e.2; code and spec agreement). Code did not change. Option that highlights the topics that get messages in the tree (ml-v7e.1): [routes](/features/routes.md) (button, off by default, not remembered), [authorization](/features/authorization.md) (twelve events, visible topics only), [resource safety](/architecture/resource-safety.md) (at most 500 rows), [supervision tree](/architecture/supervision-tree.md) (event at the tree tick) and [tests](/architecture/testing.md). The rules for sending did not change. `status` did not change.
 
 ## 2026-12-28

@@ -2,12 +2,15 @@
 type: decision
 title: Sending payloads as an explicit opt-in (option A)
 description: PLANNED, not in the code. Users with a publish role can send payloads. The app can also use an anonymous broker (option A). The default is no sending. A second broker user with a narrow ACL (option B) stays the recommended control.
-status: draft
+status: approved
 tags: [mqtt, publish, authz, security]
 generated:
-  by: claude-opus-5-6
-  at: 2026-12-28T18:40:45Z
-x-mqttlens-beads: [ml-orl, ml-orl.1]
+  by: claude-sonnet-5-6
+  at: 2026-12-29T08:03:17Z
+verified:
+  - by: human:BillyGrande
+    at: 2026-12-29T08:03:17Z
+x-mqttlens-beads: [ml-orl, ml-orl.1, ml-orl.14]
 ---
 
 # Context
@@ -54,7 +57,8 @@ publish ACL.
    filter also blocks sending, as decision 0013 planned. There is no `deny_publish` key.
 7. The first version sends only with QoS 0 and never sends a retained message.
 8. No code comes before the owner approves this decision, [publish](/features/publish.md) and
-   the "Publish" section of the [threat model](/architecture/threat-model.md).
+   the "Publish" section of the [threat model](/architecture/threat-model.md). The owner approved
+   the three on 2026-12-29.
 9. During the implementation, a stop in the code keeps sending off in each release. It goes away
    only after the security review of the code and the M8 security review (ml-627) pass. After
    that, sending stays off in each public deployment until the checks of the threat model, "Checks
@@ -88,8 +92,8 @@ publish ACL.
 
 # Concerns and open questions
 
-The open questions for the owner are in one list: [publish](/features/publish.md), "Open
-questions for the owner".
+The owner answered the questions about publish on 2026-12-29. The answers are in one list:
+[publish](/features/publish.md), "Owner decisions (2026-12-29)".
 
 # Citations
 
