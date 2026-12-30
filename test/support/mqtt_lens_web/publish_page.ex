@@ -26,7 +26,10 @@ defmodule MqttLensWeb.PublishPage do
         - a button with `phx-click="confirm_publish"` and `phx-value-draft`, and a button with
           `phx-click="cancel_publish"`.
     * `#publish-busy`: a text, only while a confirm that had a draft is in work.
-    * `#publish-result`: the text of section 8 of the last result. No text: no result.
+    * `#publish-result`: the text of section 8 of the last result. No text: no result. When
+      `LiveEvents` rejects a `prepare_publish` with `too_long` and the page has the form, it is
+      `too_long_text/0`, but not while a send is in work. The old draft goes away. No other
+      rejected event gives a text.
 
   ## The assigns that the tests use
 
@@ -61,6 +64,9 @@ defmodule MqttLensWeb.PublishPage do
   @doc "The text of `unknown`."
   def unknown_text,
     do: "The result is not known. The message was possibly sent. Check before you send it again."
+
+  @doc "The text after LiveEvents rejects a `prepare_publish` with `too_long`."
+  def too_long_text, do: "Not sent. The topic or the payload is too long."
 
   # --- setup --------------------------------------------------------------------------------
 

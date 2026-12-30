@@ -10,6 +10,9 @@ defmodule MqttLensWeb.TopicsLivePublishFormTest do
     * The static page has no form. With a form there, a browser with no JavaScript would send the
       payload in the URL of a GET request.
     * A user with no permission sees no result of a send event that the client makes by hand.
+    * With sending off, a send event is an unknown event: the same `authz_denied` line, no call of
+      `MqttLens.Publish` and no line about sending. `LiveEvents.check/2` and `check/3` stay pure
+      and know the events. Thus the page decides, from the app env at each event.
     * When the window closes, the form and the draft go away. The page does not only show a text.
 
   Not async: the tests use registered processes and change the application env.
@@ -17,6 +20,7 @@ defmodule MqttLensWeb.TopicsLivePublishFormTest do
   use MqttLensWeb.ConnCase, async: false
 
   import MqttLens.PublisherSetup, only: [publish_calls: 0, topic: 0, wait_until: 2]
+  import ExUnit.CaptureLog
   import MqttLensWeb.PublishPage
   import Phoenix.LiveViewTest
 
@@ -49,14 +53,38 @@ defmodule MqttLensWeb.TopicsLivePublishFormTest do
     token
   end
 
+  # Six events. The last two have a value that is too long and a key too many.
   defp forge(view) do
     prepare(view)
     confirm(view, String.duplicate("0", 32))
     render_hook(view, "confirm_publish", %{"draft" => ""})
     cancel(view)
+    prepare(view, topic(), String.duplicate("a", 16_385))
+    render_hook(view, "cancel_publish", %{"qos" => "1"})
     # Time for the results.
     Process.sleep(200)
     render(view)
+  end
+
+  # The same events, and what they write to the log. A release has the level info.
+  defp forge_with_log(view) do
+    level = Logger.level()
+    on_exit(fn -> Logger.configure(level: level) end)
+    Logger.configure(level: :info)
+    {html, log} = with_log(fn -> forge(view) end)
+    unknown = capture_log(fn -> render_hook(view, "no_such_event", %{"topic" => "a"}) end)
+    Logger.configure(level: level)
+    {html, log, denied(unknown)}
+  end
+
+  defp denied(log), do: ~r/authz_denied.*/ |> Regex.scan(log) |> List.flatten()
+
+  # With sending off, a send event is an unknown event, as in a version with no sending.
+  defp assert_unknown_events(log, unknown) do
+    assert [line] = unknown
+    assert line =~ "event=unknown reason=unknown_event"
+    assert denied(log) == List.duplicate(line, 6)
+    refute log =~ "publish"
   end
 
   describe "criterion 5: the page of today" do
@@ -82,6 +110,8 @@ defmodule MqttLensWeb.TopicsLivePublishFormTest do
 
     test "while sending is off, each user sees it, also after a send event (P2.2)",
          %{today: {static, connected}, enabled: enabled, world: world} do
+      session = trace()
+
       for config <- [
             nil,
             %{enabled | enabled: false},
@@ -96,12 +126,15 @@ defmodule MqttLensWeb.TopicsLivePublishFormTest do
 
         assert first == static
         assert live == connected
-        assert comparable(forge(view)) == connected
+
+        {html, log, unknown} = forge_with_log(view)
+        assert comparable(html) == connected
+        assert_unknown_events(log, unknown)
       end
 
+      assert calls(session) == []
+      assert PublishSetup.lines(world) == []
       assert publish_calls() == []
-      results = for line <- PublishSetup.lines(world), do: {line["event"], line["result"]}
-      assert Enum.uniq(results) == [{"publish_result", "refused"}]
     end
 
     test "a user with no permission sees it, and each event is refused (P4.14)",
@@ -133,18 +166,21 @@ defmodule MqttLensWeb.TopicsLivePublishFormTest do
   end
 
   # With sending off, the application starts no limits, no audit writer and no connection.
-  test "with sending off, an event in a real app does not stop the page" do
+  # A call of MqttLens.Publish would then log publish_audit_failed.
+  test "with sending off, an event in a real app is only an unknown event" do
     start_page_world(publish: [enabled: false], limits: :off, device: :off, publisher: :off)
-    session = trace([{Sessions, :send_access, 1}])
+    session = trace([{Sessions, :send_access, 1}, {Publish, :prepare, 3}, {Publish, :confirm, 3}])
     {view, _token} = open()
     before = comparable(render(view))
 
-    assert comparable(forge(view)) == before
+    {html, log, unknown} = forge_with_log(view)
+    assert comparable(html) == before
+    assert_unknown_events(log, unknown)
     # Two intervals of the notices.
     Process.sleep(4_200)
     assert comparable(render(view)) == before
     assert publish_calls() == []
-    assert calls(session) == [], "a page with sending off reads no send values"
+    assert calls(session) == [], "a page with sending off reads no send values and calls nothing"
   end
 
   describe "the form" do

@@ -6,7 +6,8 @@ defmodule MqttLensWeb.TopicsLivePublishLimitsTest do
   ("Process limits (T6, T8)"). The contract of the elements is in `MqttLensWeb.PublishPage`.
 
   The log tests use the level `info`, as a release does. With the level `debug`, LiveView logs
-  the parameters of an event. The filter of Phoenix has only the key `payload`.
+  the parameters of an event. The filter of Phoenix (`config/config.exs`) has the keys `payload`
+  and `draft`.
 
   Not async: the tests use registered processes, and change the application env and the log
   level.
@@ -14,6 +15,7 @@ defmodule MqttLensWeb.TopicsLivePublishLimitsTest do
   use MqttLensWeb.ConnCase, async: false
 
   import MqttLens.PublisherSetup, only: [publish_calls: 0, topic: 0, wait_until: 2]
+  import ExUnit.CaptureLog
   import MqttLensWeb.PublishPage
   import Phoenix.LiveViewTest
 
@@ -119,9 +121,134 @@ defmodule MqttLensWeb.TopicsLivePublishLimitsTest do
       assert length(calls(session)) == 2
 
       prepare(view, topic(), String.duplicate("a", @max_payload + 1))
-      Process.sleep(100)
+      await_result(view, too_long_text())
       assert calls(session) == []
       refute shows?(view, "#publish-draft")
+    end
+  end
+
+  describe "a prepare_publish that LiveEvents rejects with too_long" do
+    setup do
+      %{world: start_page_world()}
+    end
+
+    for {name, topic, payload} <- [
+          {"topic", String.duplicate("a", 1_025), "on"},
+          {"payload", "lab/test/a/set", String.duplicate("a", @max_payload + 1)}
+        ] do
+      @topic topic
+      @payload payload
+      test "with a long #{name}: a text, no draft, no call and no audit line", %{world: world} do
+        {view, _token} = open()
+        id = draft!(view)
+        session = trace()
+        log = info_log(fn -> prepare(view, @topic, @payload) end)
+
+        assert result(view) == too_long_text()
+        assert [[line]] = Regex.scan(~r/authz_denied.*/, log)
+        assert line == ~s(authz_denied sub="user-1" event=prepare_publish reason=too_long)
+        refute shows?(view, "#publish-draft")
+        assert shows?(view, "#publish-form")
+        assert calls(session) == []
+        assert PublishSetup.lines(world) == []
+
+        confirm(view, id)
+        assert [%{"reason" => "draft_missing"}] = PublishSetup.await_lines(world, 1)
+        assert publish_calls() == []
+      end
+    end
+
+    test "no other rejected event shows a text" do
+      {view, _token} = open()
+
+      for {event, params} <- [
+            {"prepare_publish", %{"topic" => topic(), "payload" => "on", "qos" => "1"}},
+            {"prepare_publish", %{"topic" => topic()}},
+            {"prepare_publish", %{"topic" => topic(), "payload" => 1}},
+            {"prepare_publish", %{"topic" => topic(), "payload" => <<0xFF>>}},
+            {"confirm_publish", %{"draft" => String.duplicate("a", 1_025)}},
+            {"confirm_publish", %{}},
+            {"cancel_publish", %{"payload" => String.duplicate("a", 20_000)}},
+            {"set_filter", %{"filter" => String.duplicate("a", 1_025)}},
+            {"no_such_event", %{"payload" => String.duplicate("a", 20_000)}}
+          ] do
+        render_hook(view, event, params)
+        assert result(view) == "", "#{event} #{params |> Map.keys() |> inspect()}"
+      end
+    end
+
+    test "with a closed window there is no form, and thus no text" do
+      {view, _token} = open(%{send_window_ms: 0})
+      assert shows?(view, "#publish-window")
+      prepare(view, topic(), String.duplicate("a", @max_payload + 1))
+      assert result(view) == ""
+    end
+
+    test "it replaces the text of an earlier send, but says nothing while a send is in work" do
+      {view, _token} = open()
+      confirm(view, draft!(view))
+      await_result(view, sent_text())
+      prepare(view, topic(), String.duplicate("a", @max_payload + 1))
+      assert result(view) == too_long_text()
+
+      id = draft!(view)
+      hold_calls(view)
+      confirm(view, id)
+      call = await_held()
+      prepare(view, topic(), String.duplicate("a", @max_payload + 1))
+      assert shows?(view, "#publish-busy")
+      release(call)
+      await_result(view, sent_text())
+      refute shows?(view, "#publish-busy")
+      assert [_first, _second] = publish_calls()
+    end
+
+    test "with no text before it, it says nothing while a send is in work" do
+      {view, _token} = open()
+      id = draft!(view)
+      hold_calls(view)
+      confirm(view, id)
+      call = await_held()
+      prepare(view, topic(), String.duplicate("a", @max_payload + 1))
+      refute result(view) =~ "Not sent"
+      release(call)
+      await_result(view, sent_text())
+    end
+
+    test "it makes an older prepare_publish void" do
+      {view, _token} = open()
+      hold_calls(view)
+      prepare(view)
+      call = await_held()
+      prepare(view, topic(), String.duplicate("a", @max_payload + 1))
+      release(call)
+
+      refute shows?(view, "#publish-draft")
+      assert result(view) == too_long_text()
+    end
+  end
+
+  describe "the parameter filter of Phoenix" do
+    test "hides the payload and the ID of the draft, also in a debug log" do
+      params = %{"draft" => "MARKER-ID-1", "payload" => @marker, "view" => "text"}
+
+      assert Phoenix.Logger.filter_values(params) ==
+               %{"draft" => "[FILTERED]", "payload" => "[FILTERED]", "view" => "text"}
+
+      start_page_world()
+      {view, _token} = open()
+      level = Logger.level()
+      on_exit(fn -> Logger.configure(level: level) end)
+      Logger.configure(level: :debug)
+
+      log =
+        capture_log(fn ->
+          prepare(view, topic(), @marker)
+          confirm(view, "MARKER-ID-1")
+        end)
+
+      assert log =~ "confirm_publish"
+      refute log =~ "MARKER"
     end
   end
 
@@ -185,6 +312,15 @@ defmodule MqttLensWeb.TopicsLivePublishLimitsTest do
       lines = world |> PublishSetup.lines() |> Enum.map_join(&JSON.encode!/1)
       for value <- [id, @marker, "MARKER-ID-1"], do: refute(lines =~ value, value)
     end
+  end
+
+  defp info_log(fun) do
+    level = Logger.level()
+    on_exit(fn -> Logger.configure(level: level) end)
+    Logger.configure(level: :info)
+    log = capture_log(fun)
+    Logger.configure(level: level)
+    log
   end
 
   # Charlists as text, because the log events of the VM have them.
