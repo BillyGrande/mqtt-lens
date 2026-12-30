@@ -72,7 +72,7 @@ defmodule MqttLens.Publish do
          :ok <- checked(fields, fn -> permit(config, access, topic, payload) end) do
       {:ok, new_draft(topic, payload)}
     else
-      {:refused, reason, fields} -> refuse(fields, reason)
+      {:refused, reason, fields} -> fields |> refuse(reason) |> report()
     end
   end
 
@@ -89,12 +89,15 @@ defmodule MqttLens.Publish do
     fields = fields(page, config, :confirm, topic, payload)
     draft_check = fn -> check_draft(draft_id, draft) end
 
-    with {:ok, access, fields} <- identify(page, config, fields, deadline, draft_check),
-         :ok <- checked(fields, fn -> ready(config, access, topic, payload, deadline) end) do
-      send_message(fields, topic, payload, deadline, send_until)
-    else
-      {:refused, reason, fields} -> refuse(fields, reason)
-    end
+    result =
+      with {:ok, access, fields} <- identify(page, config, fields, deadline, draft_check),
+           :ok <- checked(fields, fn -> ready(config, access, topic, payload, deadline) end) do
+        send_message(fields, topic, payload, deadline, send_until)
+      else
+        {:refused, reason, fields} -> refuse(fields, reason)
+      end
+
+    report(result)
   end
 
   # --- checks 1 to 4 --------------------------------------------------------------------------
@@ -298,6 +301,16 @@ defmodule MqttLens.Publish do
 
   defp write_result(fields, result, reason),
     do: Audit.publish_result(Map.merge(fields, %{result: result, reason: reason}))
+
+  # The metrics count the result that the caller gets, after the audit line. The event has no
+  # other value. :telemetry catches a handler that fails.
+  defp report(result) do
+    :telemetry.execute([:mqtt_lens, :publish, :request], %{count: 1}, %{result: kind(result)})
+    result
+  end
+
+  defp kind({:refused, _reason}), do: :refused
+  defp kind(result), do: result
 
   # --- values ---------------------------------------------------------------------------------
 

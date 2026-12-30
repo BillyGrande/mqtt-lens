@@ -10,9 +10,13 @@ defmodule MqttLensWeb.Telemetry.Exporter do
 
   No metric has a topic, a payload, an address or another external value. The label
   values are fixed: the atoms of the events, or `other`.
+
+  The two metrics of sending are in the text only when sending is on. Their counter has no
+  series `other`: a result that is not in its list is not counted.
   """
 
   alias MqttLens.Config.Limits
+  alias MqttLens.Publisher
   alias MqttLens.Store
   alias MqttLensWeb.LiveLimits
 
@@ -30,13 +34,15 @@ defmodule MqttLensWeb.Telemetry.Exporter do
     :store_down
   ]
   @kinds [:history, :payload]
+  @results [:sent, :refused, :unknown]
 
   @events [
     [:mqtt_lens, :ingest, :stored],
     [:mqtt_lens, :ingest, :dropped],
     [:mqtt_lens, :store, :evicted],
     [:mqtt_lens, :dispatcher, :resync],
-    [:mqtt_lens, :broker, :connection]
+    [:mqtt_lens, :broker, :connection],
+    [:mqtt_lens, :publish, :request]
   ]
 
   @doc "Makes the counter table. The calling process owns it."
@@ -46,7 +52,7 @@ defmodule MqttLensWeb.Telemetry.Exporter do
     :ok
   end
 
-  @doc "Attaches the handler of the ingest events."
+  @doc "Attaches the handler of the events."
   @spec attach() :: :ok
   def attach do
     case :telemetry.attach_many(__MODULE__, @events, &__MODULE__.handle_event/4, nil) do
@@ -89,6 +95,10 @@ defmodule MqttLensWeb.Telemetry.Exporter do
     if :persistent_term.get(@broker, nil) == self(), do: :persistent_term.put(@broker, nil)
     :ok
   end
+
+  defp record([:mqtt_lens, :publish, :request], measurements, %{result: result})
+       when result in @results,
+       do: add({:publish_requests, result}, measurements[:count])
 
   defp record(_event, _measurements, _metadata), do: :ok
 
@@ -157,8 +167,22 @@ defmodule MqttLensWeb.Telemetry.Exporter do
       gauge("vm_atoms", "Atoms of the VM.", :erlang.system_info(:atom_count)),
       gauge("vm_processes", "Processes of the VM.", :erlang.system_info(:process_count)),
       gauge("vm_memory_bytes", "Total memory of the VM.", :erlang.memory(:total))
+    ] ++ publish_metrics(Application.get_env(:mqtt_lens, :publish))
+  end
+
+  defp publish_metrics(%{enabled: true}) do
+    series =
+      for value <- @results, do: {~s({result="#{value}"}), count({:publish_requests, value})}
+
+    connected = if Publisher.status() == :connected, do: 1, else: 0
+
+    [
+      {"mqtt_lens_publish_requests_total", "counter", "Results of the requests to send.", series},
+      gauge("publish_connected", "1 if the send connection is up.", connected)
     ]
   end
+
+  defp publish_metrics(_config), do: []
 
   defp gauge(name, help, value), do: {"mqtt_lens_" <> name, "gauge", help, [{"", value}]}
 
