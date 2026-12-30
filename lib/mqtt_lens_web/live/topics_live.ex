@@ -67,6 +67,23 @@ defmodule MqttLensWeb.TopicsLive do
       highlight reads nothing from the Store.
     * Server messages do not touch the session, so they do not stop the idle timeout.
 
+  ## Send
+
+  The send form (features/publish.md) is on the page only while sending is on, on a connected
+  page of a session with a permission to send. `MqttLensWeb.PublishForm` holds its state and
+  `MqttLensWeb.PublishComponents` shows it. This module is the only one of the web part that
+  calls `MqttLens.Publish`, which does all checks. The form is no control.
+
+    * The page reads the setting `enabled` at each event. While it is not `true`, a send event
+      is an unknown event: the same log line, no call and no other effect.
+    * Each call runs in its own task (`start_async`), because it can take 6 s. Each call has
+      its own name, so that no result replaces a different one. The task gets only
+      `current_user`, `session_ref` and `send_access`.
+    * `confirm_publish` takes the draft out of the assigns before it starts the call.
+    * Only the result of the newest `prepare_publish` can set a draft.
+    * A page that closes during a call can stop it (P6.7: the result is then not known).
+    * The page reads the send window when it opens and at each notice tick, never for a batch.
+
   A second `expand_node` of an expanded node closes it, and the nodes below it. Expanded
   nodes stay expanded after `set_filter`. A new filter that hides the selected topic
   gives the "not found" detail.
@@ -76,6 +93,7 @@ defmodule MqttLensWeb.TopicsLive do
   """
   use MqttLensWeb, :live_view
 
+  import MqttLensWeb.PublishComponents
   import MqttLensWeb.TopicComponents
 
   alias MqttLens.Authz
@@ -83,8 +101,10 @@ defmodule MqttLensWeb.TopicsLive do
   alias MqttLens.Config.Limits
   alias MqttLens.Dispatcher
   alias MqttLens.Display
+  alias MqttLens.Publish
   alias MqttLens.Store
   alias MqttLensWeb.LiveEvents
+  alias MqttLensWeb.PublishForm
   alias MqttLensWeb.TopicTree
   alias MqttLensWeb.TopicTreeCache
 
@@ -97,6 +117,7 @@ defmodule MqttLensWeb.TopicsLive do
   @max_heap_bytes 64 * 1024 * 1024
   # The display limit of one view (features/web-security.md, "cut rule").
   @max_view_bytes 65_536
+  @send_events ["prepare_publish", "confirm_publish", "cancel_publish"]
 
   @impl true
   # Over a socket limit: no subscription and no Store read, but the same heap limit.
@@ -118,8 +139,10 @@ defmodule MqttLensWeb.TopicsLive do
       |> assign(tree_timer: nil, tree_changed_at: nil)
       |> assign(highlight: false, highlight_rows: MapSet.new())
       |> stream(:messages, [], limit: @max_messages)
+      |> assign(send_form: PublishForm.new())
       |> assign_notices()
 
+    socket = if connected?(socket), do: refresh_send_form(socket), else: socket
     max_age = if connected?(socket), do: 0, else: tree_interval_ms()
     socket = build_tree(socket, max_age)
 
@@ -131,11 +154,36 @@ defmodule MqttLensWeb.TopicsLive do
   def handle_params(_params, _uri, socket), do: {:noreply, socket}
 
   @impl true
+  # With sending off, a send event is an unknown event: no name, and thus the same line.
   def handle_event(event, params, socket) do
-    case LiveEvents.check(event, params, socket.assigns.current_user.sub) do
+    name = if event in @send_events and not sending_on?(), do: nil, else: event
+
+    case LiveEvents.check(name, params, socket.assigns.current_user.sub) do
       {:ok, key, values} -> {:noreply, run(key, values, socket)}
-      {:error, _reason} -> {:noreply, socket}
+      {:error, reason} -> {:noreply, rejected(socket, name, reason)}
     end
+  end
+
+  @impl true
+  def handle_async({:prepare, ref}, outcome, socket) do
+    result =
+      case outcome do
+        {:ok, result} -> result
+        {:exit, reason} -> {:exit, reason}
+      end
+
+    scope = socket.assigns.scope
+    {:noreply, update_send_form(socket, &PublishForm.prepared(&1, ref, result, scope))}
+  end
+
+  def handle_async({:confirm, _ref, own?}, outcome, socket) do
+    result =
+      case outcome do
+        {:ok, result} -> result
+        {:exit, _reason} -> :unknown
+      end
+
+    {:noreply, update_send_form(socket, &PublishForm.confirmed(&1, own?, result))}
   end
 
   @impl true
@@ -161,7 +209,7 @@ defmodule MqttLensWeb.TopicsLive do
 
   def handle_info(:notice_tick, socket) do
     schedule_notice_tick()
-    {:noreply, assign_notices(socket)}
+    {:noreply, socket |> assign_notices() |> refresh_send_form()}
   end
 
   def handle_info(_message, socket), do: {:noreply, socket}
@@ -182,6 +230,47 @@ defmodule MqttLensWeb.TopicsLive do
     :ok = Broker.subscribe_status()
     schedule_notice_tick()
   end
+
+  # --- send -------------------------------------------------------------------
+
+  # Only `true` is on, as in MqttLens.Publish.
+  defp sending_on?, do: match?(%{enabled: true}, Application.get_env(:mqtt_lens, :publish))
+
+  defp update_send_form(socket, fun),
+    do: assign(socket, send_form: fun.(socket.assigns.send_form))
+
+  # While sending is off, the page reads no send value.
+  defp refresh_send_form(socket) do
+    if sending_on?() do
+      read = socket.assigns.send_access
+      update_send_form(socket, &PublishForm.refresh(&1, read))
+    else
+      update_send_form(socket, fn _form -> PublishForm.new() end)
+    end
+  end
+
+  # The values that a call gets. Not the socket: a task must not hold the state of the page.
+  defp send_values(socket),
+    do: Map.take(socket.assigns, [:current_user, :session_ref, :send_access])
+
+  # MqttLens.Publish turns a check that raises into a refusal. These catch all else, so that
+  # no crash report of a task has the values of the event.
+  defp prepare(page, topic, payload) do
+    Publish.prepare(page, topic, payload)
+  catch
+    _kind, _reason -> {:refused, :check_failed}
+  end
+
+  defp confirm(page, id, draft) do
+    Publish.confirm(page, id, draft)
+  catch
+    _kind, _reason -> :unknown
+  end
+
+  defp rejected(socket, "prepare_publish", :too_long),
+    do: update_send_form(socket, &PublishForm.too_long/1)
+
+  defp rejected(socket, _event, _reason), do: socket
 
   # --- notices ----------------------------------------------------------------
 
@@ -447,6 +536,28 @@ defmodule MqttLensWeb.TopicsLive do
   defp run(:highlight_off, _values, socket),
     do: socket |> assign(highlight: false) |> drop_highlight()
 
+  defp run(:prepare_publish, %{"topic" => topic, "payload" => payload}, socket) do
+    ref = make_ref()
+    page = send_values(socket)
+
+    socket
+    |> update_send_form(&PublishForm.prepare(&1, ref))
+    |> start_async({:prepare, ref}, fn -> prepare(page, topic, payload) end)
+  end
+
+  # P4.10: the draft is out of the assigns before the call starts.
+  defp run(:confirm_publish, %{"draft" => id}, socket) do
+    {draft, own?, form} = PublishForm.take_draft(socket.assigns.send_form, id)
+    page = send_values(socket)
+
+    socket
+    |> assign(send_form: form)
+    |> start_async({:confirm, make_ref(), own?}, fn -> confirm(page, id, draft) end)
+  end
+
+  defp run(:cancel_publish, _values, socket),
+    do: update_send_form(socket, &PublishForm.cancel/1)
+
   # Each filter narrows the session scope again, so it replaces the old filter.
   defp view_scope(scope, ""), do: {:ok, scope}
   defp view_scope(scope, filter), do: Authz.narrow(scope, filter)
@@ -575,6 +686,7 @@ defmodule MqttLensWeb.TopicsLive do
       </div>
       <.filter_form filter={@filter} error={@filter_error} />
       <.pause_button paused={@paused} highlight={@highlight} />
+      <.publish_section :if={PublishForm.shown?(@send_form)} form={@send_form} />
       <div class="topics-columns">
         <.tree tree={@tree} expanded={@expanded} />
         <.detail detail={@detail} view={@view} />

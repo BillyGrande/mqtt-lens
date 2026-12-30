@@ -94,7 +94,8 @@ config :phoenix, :filter_parameters, [
   "secret",
   "client_secret",
   "_csrf_token",
-  "payload"
+  "payload",
+  "draft"
 ]
 
 # The clock skew for the exp and nbf checks of oidcc: 60 s
