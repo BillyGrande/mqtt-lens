@@ -6,9 +6,9 @@ status: draft
 tags: [testing]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T07:42:00Z
+  at: 2026-12-30T11:08:08Z
 x-mqttlens-source: docs/DESIGN.md §11
-x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9, ml-dek.7, ml-46y, ml-627.2, ml-40j.2, ml-40j.7, ml-4by, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-627.3, ml-40j.11, ml-40j.14, ml-y05.35.3.1, ml-y05.35.3.2, ml-y05.35.3.3, ml-40j.16, ml-y05.35.3.4, ml-y05.35.1.5, ml-y05.35.1.3, ml-y05.35.1.6, ml-56g, ml-40j.17, ml-40j.18, ml-rre, ml-y05.35.2.5, ml-y05.35.2.4, ml-40j.20, ml-40j.22, ml-40j.21, ml-v7e.1, ml-v7e.2]
+x-mqttlens-beads: [ml-afc.12, ml-dek, ml-dek.8, ml-afc.10, ml-dek.1, ml-dek.9, ml-dek.7, ml-46y, ml-627.2, ml-40j.2, ml-40j.7, ml-4by, ml-40j.9, ml-40j.10, ml-y05.35.2.1, ml-y05.35.2.2, ml-627.3, ml-40j.11, ml-40j.14, ml-y05.35.3.1, ml-y05.35.3.2, ml-y05.35.3.3, ml-40j.16, ml-y05.35.3.4, ml-y05.35.1.5, ml-y05.35.1.3, ml-y05.35.1.6, ml-56g, ml-40j.17, ml-40j.18, ml-rre, ml-y05.35.2.5, ml-y05.35.2.4, ml-40j.20, ml-40j.22, ml-40j.21, ml-v7e.1, ml-v7e.2, ml-orl.7, ml-orl.18]
 ---
 
 # Tests
@@ -277,16 +277,19 @@ These tests are part of `make check`:
 documents the provider worker accepts, at the first load and at a refresh
 ([OIDC login](/features/oidc-login.md), "JWKS documents").
 
-## Coverage gate (as built, ml-1qx.2, ml-dek.1, ml-afc.10, ml-dek.9)
+## Coverage gate (as built, ml-1qx.2, ml-dek.1, ml-afc.10, ml-dek.9, ml-orl.7)
 
 - `scripts/ci/coverage.sh` is part of `make check`. It runs `mix test --cover` and reads the summary. It can also read a saved report: `coverage.sh REPORT`.
-- It passes only when each of these 15 modules shows exactly `100.00%`:
+- It passes only when each of these 23 modules shows exactly `100.00%`:
   - `MqttLens.Authz`, `MqttLens.Authz.Scope`, `MqttLens.Authz.Role`, `MqttLens.Authz.Topic`
   - `MqttLens.Display`
   - `MqttLens.Auth.Sessions`, `MqttLens.Auth.Flows`, `MqttLens.Auth.Oidc`,
     `MqttLens.Config.Oidc`, `MqttLensWeb.Auth`, `MqttLensWeb.AuthController`
   - `MqttLensWeb.LiveEvents`, `MqttLensWeb.TopicTree`, `MqttLensWeb.LiveLimits`,
     `MqttLensWeb.TopicTreeCache`
+  - for sending (ml-orl.7, PR #200): `MqttLens.Authz.PublishScope`, `MqttLens.Audit`,
+    `MqttLens.Publish`, `MqttLens.Publish.Limits`, `MqttLens.Publisher`,
+    `MqttLens.Publisher.Client`, `MqttLens.Publisher.Client.Emqtt`, `MqttLens.Broker.Connection`
 - It fails closed: a module that is missing from the report fails. It also fails when `mix test --cover` fails.
 - `mix.exs` sets `test_coverage: [summary: [threshold: 0]]`. `mix test --cover` has no global threshold, so `coverage.sh` is the only coverage gate.
 - `test/scripts/coverage_test.exs` proves both fail cases (module below 100% and module missing).

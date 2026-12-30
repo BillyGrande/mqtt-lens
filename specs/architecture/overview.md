@@ -6,9 +6,9 @@ status: draft
 tags: [architecture, overview]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T12:54:01Z
+  at: 2026-12-30T11:08:08Z
 x-mqttlens-source: docs/DESIGN.md §1, §3
-x-mqttlens-beads: [ml-6rc.1, ml-gc6, ml-afc.12, ml-hp6, ml-muf, ml-afc.4, ml-afc.11, ml-627.2, ml-40j.10, ml-y05.35.3.1, ml-y05.35.3.2, ml-40j.16, ml-bf6, ml-40j.19, ml-orl, ml-orl.1, ml-orl.3, ml-orl.16, ml-orl.6, ml-orl.5, ml-orl.17]
+x-mqttlens-beads: [ml-6rc.1, ml-gc6, ml-afc.12, ml-hp6, ml-muf, ml-afc.4, ml-afc.11, ml-627.2, ml-40j.10, ml-y05.35.3.1, ml-y05.35.3.2, ml-40j.16, ml-bf6, ml-40j.19, ml-orl, ml-orl.1, ml-orl.3, ml-orl.16, ml-orl.6, ml-orl.5, ml-orl.17, ml-orl.7, ml-orl.18]
 ---
 
 # Overview
@@ -54,7 +54,9 @@ The MVP scope is frozen (owner decision 2026-12-09, [MVP plan](/architecture/mvp
   connection (with a second broker user, or anonymous with its own opt-in) and an audit log
   ([publish](/features/publish.md), [decision 0016](/decisions/0016-publish-opt-in.md)).
   The app cannot send yet. The `[publish]` table with its startup checks, the role key, the
-  audit writer, the session values and the send connection are built.
+  audit writer, the session values, the send connection and the one send function with its limits
+  (`MqttLens.Publish`) are built. No page calls it yet, and a release does not start with
+  `publish.enabled = true`.
 - Short history per topic (view). The `Store` keeps `history_per_topic` as specified, but the UI does not show it in the MVP.
 - Docker Compose beta (M7-lite, ml-6rc.3).
 - More than one broker (stage 3).

@@ -6,7 +6,7 @@ status: draft
 tags: [mqtt, broker]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T12:54:01Z
+  at: 2026-12-30T11:08:08Z
 x-mqttlens-source: docs/DESIGN.md §7.1-7.2
 x-mqttlens-beads: [ml-6rc.1, ml-mna.1, ml-mna.7, ml-mna.7.2, ml-mna.7.3, ml-mna.7.4, ml-mna.7.5, ml-mna.7.7, ml-mna.7.8, ml-mna.7.9, ml-mna.7.10, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-mna.10, ml-mna.6, ml-mna.5.2, ml-y05.33, ml-40j.8, ml-40j.10, ml-40j.13, ml-y05.35.3.3, ml-40j.16, ml-y05.35.3.4, ml-40j.17, ml-40j.19, ml-orl, ml-orl.1, ml-orl.6, ml-orl.5, ml-orl.17]
 ---
@@ -100,8 +100,8 @@ Examples (not requirements):
 
 The planned send function does not change this rule. The read connection stays subscribe-only,
 and its client gets no send function. Sending uses a second connection
-([publish](/features/publish.md), section 3). This connection is built (ml-orl.5), but no code of
-the app calls it yet, and a release does not start with `publish.enabled = true`:
+([publish](/features/publish.md), section 3). This connection is built (ml-orl.5), and only
+`MqttLens.Publish` uses it (ml-orl.7). No page calls `MqttLens.Publish` yet, and a release does not start with `publish.enabled = true`:
 
 - Recommended (option B): a second broker user with a narrow publish ACL. It needs `tls = true`.
 - Option A: a second anonymous connection, only for a broker with `anonymous = true` and only

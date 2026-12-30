@@ -1,5 +1,9 @@
 # Log
 
+## 2026-12-30
+
+- As-built update after PR #200 (ml-orl.18; code and spec agreement). Code did not change. The one send function `MqttLens.Publish` with `Publish.Draft` and `Publish.Limits` is built (ml-orl.7): [publish](/features/publish.md) sections 4 to 6 (with the choices where the rules give no answer and the known limit of the call time), [supervision tree](/architecture/supervision-tree.md) (`MqttLens.SendingSupervisor`), [observability](/architecture/observability.md), [threat model](/architecture/threat-model.md) (T21, T22, T23, T25), [code layout](/architecture/code-layout.md), [overview](/architecture/overview.md), [tests](/architecture/testing.md) (23 gated modules), [sessions](/features/sessions.md), [authorization](/features/authorization.md), [broker ingest](/features/broker-ingest.md), [deployment](/architecture/deployment.md) and the index lines. No page calls `MqttLens.Publish` yet, and a release does not start with `publish.enabled = true`. No rule P1.1 to P8.5 changed.
+
 ## 2026-12-29
 
 - As-built update after PR #197 and #198 (ml-orl.17; code and spec agreement). Code did not change. Session values and send window (ml-orl.6): [publish](/features/publish.md) sections 1, 6 and 7, [sessions](/features/sessions.md), [OIDC login](/features/oidc-login.md) and [routes](/features/routes.md). Send connection and `MqttLens.Broker.Connection` (ml-orl.5): [publish](/features/publish.md) section 3, [supervision tree](/architecture/supervision-tree.md), [observability](/architecture/observability.md), [broker ingest](/features/broker-ingest.md) and [code layout](/architecture/code-layout.md). [Threat model](/architecture/threat-model.md), [authorization](/features/authorization.md) and [overview](/architecture/overview.md) agree. Index lines of publish changed. No code of the app calls the send connection yet, a release does not start with `enabled = true`, and no rule P1.1 to P8.5 changed its meaning. `status` did not change.

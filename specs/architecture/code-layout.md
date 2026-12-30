@@ -6,9 +6,9 @@ status: draft
 tags: [code-layout]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T12:54:01Z
+  at: 2026-12-30T11:08:08Z
 x-mqttlens-source: docs/DESIGN.md §12
-x-mqttlens-beads: [ml-mna.2, ml-afc.11, ml-dek.2, ml-dek.3, ml-dek.6, ml-40j.4, ml-40j.7, ml-y05.35.2.2, ml-627.3, ml-40j.11, ml-y05.35.3.1, ml-y05.35.3.2, ml-40j.15, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-mna.10, ml-afc.5.7, ml-226, ml-40j.19, ml-orl.2, ml-orl.4, ml-orl.15, ml-orl.3, ml-orl.16, ml-orl.6, ml-orl.5, ml-orl.17]
+x-mqttlens-beads: [ml-mna.2, ml-afc.11, ml-dek.2, ml-dek.3, ml-dek.6, ml-40j.4, ml-40j.7, ml-y05.35.2.2, ml-627.3, ml-40j.11, ml-y05.35.3.1, ml-y05.35.3.2, ml-40j.15, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-mna.10, ml-afc.5.7, ml-226, ml-40j.19, ml-orl.2, ml-orl.4, ml-orl.15, ml-orl.3, ml-orl.16, ml-orl.6, ml-orl.5, ml-orl.17, ml-orl.7, ml-orl.18]
 ---
 
 # Code layout
@@ -30,11 +30,14 @@ lib/
       sessions.ex        session store (ETS), sweeper, live_socket_id
       safe_call.ex       fixed exit reason for a failed call to flows and sessions
     authz.ex             topic matcher, Scope, visible?/2, narrow/2
-    authz/publish_scope.ex  permission to send, apart from Scope; in the session, not checked yet (built, ml-orl.2)
-    audit.ex             writer of the audit lines of sending; not started (built, ml-orl.4)
+    authz/publish_scope.ex  permission to send, apart from Scope; in the session, checked by publish.ex (built, ml-orl.2)
+    audit.ex             writer of the audit lines of sending; started only with sending on (built, ml-orl.4)
+    publish.ex           the one send function with all checks; no page calls it (built, ml-orl.7)
+    publish/draft.ex     prepared message that the user did not confirm (built, ml-orl.7)
+    publish/limits.ex    limits of sending, one process (built, ml-orl.7)
     broker.ex            emqtt client, subscribe, reconnect, readable connection state
     broker/connection.ex TLS options and fixed reason atoms of the two connections (built, ml-orl.5)
-    publisher.ex         send connection; started only with sending on, no caller (built, ml-orl.5)
+    publisher.ex         send connection; started only with sending on; publish.ex calls it (built, ml-orl.5)
     publisher/client.ex  behaviour of the send client and its emqtt adapter (built, ml-orl.5)
     store.ex             topic tree, history, byte budget (ETS)
     dispatcher.ex        batching → PubSub
