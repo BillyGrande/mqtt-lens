@@ -82,6 +82,22 @@ button.tree-toggle { @apply cursor-pointer rounded border border-zinc-300; }
 #topic-detail > * { @apply shrink-0; }
 #topic-detail > pre { @apply min-h-40 shrink grow basis-0 overflow-auto; }
 
+/* The send form and its confirmation (ml-orl.8). Targets of 44 px and more. Fields of 16 px,
+   so that a phone does not zoom. */
+.publish { @apply min-w-0 space-y-3 rounded border border-zinc-300 p-3; }
+.publish h2, .publish h3 { @apply text-base font-semibold; }
+.publish-form, .publish-fields, .publish-draft, .publish-window { @apply flex flex-col items-start gap-2; }
+.publish-fields { @apply w-full max-w-2xl; }
+.publish-fields label { @apply font-medium; }
+.publish-fields :is(input, textarea) { @apply min-h-11 w-full rounded border border-zinc-300 px-2 py-2 font-mono text-base; }
+.publish-button { @apply inline-flex min-h-11 min-w-24 items-center justify-center; }
+.publish-draft { @apply border-t border-zinc-300 pt-3; }
+.publish-exact { @apply max-h-60 min-h-9 w-full overflow-y-auto rounded bg-zinc-100 p-2 font-mono whitespace-break-spaces wrap-anywhere; }
+.publish-actions { @apply flex flex-wrap gap-6; }
+.publish-send { @apply border-zinc-800 bg-zinc-800 text-white hover:bg-zinc-700; }
+.publish-send:disabled { @apply cursor-default opacity-50; }
+#publish-result { @apply wrap-anywhere; }
+
 /* The message list: its own scroll area (ml-40j.14). */
 .list-title { @apply flex items-center justify-between gap-3; }
 .list-hold { @apply flex h-16 flex-wrap content-center items-center gap-x-3 gap-y-1 overflow-hidden sm:h-8; }

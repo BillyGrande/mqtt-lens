@@ -7,7 +7,12 @@ defmodule MqttLensWeb.LiveEvents do
   It does not check if a topic is visible: the caller does that with `MqttLens.Authz`.
 
   A valid event gives a fixed atom and a map with only the expected string keys. Each
-  value is valid UTF-8 of at most 1 024 bytes. No atom is made from input.
+  value is valid UTF-8 of at most 1 024 bytes. The one exception is `payload` of
+  `prepare_publish`, with at most 16 384 bytes (features/publish.md, P4.3). No atom is made
+  from input.
+
+  This module knows the send events also while sending is off. `TopicsLive` then treats
+  them as unknown events.
 
   ## Keys that LiveView adds
 
@@ -20,10 +25,13 @@ defmodule MqttLensWeb.LiveEvents do
   | `phx-click` | `select_topic`, `expand_node`, `pause`, `resume`, `release`, `collapse_list`, `expand_list`, `highlight_on`, `highlight_off`, `set_view` | `value` (the `.value` property of the clicked element, if it has one) |
   | `JS.push` of the message list | `hold` | `value` (the list element has none) |
   | `phx-change` and `phx-submit` of the filter form | `set_filter` | `_target`, `_unused_filter` |
+  | `phx-submit` of the send form | `prepare_publish` | `_unused_topic`, `_unused_payload` |
+  | `phx-click` of a button of the confirmation | `confirm_publish`, `cancel_publish` | `value` |
 
   `select_topic` gets `topic`, `expand_node` gets `node` and `set_view` gets `view`
-  from `phx-value-*` attributes. `set_filter` gets `filter` from the input with that
-  name. A submit button of the form must have no `name`.
+  from `phx-value-*` attributes, and `confirm_publish` gets `draft` in the same way.
+  `set_filter` gets `filter` from the input with that name, and `prepare_publish` gets
+  `topic` and `payload` in the same way. A submit button of a form must have no `name`.
 
   ## Log
 
@@ -34,10 +42,12 @@ defmodule MqttLensWeb.LiveEvents do
   require Logger
 
   @max_bytes 1_024
+  @max_payload_bytes 16_384
   @views ["text", "json", "hex"]
 
   @click_keys ["value"]
   @filter_form_keys ["_target", "_unused_filter"]
+  @send_form_keys ["_unused_topic", "_unused_payload"]
 
   # Event name => {event key, expected parameter keys, keys that LiveView adds}.
   @events %{
@@ -52,7 +62,10 @@ defmodule MqttLensWeb.LiveEvents do
     "expand_list" => {:expand_list, [], @click_keys},
     "highlight_on" => {:highlight_on, [], @click_keys},
     "highlight_off" => {:highlight_off, [], @click_keys},
-    "set_view" => {:set_view, ["view"], @click_keys}
+    "set_view" => {:set_view, ["view"], @click_keys},
+    "prepare_publish" => {:prepare_publish, ["topic", "payload"], @send_form_keys},
+    "confirm_publish" => {:confirm_publish, ["draft"], @click_keys},
+    "cancel_publish" => {:cancel_publish, [], @click_keys}
   }
 
   @type event_key ::
@@ -68,6 +81,9 @@ defmodule MqttLensWeb.LiveEvents do
           | :highlight_on
           | :highlight_off
           | :set_view
+          | :prepare_publish
+          | :confirm_publish
+          | :cancel_publish
   @type reason ::
           :unknown_event
           | :bad_params
@@ -119,22 +135,25 @@ defmodule MqttLensWeb.LiveEvents do
   defp check_params(_rule, _params), do: {:error, :bad_params}
 
   defp check_values(event_key, values) do
-    case Enum.find_value(values, &value_error/1) do
+    case Enum.find_value(values, &value_error(event_key, &1)) do
       nil -> {:ok, event_key, values}
       reason -> {:error, reason}
     end
   end
 
   # The size check comes first, so a long value is not scanned.
-  defp value_error({key, value}) do
+  defp value_error(event_key, {key, value}) do
     cond do
       not is_binary(value) -> :bad_type
-      byte_size(value) > @max_bytes -> :too_long
+      byte_size(value) > max_bytes(event_key, key) -> :too_long
       not String.valid?(value) -> :bad_encoding
       key == "view" and value not in @views -> :bad_value
       true -> nil
     end
   end
+
+  defp max_bytes(:prepare_publish, "payload"), do: @max_payload_bytes
+  defp max_bytes(_event_key, _key), do: @max_bytes
 
   # An event name goes into the log only if it is in the allow-list.
   defp label(event) when is_map_key(@events, event), do: event
