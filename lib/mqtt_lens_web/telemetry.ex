@@ -81,7 +81,10 @@ defmodule MqttLensWeb.Telemetry do
       sum("mqtt_lens.store.evicted.entries", tags: [:kind]),
       sum("mqtt_lens.store.evicted.bytes", tags: [:kind], unit: :byte),
       sum("mqtt_lens.dispatcher.resync.count"),
-      sum("mqtt_lens.broker.connection.count", tags: [:state])
+      sum("mqtt_lens.broker.connection.count", tags: [:state]),
+
+      # Sending (architecture/observability.md, "Audit of sending")
+      sum("mqtt_lens.publish.request.count", tags: [:result])
     ]
   end
 
