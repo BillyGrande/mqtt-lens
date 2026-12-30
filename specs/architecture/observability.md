@@ -6,9 +6,9 @@ status: draft
 tags: [logging, metrics, audit]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T12:54:01Z
+  at: 2026-12-30T11:08:08Z
 x-mqttlens-source: docs/DESIGN.md §9
-x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6, ml-rs6, ml-e68, ml-y05.35.3.2, ml-40j.12, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-irg, ml-afc.5.7, ml-40j.19, ml-rre, ml-40j.20, ml-orl, ml-orl.1, ml-orl.2, ml-orl.4, ml-orl.15, ml-orl.3, ml-orl.16, ml-orl.6, ml-orl.5, ml-orl.17]
+x-mqttlens-beads: [ml-mna.1, ml-mna.7, ml-mna.7.11, ml-mna.8, ml-mna.2, ml-afc.5.1, ml-mna.6, ml-mna.3.6, ml-afc.9, ml-afc.11, ml-dek.2, ml-dek.6, ml-rs6, ml-e68, ml-y05.35.3.2, ml-40j.12, ml-40j.16, ml-y05.35.1.5, ml-40j.17, ml-irg, ml-afc.5.7, ml-40j.19, ml-rre, ml-40j.20, ml-orl, ml-orl.1, ml-orl.2, ml-orl.4, ml-orl.15, ml-orl.3, ml-orl.16, ml-orl.6, ml-orl.5, ml-orl.17, ml-orl.7, ml-orl.18]
 ---
 
 # Logging, audit and metrics
@@ -99,8 +99,9 @@ The rules are in [publish](/features/publish.md), section 6. The app cannot send
 `publish_audit_failed`, and the filter key `payload`. Built (ml-orl.3, PR #195): the startup
 warning `publish_anonymous`. Built (ml-orl.5, PR #198): the log events `publish_connected` and
 `publish_disconnected` of the send connection. Built (ml-orl.6, PR #197): `session_ref` and its
-field in `login_success`. **No code of the app calls the send connection or the writer yet, and
-the application does not start the writer.** A release does not start with
+field in `login_success`. Built (ml-orl.7, PR #200): `MqttLens.Publish` calls the writer and the
+send connection, and the application starts the writer only with `publish.enabled = true`.
+**No page calls `MqttLens.Publish` yet.** A release does not start with
 `publish.enabled = true` ([publish](/features/publish.md), P2.7), so it writes none of the
 events with the name `publish_`. The metrics below are not built. The details of the writer are in
 [publish](/features/publish.md), "Audit writer (as built)".

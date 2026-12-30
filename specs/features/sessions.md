@@ -6,7 +6,7 @@ status: draft
 tags: [auth, sessions, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T12:54:01Z
+  at: 2026-12-30T11:08:08Z
 x-mqttlens-source: docs/DESIGN.md §4.3, §4.5
 x-mqttlens-beads: [ml-6rc.2, ml-afc.2, ml-afc.12.1, ml-afc.5, ml-afc.5.1, ml-40j.9, ml-40j.10, ml-orl.6, ml-orl.5, ml-orl.17]
 ---
@@ -34,9 +34,9 @@ x-mqttlens-beads: [ml-6rc.2, ml-afc.2, ml-afc.12.1, ml-afc.5, ml-afc.5.1, ml-40j
 
 ## Session values for sending (as built)
 
-ml-orl.6, PR #197. Sending is planned ([publish](/features/publish.md)); no code of the app
-calls the send connection yet. Each session has three more values, set at create. No event and
-no activity changes them.
+ml-orl.6, PR #197. Sending is planned ([publish](/features/publish.md)); no page calls
+`MqttLens.Publish`, the one send function (ml-orl.7), yet. Each session has three more values,
+set at create. No event and no activity changes them.
 
 | Value | Content |
 |---|---|
@@ -51,7 +51,8 @@ no activity changes them.
   `send_window` (`{:open, left_ms}` or `:closed`). A session that is not valid gives an error,
   as `lookup/1`. The call does not change the last activity.
 - `MqttLensWeb.Auth` `on_mount` assigns `session_ref` and `send_access`, a 0-arity function
-  that holds the token and calls `send_access/1`. No page calls it yet.
+  that holds the token and calls `send_access/1`. `MqttLens.Publish` takes it from the
+  page (ml-orl.7), but no page calls `MqttLens.Publish` yet.
 - The window can end up to 5 s later than `auth_time` plus the window
   ([publish](/features/publish.md), "Send window (as built)").
 

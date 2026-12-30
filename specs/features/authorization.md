@@ -6,7 +6,7 @@ status: approved
 tags: [authz, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T12:54:01Z
+  at: 2026-12-30T11:08:08Z
 verified:
   - by: human:BillyGrande
     at: 2026-11-28T00:00:00Z
@@ -51,7 +51,7 @@ deny   = []
 
 **Sending is planned. It is not in the app.** The role permission (ml-orl.2, PR #192) and the
 `[publish]` table with its startup checks (ml-orl.3, PR #195) are built, and the permission is in
-the session (ml-orl.6, PR #197), but no code of the app sends. A release does not start with `publish.enabled = true`. A role config file needs no
+the session (ml-orl.6, PR #197), and `MqttLens.Publish` checks it (ml-orl.7), but no page calls `MqttLens.Publish`. A release does not start with `publish.enabled = true`. A role config file needs no
 breaking change. The rules for sending are in
 [publish](/features/publish.md) and [decision 0016](/decisions/0016-publish-opt-in.md).
 
@@ -122,7 +122,7 @@ PR #37 (ml-1qx.2). The modules are pure. They have no state and make no atoms fr
 - `MqttLens.Authz.PublishScope` (`lib/mqtt_lens/authz/publish_scope.ex`, as built, ml-orl.2) is the permission to send ([publish](/features/publish.md), section 1). It is a struct with `roles` (names of the applied roles) and `checked` (a closure, default `nil`, so the default value permits nothing). `inspect/1` shows only `roles`.
   - `compile(roles, user_groups)` always returns a `%PublishScope{}`. The `publish` filters and the `deny` filters come from all applied roles, also the `deny` filters of roles with no `publish` list. `allow` has no effect.
   - `permits?(publish_scope, topic)` returns a boolean and never raises. It is `true` only for a valid topic name that a `publish` filter matches and no `deny` filter matches. It trusts `checked` only when it is a one-argument closure that is local to `PublishScope`.
-  - No code of the app calls it: the app cannot send.
+  - Only `MqttLens.Publish` calls it (ml-orl.7). No page calls `MqttLens.Publish` yet, so a user cannot send.
 - Validation closes the fail-open risk of an invalid deny filter: every role is checked in `Role.new/1`, `compile/2` and `roles_for_groups/2`, every filter in `narrow/2`, and the closure and the topic in `visible?/2`. A hand-built `Role` or `Scope` also fails closed. The per-call cost of the filter check is gone (ml-1qx.2.1.2, PR #48): the filters are checked and split one time, in `compile/2` and `narrow/2`.
 - Known nit (ml-1qx.2.1.2.1, open): `sealed?/1` checks only the module and the type of the closure. After a code reload that changes the closure code in `MqttLens.Authz`, a `Scope` that was stored before (for example in the session store) holds an old closure that passes this check. `visible?/2` then raises `BadFunctionError` and shows no topic. It does not return `false`. A new `Scope` works. The user sees nothing, so no data leaks, but the call raises instead of failing closed with `false`.
 - Tests: unit tests (`test/mqtt_lens/authz_test.exs`) and property tests (`test/mqtt_lens/authz/scope_property_test.exs`): narrow never widens, deny wins over allow, a scope from no roles sees nothing, and the `$`-topic rule. Further tests use struct-literal `Role` values and hand-built `Scope` values (changed fields, no closure, a foreign closure, invalid filters, atom name, improper lists), and check that `visible?/2` does not validate filters on each call, and properties for `roles_for_groups/2` (agrees with `compile/2`, names are strings). Coverage is 100% for `Authz`, `Authz.Scope`, `Authz.Role` and `Authz.Topic`; see [testing](/architecture/testing.md).

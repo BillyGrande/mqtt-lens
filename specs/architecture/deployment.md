@@ -6,7 +6,7 @@ status: draft
 tags: [deployment, kubernetes, security]
 generated:
   by: claude-sonnet-5-6
-  at: 2026-12-29T11:18:11Z
+  at: 2026-12-30T11:08:08Z
 x-mqttlens-source: docs/DESIGN.md §8
 x-mqttlens-beads: [ml-6rc.2, ml-6rc.1.12, ml-mna.7, ml-mna.7.2, ml-mna.7.8, ml-mna.7.9, ml-mna.8, ml-mna.2, ml-mna.10, ml-afc.12, ml-muf, ml-afc.11, ml-40j.3, ml-40j.2, ml-627.2, ml-627.3, ml-40j.7, ml-4by, ml-40j.8, ml-40j.9, ml-40j.10, ml-40j.11, ml-wwz, ml-bf6, ml-40j.19, ml-gz8, ml-40j.21, ml-orl.3, ml-orl.16]
 ---
@@ -110,7 +110,7 @@ public route of the first deployment exists before this check.
   CA file is a connect error (`tls_error`), not a startup error (open, ml-mna.10.1).
 - As built (ml-orl.3, PR #195): the `[publish]` table of `mqtt-lens.toml` and the secret file
   `mqtt_publish_password` are optional. **A release does not start with `enabled = true`**,
-  because sending is not built. Do not set it, and do not add the secret: the app reads it only
+  because the page of sending is not built and the code has a stop (P2.7). Do not set it, and do not add the secret: the app reads it only
   with `enabled = true`. A table with `enabled = false` starts, and it turns the `publish` lists
   of the roles off. The keys and the checks are in [publish](/features/publish.md), section 2.
   The result is in the app env key `:publish`.
